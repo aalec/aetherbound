@@ -1,0 +1,448 @@
+import { CHARACTERS, CHAR_BY_ID, getTierUpgradeCost } from '../data/characters.js';
+import { EQUIPMENT, MATERIALS, TOWN_UPGRADES, TOME_PRICES } from '../data/items.js';
+import { QUESTS } from '../data/quests.js';
+import { SKILLS } from '../data/skills.js';
+import { TOWN } from '../data/world.js';
+
+const SAVE_KEY = 'aetherbound_proto_v1';
+
+export function xpNeededForLevel(level) {
+  return Math.round(65 + level * 42 + level * level * 9);
+}
+
+export function createInitialState() {
+  const roster = {};
+  for (const ch of CHARACTERS) {
+    roster[ch.id] = {
+      id: ch.id,
+      unlocked: !!ch.starter,
+      level: 1,
+      xp: 0,
+      tier: 1, // 1..5 (4 rank-ups!)
+      hpPct: 1.0,
+      learnedSkills: [...ch.startingSkills],
+      equippedSkills: [...ch.startingSkills].slice(0, 4),
+      equip: { weapon: null, armor: null, accessory: null },
+      lifetimeStats: { dmgDealt: 0, dmgTanked: 0, healed: 0, tactics: 0 },
+    };
+  }
+
+  return {
+    player: { x: TOWN.gateX + 45, y: TOWN.gateY, facing: 1 },
+    // Active 5-unit squad: front (max 2), back (max 3)
+    party: {
+      front: ['bram', 'kael'],
+      back: ['pyra', 'sora', 'nori'],
+    },
+    roster,
+    gold: 140,
+    materials: {
+      stone_core: 2,
+      tide_pearl: 2,
+      ember_shard: 2,
+      gale_plume: 2,
+      aether_dust: 0,
+      prism_core: 0,
+      apex_sigil: 0,
+    },
+    ownedEquipment: [], // array of { uid, equipId }
+    ownedTomes: ['bulwark_stance', 'spring_mend'], // reusable skill tomes anyone compatible can equip!
+    townUpgrades: [],
+    defeatedEnemies: {}, // enemyId -> defeat count
+    cooldownEnemies: {}, // enemyId -> true until town rest (optional respawn)
+    gatheredNodes: {},   // nodeId -> true until town rest
+    openedChests: {},    // chestId -> true permanently
+    totalNodesGathered: 0,
+    completedQuests: {}, // questId -> true
+    activeQuests: ['q_quarry', 'q_supply', 'q_ember', 'q_ridge', 'q_rankup', 'q_balance', 'q_story_climax', 'q_tier4_trial', 'q_tier5_apex'],
+    battlesWon: 0,
+    nextEquipUid: 1,
+  };
+}
+
+export function loadState() {
+  try {
+    const raw = localStorage.getItem(SAVE_KEY);
+    if (!raw) return createInitialState();
+    const parsed = JSON.parse(raw);
+    const fresh = createInitialState();
+    // Ensure any newly added characters/materials exist cleanly
+    const merged = {
+      ...fresh,
+      ...parsed,
+      materials: { ...fresh.materials, ...(parsed.materials || {}) },
+      roster: { ...fresh.roster },
+    };
+    for (const ch of CHARACTERS) {
+      if (parsed.roster && parsed.roster[ch.id]) {
+        merged.roster[ch.id] = {
+          ...fresh.roster[ch.id],
+          ...parsed.roster[ch.id],
+          equip: { ...fresh.roster[ch.id].equip, ...(parsed.roster[ch.id].equip || {}) },
+        };
+      }
+    }
+    return merged;
+  } catch {
+    return createInitialState();
+  }
+}
+
+export function saveState(state) {
+  try {
+    localStorage.setItem(SAVE_KEY, JSON.stringify(state));
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+export function resetState() {
+  localStorage.removeItem(SAVE_KEY);
+  return createInitialState();
+}
+
+/**
+ * Aggregates ALL permanent Global Bonuses from:
+ * 1) Every unlocked character's Tier Rank-Ups (Tier 2..5 = 1..4 ranks!)
+ * 2) Purchased Town Upgrades
+ */
+export function computeGlobalBonuses(state) {
+  const totals = {
+    hpPct: 0,
+    atkPct: 0,
+    defPct: 0,
+    spdPct: 0,
+    shieldPct: 0,
+    healPct: 0,
+    reactionPct: 0,
+    weakPct: 0,
+    xpPct: 0,
+    dropPct: 0,
+    moveSpeedPct: 0,
+    shopDiscountPct: 0,
+    startFocus: 0,
+    sources: [],
+  };
+
+  for (const ch of CHARACTERS) {
+    const inst = state.roster[ch.id];
+    if (!inst || !inst.unlocked) continue;
+    const ranks = Math.max(0, inst.tier - 1);
+    if (ranks <= 0) continue;
+    for (const [k, v] of Object.entries(ch.globalPerRank)) {
+      totals[k] = (totals[k] || 0) + v * ranks;
+    }
+    totals.sources.push({
+      name: `${ch.name} (Tier ${inst.tier})`,
+      element: ch.element,
+      ranks,
+      desc: ch.globalLabel,
+      perRank: ch.globalPerRank,
+    });
+  }
+
+  for (const upgId of state.townUpgrades) {
+    const upg = TOWN_UPGRADES.find(u => u.id === upgId);
+    if (!upg) continue;
+    for (const [k, v] of Object.entries(upg.effect)) {
+      totals[k] = (totals[k] || 0) + v;
+    }
+    totals.sources.push({
+      name: upg.name,
+      element: 'aether',
+      ranks: 1,
+      desc: upg.desc,
+      perRank: upg.effect,
+    });
+  }
+
+  totals.shopDiscountPct = Math.min(0.45, totals.shopDiscountPct);
+  return totals;
+}
+
+export function getShopPrice(state, basePrice) {
+  const g = computeGlobalBonuses(state);
+  return Math.max(5, Math.round(basePrice * (1 - g.shopDiscountPct)));
+}
+
+/**
+ * Computes full combat stats for a character:
+ * (Base + Level Growth) * Tier Multiplier + Equipment + Global Bonuses
+ */
+export function computeCharacterStats(state, charId) {
+  const def = CHAR_BY_ID[charId];
+  const inst = state.roster[charId];
+  const g = computeGlobalBonuses(state);
+
+  const lv = inst.level - 1;
+  const tierMult = 1 + (inst.tier - 1) * 0.22; // Tier 1: 1.0x, T2: 1.22x, T3: 1.44x, T4: 1.66x, T5: 1.88x
+
+  let hp = (def.base.hp + def.growth.hp * lv) * tierMult;
+  let atk = (def.base.atk + def.growth.atk * lv) * tierMult;
+  let defStat = (def.base.def + def.growth.def * lv) * tierMult;
+  let spd = (def.base.spd + def.growth.spd * lv) * (1 + (inst.tier - 1) * 0.08);
+
+  let crit = 0.08;
+  let healPct = g.healPct;
+  let shieldPct = g.shieldPct;
+  let reactionPct = g.reactionPct;
+  let threat = 0;
+
+  for (const slot of ['weapon', 'armor', 'accessory']) {
+    const eqUid = inst.equip[slot];
+    if (!eqUid) continue;
+    const itemObj = state.ownedEquipment.find(e => e.uid === eqUid);
+    if (!itemObj) continue;
+    const eq = EQUIPMENT[itemObj.equipId];
+    if (!eq) continue;
+    if (eq.stats.hp) hp += eq.stats.hp;
+    if (eq.stats.atk) atk += eq.stats.atk;
+    if (eq.stats.def) defStat += eq.stats.def;
+    if (eq.stats.spd) spd += eq.stats.spd;
+    if (eq.stats.crit) crit += eq.stats.crit;
+    if (eq.stats.healPct) healPct += eq.stats.healPct;
+    if (eq.stats.shieldPct) shieldPct += eq.stats.shieldPct;
+    if (eq.stats.reactionPct) reactionPct += eq.stats.reactionPct;
+    if (eq.stats.threat) threat += eq.stats.threat;
+  }
+
+  if (def.passive.id === 'tailwind') {
+    crit += 0.12 + (inst.tier - 1) * 0.03;
+  }
+
+  hp = Math.round(hp * (1 + g.hpPct));
+  atk = Math.round(atk * (1 + g.atkPct));
+  defStat = Math.round(defStat * (1 + g.defPct));
+  spd = Math.round(spd * (1 + g.spdPct));
+
+  return {
+    maxHp: hp,
+    atk,
+    def: defStat,
+    spd,
+    crit,
+    healPct,
+    shieldPct,
+    reactionPct,
+    weakPct: g.weakPct,
+    threat,
+  };
+}
+
+/**
+ * Returns every skill a character can currently equip into their 4 open slots:
+ * their learned level-up skills + ALL owned Skill Tomes (true Option 2 build freedom!).
+ */
+export function getAvailableSkillsForChar(state, charId) {
+  const inst = state.roster[charId];
+  const set = new Set([...inst.learnedSkills, ...state.ownedTomes]);
+  return Array.from(set).map(id => SKILLS[id]).filter(Boolean);
+}
+
+export function grantActionXp(state, charId, xpAmount, breakdown) {
+  const inst = state.roster[charId];
+  const def = CHAR_BY_ID[charId];
+  if (!inst || !def) return { levelsGained: 0, newSkills: [] };
+
+  const g = computeGlobalBonuses(state);
+  const finalXp = Math.max(0, Math.round(xpAmount * (1 + g.xpPct)));
+  inst.xp += finalXp;
+  if (breakdown) {
+    inst.lifetimeStats.dmgDealt += Math.round(breakdown.dmgDealt || 0);
+    inst.lifetimeStats.dmgTanked += Math.round(breakdown.dmgTanked || 0);
+    inst.lifetimeStats.healed += Math.round(breakdown.healed || 0);
+    inst.lifetimeStats.tactics += Math.round(breakdown.tactics || 0);
+  }
+
+  let levelsGained = 0;
+  const newSkills = [];
+  while (inst.xp >= xpNeededForLevel(inst.level) && inst.level < 35) {
+    inst.xp -= xpNeededForLevel(inst.level);
+    inst.level += 1;
+    levelsGained += 1;
+    inst.hpPct = 1.0; // full heal on level up
+    const learned = def.learnset[inst.level];
+    if (learned && !inst.learnedSkills.includes(learned)) {
+      inst.learnedSkills.push(learned);
+      if (inst.equippedSkills.length < 4) {
+        inst.equippedSkills.push(learned);
+      }
+      newSkills.push(SKILLS[learned]?.name || learned);
+    }
+  }
+  return { finalXp, levelsGained, newSkills };
+}
+
+export function canRankUp(state, charId) {
+  const inst = state.roster[charId];
+  if (!inst || !inst.unlocked || inst.tier >= 5) {
+    return { ok: false, reason: 'Already at Max Tier 5' };
+  }
+  const targetTier = inst.tier + 1;
+  const cost = getTierUpgradeCost(charId, targetTier);
+  if (!cost) return { ok: false, reason: 'Max Tier' };
+  if (inst.level < cost.minLevel) {
+    return { ok: false, cost, targetTier, reason: `Needs Lv.${cost.minLevel} (currently Lv.${inst.level})` };
+  }
+  if (state.gold < cost.gold) {
+    return { ok: false, cost, targetTier, reason: `Needs ${cost.gold}g` };
+  }
+  for (const [matId, qty] of Object.entries(cost.mats)) {
+    if ((state.materials[matId] || 0) < qty) {
+      return { ok: false, cost, targetTier, reason: `Needs ${qty} ${MATERIALS[matId]?.name || matId}` };
+    }
+  }
+  return { ok: true, cost, targetTier };
+}
+
+export function performRankUp(state, charId) {
+  const check = canRankUp(state, charId);
+  if (!check.ok) return check;
+  const inst = state.roster[charId];
+  state.gold -= check.cost.gold;
+  for (const [matId, qty] of Object.entries(check.cost.mats)) {
+    state.materials[matId] -= qty;
+  }
+  inst.tier = check.targetTier;
+  inst.hpPct = 1.0;
+  saveState(state);
+  return { ok: true, newTier: inst.tier };
+}
+
+export function addEquipmentToInventory(state, equipId) {
+  const uid = `eq_${state.nextEquipUid++}`;
+  state.ownedEquipment.push({ uid, equipId });
+  return uid;
+}
+
+export function getEquippedOwner(state, eqUid) {
+  for (const inst of Object.values(state.roster)) {
+    if (!inst.unlocked) continue;
+    for (const slot of ['weapon', 'armor', 'accessory']) {
+      if (inst.equip[slot] === eqUid) return inst.id;
+    }
+  }
+  return null;
+}
+
+export function equipItemOnChar(state, charId, slot, eqUid) {
+  if (eqUid) {
+    const prevOwner = getEquippedOwner(state, eqUid);
+    if (prevOwner) {
+      state.roster[prevOwner].equip[slot] = null;
+    }
+  }
+  state.roster[charId].equip[slot] = eqUid || null;
+  saveState(state);
+}
+
+export function getQuestProgress(state, quest) {
+  if (state.completedQuests[quest.id]) {
+    return { current: quest.objective.target, target: quest.objective.target, ready: false, completed: true };
+  }
+  let current = 0;
+  const obj = quest.objective;
+  if (obj.type === 'defeat_enemy') {
+    current = state.defeatedEnemies[obj.enemyId] || 0;
+  } else if (obj.type === 'gather_nodes') {
+    current = state.totalNodesGathered || 0;
+  } else if (obj.type === 'tier_count') {
+    current = Object.values(state.roster).filter(c => c.unlocked && c.tier >= obj.tier).length;
+  }
+  const clamped = Math.min(current, obj.target);
+  return { current: clamped, target: obj.target, ready: clamped >= obj.target, completed: false };
+}
+
+export function claimQuest(state, questId) {
+  const quest = QUESTS.find(q => q.id === questId);
+  if (!quest) return null;
+  const prog = getQuestProgress(state, quest);
+  if (!prog.ready || prog.completed) return null;
+
+  state.completedQuests[quest.id] = true;
+  const r = quest.rewards;
+  if (r.gold) state.gold += r.gold;
+  if (r.mats) {
+    for (const [m, q] of Object.entries(r.mats)) {
+      state.materials[m] = (state.materials[m] || 0) + q;
+    }
+  }
+  if (r.tome && !state.ownedTomes.includes(r.tome)) {
+    state.ownedTomes.push(r.tome);
+  }
+  let unlockedChar = null;
+  if (r.unlockChar && state.roster[r.unlockChar]) {
+    state.roster[r.unlockChar].unlocked = true;
+    // Start newly unlocked characters near party average level - 1 so they're fun to rotate in!
+    const activeIds = [...state.party.front, ...state.party.back];
+    const avgLv = Math.max(1, Math.round(activeIds.reduce((s, id) => s + state.roster[id].level, 0) / activeIds.length) - 1);
+    state.roster[r.unlockChar].level = Math.max(state.roster[r.unlockChar].level, avgLv);
+    const def = CHAR_BY_ID[r.unlockChar];
+    for (const [lvStr, skId] of Object.entries(def.learnset)) {
+      if (state.roster[r.unlockChar].level >= Number(lvStr) && !state.roster[r.unlockChar].learnedSkills.includes(skId)) {
+        state.roster[r.unlockChar].learnedSkills.push(skId);
+      }
+    }
+    unlockedChar = def.name;
+  }
+  saveState(state);
+  return { quest, unlockedChar };
+}
+
+export function restAtTown(state) {
+  for (const inst of Object.values(state.roster)) {
+    inst.hpPct = 1.0;
+  }
+  state.gatheredNodes = {};
+  state.cooldownEnemies = {};
+  saveState(state);
+}
+
+export function getActivePartyIds(state) {
+  return [...state.party.front, ...state.party.back];
+}
+
+export function buyEquipment(state, equipId) {
+  const eq = EQUIPMENT[equipId];
+  if (!eq) return { ok: false, reason: 'Invalid item' };
+  const price = getShopPrice(state, eq.price);
+  if (state.gold < price) return { ok: false, reason: 'Not enough Gold' };
+  state.gold -= price;
+  addEquipmentToInventory(state, equipId);
+  saveState(state);
+  return { ok: true, price };
+}
+
+export function buyTome(state, skillId) {
+  const base = TOME_PRICES[skillId];
+  if (!base || state.ownedTomes.includes(skillId)) return { ok: false, reason: 'Already owned' };
+  const price = getShopPrice(state, base);
+  if (state.gold < price) return { ok: false, reason: 'Not enough Gold' };
+  state.gold -= price;
+  state.ownedTomes.push(skillId);
+  saveState(state);
+  return { ok: true, price };
+}
+
+export function buyMaterial(state, matId) {
+  const mat = MATERIALS[matId];
+  if (!mat) return { ok: false, reason: 'Invalid material' };
+  const price = getShopPrice(state, mat.price);
+  if (state.gold < price) return { ok: false, reason: 'Not enough Gold' };
+  state.gold -= price;
+  state.materials[matId] = (state.materials[matId] || 0) + 1;
+  saveState(state);
+  return { ok: true, price };
+}
+
+export function buyTownUpgrade(state, upgradeId) {
+  const upg = TOWN_UPGRADES.find(u => u.id === upgradeId);
+  if (!upg || state.townUpgrades.includes(upgradeId)) return { ok: false, reason: 'Already built' };
+  if (upg.requires && !state.townUpgrades.includes(upg.requires)) return { ok: false, reason: 'Requires previous tier' };
+  const price = getShopPrice(state, upg.price);
+  if (state.gold < price) return { ok: false, reason: 'Not enough Gold' };
+  state.gold -= price;
+  state.townUpgrades.push(upgradeId);
+  saveState(state);
+  return { ok: true, price };
+}
