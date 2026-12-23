@@ -1,0 +1,411 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Aetherbound — Player's Guide &amp; Gameplay Examples</title>
+<style>
+  :root {
+    --background: #0b1020;
+    --foreground: #e5edf8;
+    --muted: #162038;
+    --muted-foreground: #94a3b8;
+    --card: #121a2f;
+    --secondary: #18233d;
+    --secondary-foreground: #e2e8f0;
+    --border: rgba(148, 163, 184, 0.22);
+    --primary: #38bdf8;
+    --primary-foreground: #06131f;
+    --accent-surface: rgba(56, 189, 248, 0.12);
+    --warning: #facc15;
+    --warning-surface: rgba(250, 204, 21, 0.10);
+    --info: #38bdf8;
+    --code-background: #0d1527;
+    --chart-1: #38bdf8;
+    --chart-2: #fb923c;
+    --chart-3: #34d399;
+    --chart-4: #f59e0b;
+    --chart-5: #e879f9;
+    --radius: 10px;
+    --font-sans: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    --font-mono: ui-monospace, SFMono-Regular, Menlo, monospace;
+  }
+  *, *::before, *::after { box-sizing: border-box; }
+  body {
+    margin: 0;
+    padding: 28px 18px 48px;
+    background: radial-gradient(circle at top, #14203b 0%, var(--background) 60%);
+    font-family: var(--font-sans);
+    color: var(--foreground);
+    line-height: 1.5;
+    font-size: 14px;
+  }
+  .guide-root {
+    max-width: 920px;
+    margin: 0 auto;
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+  }
+  .top-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 8px 14px;
+    padding-bottom: 12px;
+    border-bottom: 1px solid var(--border);
+  }
+  .title-block h1 { margin: 0; font-size: 22px; font-weight: 800; letter-spacing: -0.02em; }
+  .title-block p { margin: 3px 0 0; font-size: 13px; color: var(--muted-foreground); }
+  .meta-pills { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+  .pill {
+    display: inline-flex; align-items: center; gap: 5px;
+    padding: 3px 10px; border-radius: 999px; font-size: 11.5px; font-weight: 600;
+    background: var(--secondary); color: var(--secondary-foreground); border: 1px solid var(--border);
+    text-decoration: none;
+  }
+  .pill.cta { background: var(--primary); color: var(--primary-foreground); border-color: var(--primary); }
+  .tabs { display: flex; flex-wrap: wrap; gap: 8px; }
+  .tab-btn {
+    appearance: none; border: 1px solid var(--border); background: var(--card); color: var(--muted-foreground);
+    font: inherit; font-size: 13px; font-weight: 600; padding: 8px 14px; border-radius: var(--radius); cursor: pointer;
+  }
+  .tab-btn:hover { color: var(--foreground); background: var(--secondary); }
+  .tab-btn.active { background: var(--primary); color: var(--primary-foreground); border-color: var(--primary); }
+  .panel { display: none; flex-direction: column; gap: 14px; }
+  .panel.active { display: flex; }
+  .box { background: var(--card); border: 1px solid var(--border); border-radius: var(--radius); padding: 16px; }
+  .box-title { margin: 0 0 10px; font-size: 15px; font-weight: 700; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .box-sub { margin: -6px 0 12px; font-size: 12.5px; color: var(--muted-foreground); }
+  .grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+  .grid-3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+  .grid-5 { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px; }
+  @media (max-width: 680px) { .grid-2, .grid-3, .grid-5 { grid-template-columns: 1fr; } }
+  .step-card { background: var(--secondary); border: 1px solid var(--border); border-radius: 8px; padding: 11px; display: flex; flex-direction: column; gap: 4px; }
+  .step-num { font-size: 10.5px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; color: var(--primary); }
+  .step-name { font-size: 13px; font-weight: 700; }
+  .step-desc { font-size: 12px; color: var(--muted-foreground); line-height: 1.4; }
+  .kv-list { display: flex; flex-direction: column; gap: 7px; }
+  .kv-row { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; font-size: 13px; padding-bottom: 7px; border-bottom: 1px solid var(--border); }
+  .kv-row:last-child { border-bottom: none; padding-bottom: 0; }
+  .kv-row > span:last-child { text-align: right; }
+  .kbd { font-family: var(--font-mono); font-size: 11.5px; padding: 2px 6px; border-radius: 5px; background: var(--code-background); border: 1px solid var(--border); white-space: nowrap; }
+  .el { display: inline-flex; align-items: center; gap: 5px; padding: 2px 8px; border-radius: 999px; font-size: 11.5px; font-weight: 700; border: 1px solid var(--border); background: var(--secondary); }
+  .dot { width: 7px; height: 7px; border-radius: 50%; display: inline-block; flex-shrink: 0; }
+  .dot-water { background: var(--chart-1); }
+  .dot-fire { background: var(--chart-2); }
+  .dot-wind { background: var(--chart-3); }
+  .dot-earth { background: var(--chart-4); }
+  .dot-prism { background: var(--chart-5); }
+  .dot-aether { background: var(--muted-foreground); }
+  .rx-controls { display: flex; flex-wrap: wrap; gap: 14px; align-items: center; margin-bottom: 12px; }
+  .rx-group { display: flex; flex-direction: column; gap: 6px; }
+  .rx-label { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted-foreground); }
+  .rx-btns { display: flex; flex-wrap: wrap; gap: 6px; }
+  .rx-btn { appearance: none; border: 1px solid var(--border); background: var(--secondary); color: var(--foreground); font: inherit; font-size: 12px; font-weight: 600; padding: 6px 10px; border-radius: 7px; cursor: pointer; display: inline-flex; align-items: center; gap: 5px; }
+  .rx-btn.active { border-color: var(--primary); background: var(--primary); color: var(--primary-foreground); }
+  .rx-result { background: var(--secondary); border: 1px solid var(--border); border-radius: 8px; padding: 12px 14px; display: flex; flex-direction: column; gap: 4px; }
+  .rx-result-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+  .rx-name { font-size: 14.5px; font-weight: 800; }
+  .rx-badge { font-size: 11px; font-weight: 700; padding: 2px 8px; border-radius: 999px; background: var(--accent-surface); color: var(--primary); border: 1px solid var(--border); }
+  .tbl-wrap { width: 100%; overflow-x: auto; }
+  table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+  th, td { text-align: left; padding: 7px 8px; border-bottom: 1px solid var(--border); vertical-align: top; }
+  th { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted-foreground); }
+  tr:last-child td { border-bottom: none; }
+  .ex-tabs { display: flex; flex-wrap: wrap; gap: 6px; }
+  .ex-btn { appearance: none; border: 1px solid var(--border); background: var(--secondary); color: var(--muted-foreground); font: inherit; font-size: 12.5px; font-weight: 600; padding: 6px 11px; border-radius: 7px; cursor: pointer; }
+  .ex-btn.active { background: var(--primary); color: var(--primary-foreground); border-color: var(--primary); }
+  .ex-pane { display: none; flex-direction: column; gap: 12px; }
+  .ex-pane.active { display: flex; }
+  .turn-list { display: flex; flex-direction: column; gap: 8px; }
+  .turn-step { display: grid; grid-template-columns: 92px minmax(0, 1fr); gap: 10px; background: var(--secondary); border: 1px solid var(--border); border-radius: 8px; padding: 11px 12px; align-items: start; }
+  .turn-tag { font-family: var(--font-mono); font-size: 11.5px; font-weight: 700; color: var(--primary); padding-top: 2px; }
+  .turn-body { font-size: 13px; color: var(--muted-foreground); }
+  .turn-body strong { color: var(--foreground); }
+  .turn-outcome { margin-top: 4px; font-size: 12px; color: var(--foreground); font-weight: 600; }
+  .callout { background: var(--accent-surface); border: 1px solid var(--border); border-left: 3px solid var(--info); border-radius: 8px; padding: 10px 12px; font-size: 12.5px; }
+  .build-card { background: var(--secondary); border: 1px solid var(--border); border-radius: 8px; padding: 12px; display: flex; flex-direction: column; gap: 6px; }
+  .build-card h4 { margin: 0; font-size: 13.5px; }
+  .build-card p { margin: 0; font-size: 12.5px; color: var(--muted-foreground); }
+  .chip-row { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 2px; }
+  .chip { font-size: 11px; padding: 2px 7px; border-radius: 6px; background: var(--card); border: 1px solid var(--border); font-weight: 600; }
+  .diagram-svg { width: 100%; height: auto; display: block; border-radius: 8px; background: #0d1527; border: 1px solid var(--border); }
+</style>
+</head>
+<body>
+<div class="guide-root">
+  <div class="top-row">
+    <div class="title-block">
+      <h1>Aetherbound — Player’s Guide &amp; Gameplay Examples</h1>
+      <p>2D Open-World · 5v5 Speed-Timeline Tactics · Freeform Builds · Action-Based XP</p>
+    </div>
+    <div class="meta-pills">
+      <span class="pill">6 Biomes · No Tall Grass</span>
+      <span class="pill">6 Elements · 7 Reactions</span>
+      <a class="pill cta" href="./index.html">Launch Game →</a>
+    </div>
+  </div>
+
+  <div class="tabs" role="tablist">
+    <button class="tab-btn active" data-tab="overview">1. How to Play</button>
+    <button class="tab-btn" data-tab="combat">2. Combat &amp; Elements</button>
+    <button class="tab-btn" data-tab="examples">3. Gameplay Examples</button>
+    <button class="tab-btn" data-tab="progression">4. Squad &amp; Progression</button>
+  </div>
+
+  <section class="panel active" id="tab-overview">
+    <div class="box">
+      <div class="box-title">The 5-Step Core Loop</div>
+      <div class="grid-5">
+        <div class="step-card"><span class="step-num">Step 1</span><span class="step-name">Explore Freely</span><span class="step-desc">Roam 6 biomes around Hearthhaven. Gather glowing material nodes and chests—no random tall-grass ambushes.</span></div>
+        <div class="step-card"><span class="step-num">Step 2</span><span class="step-name">Scout &amp; Preview</span><span class="step-desc">Walk into or tap any visible enemy squad to inspect their Front/Back elements, level, and loot before fighting.</span></div>
+        <div class="step-card"><span class="step-num">Step 3</span><span class="step-name">5v5 Tactics</span><span class="step-desc">Build Team Focus (0–5) with basic attacks, chain Elemental Primes into 7 Reactions, and interrupt charging bosses.</span></div>
+        <div class="step-card"><span class="step-num">Step 4</span><span class="step-name">Action XP</span><span class="step-desc">Heroes earn XP from Damage Dealt, Damage Tanked/Blocked, Effective Healing, and Primes/Interrupts.</span></div>
+        <div class="step-card"><span class="step-num">Step 5</span><span class="step-name">Rank Up &amp; Swap</span><span class="step-desc">Complete Quests to unlock new heroes. Each Tier 1→5 Rank-Up grants a permanent account-wide Global Bonus.</span></div>
+      </div>
+    </div>
+
+    <div class="grid-2">
+      <div class="box">
+        <div class="box-title">Controls — Mac &amp; Desktop</div>
+        <div class="kv-list">
+          <div class="kv-row"><span>Move across the world</span><span><span class="kbd">WASD</span> / <span class="kbd">Arrows</span> or Click/Drag</span></div>
+          <div class="kv-row"><span>Open Squad &amp; Builds</span><span><span class="kbd">P</span></span></div>
+          <div class="kv-row"><span>Return to Hearthhaven Town</span><span><span class="kbd">T</span> (or walk to Town gate)</span></div>
+          <div class="kv-row"><span>Select Battle Skill 1–4</span><span><span class="kbd">1</span> <span class="kbd">2</span> <span class="kbd">3</span> <span class="kbd">4</span> then click target</span></div>
+          <div class="kv-row"><span>Close any modal</span><span><span class="kbd">Esc</span></span></div>
+        </div>
+      </div>
+      <div class="box">
+        <div class="box-title">Controls — iPhone &amp; Touch</div>
+        <div class="kv-list">
+          <div class="kv-row"><span>Move in Open World</span><span>Tap destination or hold &amp; drag</span></div>
+          <div class="kv-row"><span>Gather Nodes / Fight</span><span>Walk into or tap target directly</span></div>
+          <div class="kv-row"><span>Cast Single/Row Skills</span><span>Tap skill card → tap highlighted unit</span></div>
+          <div class="kv-row"><span>Cast AoE / Self Buffs</span><span>Tap skill card → tap <em>Cast Now</em></span></div>
+          <div class="kv-row"><span>Save Progress</span><span>Auto-saved locally in browser</span></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="panel" id="tab-combat">
+    <div class="box">
+      <div class="box-title">5v5 Formation Diagram (2 Front + 3 Back)</div>
+      <svg class="diagram-svg" viewBox="0 0 860 200" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="5v5 formation diagram">
+        <rect x="16" y="16" width="180" height="168" rx="10" fill="#13223b" stroke="#38bdf8" stroke-opacity="0.35"/>
+        <text x="106" y="38" text-anchor="middle" fill="#94a3b8" font-size="11" font-weight="700">ALLY BACK (3)</text>
+        <circle cx="106" cy="70" r="16" fill="#fb923c"/><text x="106" y="74" text-anchor="middle" fill="#0b1020" font-size="10" font-weight="800">Pyra</text>
+        <circle cx="106" cy="112" r="16" fill="#34d399"/><text x="106" y="116" text-anchor="middle" fill="#0b1020" font-size="10" font-weight="800">Sora</text>
+        <circle cx="106" cy="154" r="16" fill="#38bdf8"/><text x="106" y="158" text-anchor="middle" fill="#0b1020" font-size="10" font-weight="800">Nori</text>
+
+        <rect x="212" y="16" width="160" height="168" rx="10" fill="#172844" stroke="#f59e0b" stroke-opacity="0.45"/>
+        <text x="292" y="38" text-anchor="middle" fill="#94a3b8" font-size="11" font-weight="700">ALLY FRONT (2)</text>
+        <circle cx="292" cy="86" r="18" fill="#f59e0b"/><text x="292" y="90" text-anchor="middle" fill="#0b1020" font-size="10" font-weight="800">Bram</text>
+        <circle cx="292" cy="142" r="18" fill="#38bdf8"/><text x="292" y="146" text-anchor="middle" fill="#0b1020" font-size="10" font-weight="800">Kael</text>
+
+        <line x1="430" y1="20" x2="430" y2="180" stroke="#94a3b8" stroke-dasharray="5 5" stroke-opacity="0.4"/>
+        <text x="430" y="104" text-anchor="middle" fill="#facc15" font-size="11" font-weight="800">MELEE</text>
+        <text x="430" y="119" text-anchor="middle" fill="#94a3b8" font-size="10">hits Front first</text>
+        <text x="430" y="142" text-anchor="middle" fill="#e879f9" font-size="11" font-weight="800">PIERCE</text>
+        <text x="430" y="157" text-anchor="middle" fill="#94a3b8" font-size="10">Front + 70% Back</text>
+
+        <rect x="488" y="16" width="160" height="168" rx="10" fill="#2a1c2e" stroke="#f87171" stroke-opacity="0.45"/>
+        <text x="568" y="38" text-anchor="middle" fill="#fca5a5" font-size="11" font-weight="700">ENEMY FRONT (2)</text>
+        <circle cx="568" cy="86" r="18" fill="#f59e0b"/><text x="568" y="90" text-anchor="middle" fill="#0b1020" font-size="9.5" font-weight="800">Golem</text>
+        <circle cx="568" cy="142" r="18" fill="#fb923c"/><text x="568" y="146" text-anchor="middle" fill="#0b1020" font-size="9.5" font-weight="800">Fox</text>
+
+        <rect x="664" y="16" width="180" height="168" rx="10" fill="#23192b" stroke="#f87171" stroke-opacity="0.3"/>
+        <text x="754" y="38" text-anchor="middle" fill="#fca5a5" font-size="11" font-weight="700">ENEMY BACK (3)</text>
+        <circle cx="754" cy="76" r="16" fill="#34d399"/><text x="754" y="80" text-anchor="middle" fill="#0b1020" font-size="9.5" font-weight="800">Imp</text>
+        <circle cx="754" cy="128" r="16" fill="#38bdf8"/><text x="754" y="132" text-anchor="middle" fill="#0b1020" font-size="9.5" font-weight="800">Sprite</text>
+      </svg>
+    </div>
+
+    <div class="box">
+      <div class="box-title">Interactive Elemental Reaction Finder <span class="pill">Click Prime + Trigger</span></div>
+      <div class="rx-controls">
+        <div class="rx-group">
+          <span class="rx-label">1. Existing Prime on Enemy</span>
+          <div class="rx-btns" id="primeBtns">
+            <button class="rx-btn active" data-prime="scorched"><span class="dot dot-fire"></span>Scorched (Fire)</button>
+            <button class="rx-btn" data-prime="soaked"><span class="dot dot-water"></span>Soaked (Water)</button>
+            <button class="rx-btn" data-prime="gale"><span class="dot dot-wind"></span>Gale (Wind)</button>
+            <button class="rx-btn" data-prime="earthed"><span class="dot dot-earth"></span>Earthed (Earth)</button>
+          </div>
+        </div>
+        <div class="rx-group">
+          <span class="rx-label">2. Incoming Follow-Up Hit</span>
+          <div class="rx-btns" id="hitBtns">
+            <button class="rx-btn active" data-hit="wind"><span class="dot dot-wind"></span>Wind</button>
+            <button class="rx-btn" data-hit="water"><span class="dot dot-water"></span>Water</button>
+            <button class="rx-btn" data-hit="fire"><span class="dot dot-fire"></span>Fire</button>
+            <button class="rx-btn" data-hit="earth"><span class="dot dot-earth"></span>Earth</button>
+            <button class="rx-btn" data-hit="prism"><span class="dot dot-prism"></span>Prism</button>
+          </div>
+        </div>
+      </div>
+      <div class="rx-result" id="rxResult"></div>
+    </div>
+
+    <div class="box">
+      <div class="box-title">Element Matchups (Core Cycle + Neutral + Volatile)</div>
+      <div class="kv-list">
+        <div class="kv-row"><span><strong>Core Cycle (1.5× / 0.75×)</strong></span><span><span class="el"><span class="dot dot-water"></span>Water</span> &gt; <span class="el"><span class="dot dot-fire"></span>Fire</span> &gt; <span class="el"><span class="dot dot-wind"></span>Wind</span> &gt; <span class="el"><span class="dot dot-earth"></span>Earth</span> &gt; Water</span></div>
+        <div class="kv-row"><span><span class="el"><span class="dot dot-aether"></span>Aether (Neutral)</span></span><span><strong>1.0×</strong> dealt &amp; taken vs all elements (zero weaknesses).</span></div>
+        <div class="kv-row"><span><span class="el"><span class="dot dot-prism"></span>Prism (Volatile)</span></span><span><strong>1.5×</strong> dealt AND <strong>1.5×</strong> taken vs all 4 core elements + Prism (1.0× vs Aether).</span></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="panel" id="tab-examples">
+    <div class="box">
+      <div class="box-title">Walkthrough Examples of Gameplay</div>
+      <div class="ex-tabs">
+        <button class="ex-btn active" data-ex="ex1">Ex 1: Reaction Chain</button>
+        <button class="ex-btn" data-ex="ex2">Ex 2: Boss Interrupt</button>
+        <button class="ex-btn" data-ex="ex3">Ex 3: Freeform Builds</button>
+        <button class="ex-btn" data-ex="ex4">Ex 4: Action XP Rules</button>
+      </div>
+    </div>
+
+    <div class="ex-pane active" id="ex1">
+      <div class="box">
+        <div class="box-title">Example 1: Opening a 5v5 Fight with Wildfire + Steam Burst + Mire Bind</div>
+        <div class="turn-list">
+          <div class="turn-step"><div class="turn-tag">Turn 1<br>Sora · 2→3 FOC</div><div class="turn-body"><strong>Sora (SPD 32)</strong> hits Front <em>Moss Golem (Earth)</em> with <strong>Gale Slash (0 FOC)</strong>.<div class="turn-outcome">→ 1.5× WEAK, +1 Team Focus (3/5), +14% self gauge, applies GALE Prime.</div></div></div>
+          <div class="turn-step"><div class="turn-tag">Turn 2<br>Pyra · 3→1 FOC</div><div class="turn-body"><strong>Pyra (Kindle Spark)</strong> casts <strong>Flame Sweep (2 FOC)</strong> across the Enemy Front Row.<div class="turn-outcome">→ Detonates WILDFIRE (+35% bonus dmg + row Burn) and applies SCORCHED to Bramble Fox.</div></div></div>
+          <div class="turn-step"><div class="turn-tag">Turn 3<br>Kael · 1→2 FOC</div><div class="turn-body"><strong>Kael</strong> fires <strong>Tide Lance (0 FOC)</strong> at <em>Bramble Fox (Fire, Scorched)</em>.<div class="turn-outcome">→ 1.5× WEAK + STEAM BURST (+30% dmg &amp; -25% ATK debuff) + restores Focus to 2/5.</div></div></div>
+          <div class="turn-step"><div class="turn-tag">Turn 4<br>Bram · 2→0 FOC</div><div class="turn-body">After Nori Soaks the Back Row, <strong>Bram</strong> casts <strong>Quake Slam (2 FOC)</strong> into the Soaked row.<div class="turn-outcome">→ MIRE BIND (-35% gauge pushback) + Quake Slam (-15%) locks out enemy healers.</div></div></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="ex-pane" id="ex2">
+      <div class="box">
+        <div class="box-title">Example 2: Interrupting a Charging Boss</div>
+        <div class="turn-list">
+          <div class="turn-step"><div class="turn-tag">Telegraph<br>Boss Turn 3</div><div class="turn-body">Boss enters <strong>CHARGING!</strong> before unleashing <em>Shattered Cataclysm</em> (1.38× AoE). Check the top Turn Order bar to see which allies act first.</div></div>
+          <div class="turn-step"><div class="turn-tag">Direct Break<br>Weakness Hit</div><div class="turn-body">Any hit dealing <strong>1.5× Weakness</strong> cancels the charge immediately.</div></div>
+          <div class="turn-step"><div class="turn-tag">Combo Break<br>Any Reaction</div><div class="turn-body">No matching weakness ready? Prime the boss with one ally and detonate any Elemental Reaction with the next!<div class="turn-outcome">→ Cancels Cataclysm, pushes boss -30% back on Turn Order, +1 Focus, +35 Tactics XP.</div></div></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="ex-pane" id="ex3">
+      <div class="box">
+        <div class="box-title">Example 3: Freeform “Option 2” Builds (No Locked Roles)</div>
+        <div class="grid-3">
+          <div class="build-card"><h4>Drain-Tank Kael (Front)</h4><p>Pairs <em>Undertow Drain</em> (+14% lifesteal vs Soaked) with Earth Taunt Tomes.</p><div class="chip-row"><span class="chip">Bulwark Stance</span><span class="chip">Tidal Surge</span><span class="chip">Riptide Fang</span></div></div>
+          <div class="build-card"><h4>Tempo-Healer Sora (Back)</h4><p>Uses 32 base SPD to cycle team heals and Focus batteries twice as often.</p><div class="chip-row"><span class="chip">Gale Slash</span><span class="chip">Tailwind Pulse</span><span class="chip">Spring Mend</span><span class="chip">Harmonic Surge</span></div></div>
+          <div class="build-card"><h4>Protected Prism Vex (Back)</h4><p>1.5× dealt &amp; taken vs all core elements—shield with Bram/Lyra so Vex loops <em>Prism Shatter</em>.</p><div class="chip-row"><span class="chip">Prism Dart</span><span class="chip">Refraction Beam</span><span class="chip">Prismatic Nova</span><span class="chip">Chrono Shift</span></div></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="ex-pane" id="ex4">
+      <div class="box">
+        <div class="box-title">Example 4: How Action-Based XP Works</div>
+        <div class="kv-list">
+          <div class="kv-row"><span><strong>Damage Dealt</strong></span><span>0.65× dmg (+25% bonus on 1.5× Weakness hits; 0.8× on Reaction bonus dmg).</span></div>
+          <div class="kv-row"><span><strong>Tank / Block</strong></span><span>0.55× HP damage taken + 0.45× damage mitigated by DEF &amp; Shields.</span></div>
+          <div class="kv-row"><span><strong>Effective Heal / Shield</strong></span><span>Only actual HP restored counts (overhealing full-HP allies grants 0 XP).</span></div>
+          <div class="kv-row"><span><strong>Tactics &amp; Primes</strong></span><span>+9 Prime · +22 Reaction · +35 Boss Interrupt · +10 Pushback · Buffs &amp; Gauge boosts.</span></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="panel" id="tab-progression">
+    <div class="box">
+      <div class="box-title">Tier 1 → 5 Rank-Up Roadmap</div>
+      <div class="tbl-wrap">
+        <table>
+          <thead><tr><th>Target Tier</th><th>Milestone</th><th>Min Lv</th><th>Materials Needed</th><th>Gold</th></tr></thead>
+          <tbody>
+            <tr><td><strong>Tier 2</strong></td><td>Early Awakening</td><td>Lv. 4</td><td>3× Element Mat</td><td>60g</td></tr>
+            <tr><td><strong>Tier 3</strong></td><td>Story Climax Tier (beats Sovereign)</td><td>Lv. 9</td><td>5× Element Mat + 2× Aether Dust</td><td>160g</td></tr>
+            <tr><td><strong>Tier 4</strong></td><td>Postgame: Late-Game Mastery</td><td>Lv. 15</td><td>8× Element Mat + 4× Aether + 2× Prism Core</td><td>340g</td></tr>
+            <tr><td><strong>Tier 5</strong></td><td>Postgame: Apex Dedication</td><td>Lv. 22</td><td>12× Element Mat + 6× Aether + 5× Prism + 2× Apex Sigil</td><td>680g</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <div class="box">
+      <div class="box-title">All 12 Prototype Heroes &amp; Account-Wide Global Bonuses</div>
+      <div class="tbl-wrap">
+        <table>
+          <thead><tr><th>Hero</th><th>Element</th><th>Unlock</th><th>Signature Passive</th><th>Global Bonus / Rank-Up</th></tr></thead>
+          <tbody>
+            <tr><td><strong>Bram</strong></td><td><span class="el"><span class="dot dot-earth"></span>Earth</span></td><td>Starter</td><td>Starts battle with 18% (+4%/T) HP Shield</td><td>+6% Team Shield Strength</td></tr>
+            <tr><td><strong>Nori</strong></td><td><span class="el"><span class="dot dot-water"></span>Water</span></td><td>Starter</td><td>Heals/Shields boost ally Turn Gauge +10%</td><td>+7% Team Healing Power</td></tr>
+            <tr><td><strong>Pyra</strong></td><td><span class="el"><span class="dot dot-fire"></span>Fire</span></td><td>Starter</td><td>+16% (+4%/T) dmg vs Primed enemies</td><td>+9% Reaction Damage</td></tr>
+            <tr><td><strong>Sora</strong></td><td><span class="el"><span class="dot dot-wind"></span>Wind</span></td><td>Starter</td><td>+12% Crit &amp; starts +15% up Timeline</td><td>+4% Team Speed</td></tr>
+            <tr><td><strong>Kael</strong></td><td><span class="el"><span class="dot dot-water"></span>Water</span></td><td>Starter</td><td>14% (+3%/T) Lifesteal vs Soaked foes</td><td>+6% Team Max HP</td></tr>
+            <tr><td><strong>Tessa</strong></td><td><span class="el"><span class="dot dot-earth"></span>Earth</span></td><td>Quarry Clearing</td><td>Ignores 20% (+4%/T) enemy DEF</td><td>+6% Team DEF</td></tr>
+            <tr><td><strong>Ignis</strong></td><td><span class="el"><span class="dot dot-fire"></span>Fire</span></td><td>Ember Outriders</td><td>+15% (+4%/T) extra Weakness damage</td><td>+6% Team ATK</td></tr>
+            <tr><td><strong>Zeph</strong></td><td><span class="el"><span class="dot dot-wind"></span>Wind</span></td><td>Gale Ridge Recon</td><td>14% Evade + 12% Gauge on dodge</td><td>+8% World Speed &amp; Action XP</td></tr>
+            <tr><td><strong>Mira</strong></td><td><span class="el"><span class="dot dot-earth"></span>Earth</span></td><td>Supply Line Sweep</td><td>End-of-turn Shield to lowest-HP ally</td><td>+12% Gold &amp; Material Drops</td></tr>
+            <tr><td><strong>Cinder</strong></td><td><span class="el"><span class="dot dot-fire"></span>Fire</span></td><td>First Awakening</td><td>+7% ATK per hit taken (max 4 stacks)</td><td>-6% Town Shop Prices</td></tr>
+            <tr><td><strong>Lyra</strong></td><td><span class="el"><span class="dot dot-aether"></span>Aether</span></td><td>Echoes of Balance</td><td>+1 Focus every 2nd turn; zero weaknesses</td><td>+4% All Stats &amp; +0.5 Start Focus</td></tr>
+            <tr><td><strong>Vex</strong></td><td><span class="el"><span class="dot dot-prism"></span>Prism</span></td><td>Shattered Sovereign</td><td>Prism Shatter boosts Vex +28% Timeline</td><td>+8% Global Weakness Damage</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+</div>
+<script>
+  document.querySelectorAll('.tab-btn').forEach(btn => btn.addEventListener('click', () => {
+    document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
+    document.querySelectorAll('.panel').forEach(p => p.classList.remove('active'));
+    btn.classList.add('active');
+    document.getElementById('tab-' + btn.dataset.tab).classList.add('active');
+  }));
+  document.querySelectorAll('.ex-btn').forEach(btn => btn.addEventListener('click', () => {
+    document.querySelectorAll('.ex-btn').forEach(b => b.classList.remove('active'));
+    document.querySelectorAll('.ex-pane').forEach(p => p.classList.remove('active'));
+    btn.classList.add('active');
+    document.getElementById(btn.dataset.ex).classList.add('active');
+  }));
+  const PRIME_EL = { soaked: 'water', scorched: 'fire', gale: 'wind', earthed: 'earth' };
+  const RX = {
+    'fire+wind':   { name: 'WILDFIRE',      mult: '+35% Bonus Dmg', desc: 'Spreads fiery splash damage & Burn across the entire target row.' },
+    'fire+water':  { name: 'STEAM BURST',   mult: '+30% Bonus Dmg', desc: 'Scalding vapor damages and weakens enemy attacks (-25% ATK for 2 turns).' },
+    'earth+water': { name: 'MIRE BIND',     mult: '+28% Bonus Dmg', desc: 'Heavy mud deals bonus damage & pushes target -35% down the Turn Timeline.' },
+    'earth+wind':  { name: 'SANDSTORM',     mult: '+30% Bonus Dmg', desc: 'Abrasive grit shreds target Defense (-30% DEF for 2 turns).' },
+    'earth+fire':  { name: 'MAGMA CRACK',   mult: '+62% Bonus Dmg', desc: 'Molten burst for massive single-target nuke damage.' },
+    'water+wind':  { name: 'FROST SQUALL',  mult: '+28% Bonus Dmg', desc: 'Chilling crosswind slows target Speed (-25% SPD for 2 turns).' },
+    'prism+any':   { name: 'PRISM SHATTER', mult: '+55% Bonus Dmg', desc: 'Detonates ANY Prime for heavy burst damage & refunds +1 Team Focus!' },
+  };
+  let selPrime = 'scorched', selHit = 'wind';
+  function renderRx() {
+    const out = document.getElementById('rxResult');
+    if (selHit === 'prism') {
+      const r = RX['prism+any'];
+      out.innerHTML = `<div class="rx-result-head"><span class="rx-name">${r.name}</span><span class="rx-badge">${r.mult} · +1 Focus Refund</span></div><div style="font-size:12.5px;color:var(--muted-foreground)">${r.desc}</div>`;
+      return;
+    }
+    const pEl = PRIME_EL[selPrime];
+    if (pEl === selHit) {
+      out.innerHTML = `<div class="rx-result-head"><span class="rx-name">Same Element — No Reaction</span><span class="rx-badge">Refreshes Prime</span></div><div style="font-size:12.5px;color:var(--muted-foreground)">Switch to a different element (or Prism) to detonate!</div>`;
+      return;
+    }
+    const r = RX[[pEl, selHit].sort().join('+')];
+    out.innerHTML = `<div class="rx-result-head"><span class="rx-name">${r.name}</span><span class="rx-badge">${r.mult} · +22 Tactics XP</span></div><div style="font-size:12.5px;color:var(--muted-foreground)">${r.desc}</div>`;
+  }
+  document.querySelectorAll('#primeBtns .rx-btn').forEach(b => b.addEventListener('click', () => {
+    document.querySelectorAll('#primeBtns .rx-btn').forEach(x => x.classList.remove('active'));
+    b.classList.add('active'); selPrime = b.dataset.prime; renderRx();
+  }));
+  document.querySelectorAll('#hitBtns .rx-btn').forEach(b => b.addEventListener('click', () => {
+    document.querySelectorAll('#hitBtns .rx-btn').forEach(x => x.classList.remove('active'));
+    b.classList.add('active'); selHit = b.dataset.hit; renderRx();
+  }));
+  renderRx();
+</script>
+</body>
+</html>
