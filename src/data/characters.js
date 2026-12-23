@@ -6,10 +6,10 @@
  */
 
 export const TIER_REQUIREMENTS = {
-  2: { minLevel: 4,  elemMats: 3,  aether: 0, prism: 0, apex: 0, gold: 60,  label: 'Early Awakening' },
-  3: { minLevel: 9,  elemMats: 5,  aether: 2, prism: 0, apex: 0, gold: 160, label: 'Story Climax Tier' },
-  4: { minLevel: 15, elemMats: 8,  aether: 4, prism: 2, apex: 0, gold: 340, label: 'Late-Game Mastery' },
-  5: { minLevel: 22, elemMats: 12, aether: 6, prism: 5, apex: 2, gold: 680, label: 'Apex Dedication' },
+  2: { minLevel: 6,  elemMats: 5,  aether: 0,  prism: 0, apex: 0, gold: 120,  label: 'Early Awakening' },
+  3: { minLevel: 14, elemMats: 8,  aether: 4,  prism: 0, apex: 0, gold: 320,  label: 'Story Climax Tier' },
+  4: { minLevel: 22, elemMats: 12, aether: 6,  prism: 4, apex: 0, gold: 680,  label: 'Late-Game Mastery' },
+  5: { minLevel: 32, elemMats: 16, aether: 10, prism: 8, apex: 3, gold: 1350, label: 'Apex Dedication' },
 };
 
 export const ELEMENT_PRIMARY_MAT = {
@@ -206,7 +206,7 @@ export const CHARACTERS = [
     element: 'fire',
     shape: 'lancer',
     starter: false,
-    unlockHint: 'Complete Quest: Forge of Trials',
+    unlockHint: 'Complete Quest: First Awakening',
     flavor: 'Durable fire bruiser who hits harder as combat heats up.',
     base: { hp: 124, atk: 29, def: 16, spd: 22 },
     growth: { hp: 15, atk: 4.0, def: 2.3, spd: 1.9 },

@@ -172,9 +172,9 @@
         <div class="box-title">Controls — Mac &amp; Desktop</div>
         <div class="kv-list">
           <div class="kv-row"><span>Move across the world</span><span><span class="kbd">WASD</span> / <span class="kbd">Arrows</span> or Click/Drag</span></div>
-          <div class="kv-row"><span>Open Squad &amp; Builds</span><span><span class="kbd">P</span></span></div>
-          <div class="kv-row"><span>Return to Hearthhaven Town</span><span><span class="kbd">T</span> (or walk to Town gate)</span></div>
+          <div class="kv-row"><span>Squad · Town · Globals · Guide</span><span><span class="kbd">P</span> · <span class="kbd">T</span> · <span class="kbd">G</span> · <span class="kbd">?</span></span></div>
           <div class="kv-row"><span>Select Battle Skill 1–4</span><span><span class="kbd">1</span> <span class="kbd">2</span> <span class="kbd">3</span> <span class="kbd">4</span> then click target</span></div>
+          <div class="kv-row"><span>Auto-cast Self/AoE or Focus Surge</span><span><span class="kbd">Space</span> / <span class="kbd">Enter</span></span></div>
           <div class="kv-row"><span>Close any modal</span><span><span class="kbd">Esc</span></span></div>
         </div>
       </div>
@@ -183,7 +183,7 @@
         <div class="kv-list">
           <div class="kv-row"><span>Move in Open World</span><span>Tap destination or hold &amp; drag</span></div>
           <div class="kv-row"><span>Gather Nodes / Fight</span><span>Walk into or tap target directly</span></div>
-          <div class="kv-row"><span>Cast Single/Row Skills</span><span>Tap skill card → tap highlighted unit</span></div>
+          <div class="kv-row"><span>Cast Single/Row Skills</span><span>Tap skill → tap target once to preview, again to cast</span></div>
           <div class="kv-row"><span>Cast AoE / Self Buffs</span><span>Tap skill card → tap <em>Cast Now</em></span></div>
           <div class="kv-row"><span>Save Progress</span><span>Auto-saved locally in browser</span></div>
         </div>
@@ -256,6 +256,7 @@
         <div class="kv-row"><span><strong>Core Cycle (1.5× / 0.75×)</strong></span><span><span class="el"><span class="dot dot-water"></span>Water</span> &gt; <span class="el"><span class="dot dot-fire"></span>Fire</span> &gt; <span class="el"><span class="dot dot-wind"></span>Wind</span> &gt; <span class="el"><span class="dot dot-earth"></span>Earth</span> &gt; Water</span></div>
         <div class="kv-row"><span><span class="el"><span class="dot dot-aether"></span>Aether (Neutral)</span></span><span><strong>1.0×</strong> dealt &amp; taken vs all elements (zero weaknesses).</span></div>
         <div class="kv-row"><span><span class="el"><span class="dot dot-prism"></span>Prism (Volatile)</span></span><span><strong>1.5×</strong> dealt AND <strong>1.5×</strong> taken vs all 4 core elements + Prism (1.0× vs Aether).</span></div>
+        <div class="kv-row"><span><strong>Element Affinity (✦+15%)</strong></span><span>Using a skill matching your hero's own element grants <strong>+15%</strong> damage, healing, or shield power.</span></div>
       </div>
     </div>
   </section>
@@ -287,9 +288,9 @@
       <div class="box">
         <div class="box-title">Example 2: Interrupting a Charging Boss</div>
         <div class="turn-list">
-          <div class="turn-step"><div class="turn-tag">Telegraph<br>Boss Turn 3</div><div class="turn-body">Boss enters <strong>CHARGING!</strong> before unleashing <em>Shattered Cataclysm</em> (1.38× AoE). Check the top Turn Order bar to see which allies act first.</div></div>
-          <div class="turn-step"><div class="turn-tag">Direct Break<br>Weakness Hit</div><div class="turn-body">Any hit dealing <strong>1.5× Weakness</strong> cancels the charge immediately.</div></div>
-          <div class="turn-step"><div class="turn-tag">Combo Break<br>Any Reaction</div><div class="turn-body">No matching weakness ready? Prime the boss with one ally and detonate any Elemental Reaction with the next!<div class="turn-outcome">→ Cancels Cataclysm, pushes boss -30% back on Turn Order, +1 Focus, +35 Tactics XP.</div></div></div>
+          <div class="turn-step"><div class="turn-tag">Telegraph<br>Boss Turn 2/5/8</div><div class="turn-body">Boss enters <strong>CHARGING!</strong> before unleashing <em>Shattered Cataclysm</em> (1.38× AoE). Check the top Turn Order bar to see which allies act first.</div></div>
+          <div class="turn-step"><div class="turn-tag">Direct Break<br>Weakness Hit</div><div class="turn-body">Against core-element bosses, any hit dealing <strong>1.5× Weakness</strong> cancels the charge immediately.</div></div>
+          <div class="turn-step"><div class="turn-tag">Combo Break<br>Any Reaction</div><div class="turn-body">No matching weakness ready—or fighting a <strong>Prism Boss</strong> (which requires an Elemental Reaction to interrupt)? Prime the boss with one ally and detonate any Reaction with the next!<div class="turn-outcome">→ Cancels Cataclysm, pushes boss -30% back on Turn Order, +1 Focus, +35 Tactics XP.</div></div></div>
         </div>
       </div>
     </div>
@@ -325,10 +326,10 @@
         <table>
           <thead><tr><th>Target Tier</th><th>Milestone</th><th>Min Lv</th><th>Materials Needed</th><th>Gold</th></tr></thead>
           <tbody>
-            <tr><td><strong>Tier 2</strong></td><td>Early Awakening</td><td>Lv. 4</td><td>3× Element Mat</td><td>60g</td></tr>
-            <tr><td><strong>Tier 3</strong></td><td>Story Climax Tier (beats Sovereign)</td><td>Lv. 9</td><td>5× Element Mat + 2× Aether Dust</td><td>160g</td></tr>
-            <tr><td><strong>Tier 4</strong></td><td>Postgame: Late-Game Mastery</td><td>Lv. 15</td><td>8× Element Mat + 4× Aether + 2× Prism Core</td><td>340g</td></tr>
-            <tr><td><strong>Tier 5</strong></td><td>Postgame: Apex Dedication</td><td>Lv. 22</td><td>12× Element Mat + 6× Aether + 5× Prism + 2× Apex Sigil</td><td>680g</td></tr>
+            <tr><td><strong>Tier 2</strong></td><td>Early Awakening</td><td>Lv. 6</td><td>5× Element Mat</td><td>120g</td></tr>
+            <tr><td><strong>Tier 3</strong></td><td>Story Climax Tier (beats Sovereign)</td><td>Lv. 14</td><td>8× Element Mat + 4× Aether Dust</td><td>320g</td></tr>
+            <tr><td><strong>Tier 4</strong></td><td>Postgame: Late-Game Mastery</td><td>Lv. 22</td><td>12× Element Mat + 6× Aether + 4× Prism Core</td><td>680g</td></tr>
+            <tr><td><strong>Tier 5</strong></td><td>Postgame: Apex Dedication</td><td>Lv. 32</td><td>16× Element Mat + 10× Aether + 8× Prism + 3× Apex Sigil</td><td>1350g</td></tr>
           </tbody>
         </table>
       </div>
@@ -377,7 +378,7 @@
     'fire+water':  { name: 'STEAM BURST',   mult: '+30% Bonus Dmg', desc: 'Scalding vapor damages and weakens enemy attacks (-25% ATK for 2 turns).' },
     'earth+water': { name: 'MIRE BIND',     mult: '+28% Bonus Dmg', desc: 'Heavy mud deals bonus damage & pushes target -35% down the Turn Timeline.' },
     'earth+wind':  { name: 'SANDSTORM',     mult: '+30% Bonus Dmg', desc: 'Abrasive grit shreds target Defense (-30% DEF for 2 turns).' },
-    'earth+fire':  { name: 'MAGMA CRACK',   mult: '+62% Bonus Dmg', desc: 'Molten burst for massive single-target nuke damage.' },
+    'earth+fire':  { name: 'MAGMA CRACK',   mult: '+62% Bonus Dmg', desc: 'Molten burst that ignores 30% enemy DEF for massive single-target nuke damage.' },
     'water+wind':  { name: 'FROST SQUALL',  mult: '+28% Bonus Dmg', desc: 'Chilling crosswind slows target Speed (-25% SPD for 2 turns).' },
     'prism+any':   { name: 'PRISM SHATTER', mult: '+55% Bonus Dmg', desc: 'Detonates ANY Prime for heavy burst damage & refunds +1 Team Focus!' },
   };

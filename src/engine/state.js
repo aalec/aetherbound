@@ -7,7 +7,7 @@ import { TOWN } from '../data/world.js';
 const SAVE_KEY = 'aetherbound_proto_v1';
 
 export function xpNeededForLevel(level) {
-  return Math.round(65 + level * 42 + level * level * 9);
+  return Math.round(55 + level * 32 + level * level * 4.5);
 }
 
 export function createInitialState() {
@@ -175,12 +175,12 @@ export function computeCharacterStats(state, charId) {
   const g = computeGlobalBonuses(state);
 
   const lv = inst.level - 1;
-  const tierMult = 1 + (inst.tier - 1) * 0.22; // Tier 1: 1.0x, T2: 1.22x, T3: 1.44x, T4: 1.66x, T5: 1.88x
+  const tierMult = 1 + (inst.tier - 1) * 0.16; // Tier 1: 1.0x, T2: 1.16x, T3: 1.32x, T4: 1.48x, T5: 1.64x
 
   let hp = (def.base.hp + def.growth.hp * lv) * tierMult;
   let atk = (def.base.atk + def.growth.atk * lv) * tierMult;
   let defStat = (def.base.def + def.growth.def * lv) * tierMult;
-  let spd = (def.base.spd + def.growth.spd * lv) * (1 + (inst.tier - 1) * 0.08);
+  let spd = (def.base.spd + def.growth.spd * lv) * (1 + (inst.tier - 1) * 0.06);
 
   let crit = 0.08;
   let healPct = g.healPct;
@@ -256,7 +256,7 @@ export function grantActionXp(state, charId, xpAmount, breakdown) {
 
   let levelsGained = 0;
   const newSkills = [];
-  while (inst.xp >= xpNeededForLevel(inst.level) && inst.level < 35) {
+  while (inst.xp >= xpNeededForLevel(inst.level) && inst.level < 40) {
     inst.xp -= xpNeededForLevel(inst.level);
     inst.level += 1;
     levelsGained += 1;
@@ -372,15 +372,22 @@ export function claimQuest(state, questId) {
   }
   let unlockedChar = null;
   if (r.unlockChar && state.roster[r.unlockChar]) {
-    state.roster[r.unlockChar].unlocked = true;
+    const inst = state.roster[r.unlockChar];
+    inst.unlocked = true;
     // Start newly unlocked characters near party average level - 1 so they're fun to rotate in!
     const activeIds = [...state.party.front, ...state.party.back];
     const avgLv = Math.max(1, Math.round(activeIds.reduce((s, id) => s + state.roster[id].level, 0) / activeIds.length) - 1);
-    state.roster[r.unlockChar].level = Math.max(state.roster[r.unlockChar].level, avgLv);
+    inst.level = Math.max(inst.level, avgLv);
     const def = CHAR_BY_ID[r.unlockChar];
-    for (const [lvStr, skId] of Object.entries(def.learnset)) {
-      if (state.roster[r.unlockChar].level >= Number(lvStr) && !state.roster[r.unlockChar].learnedSkills.includes(skId)) {
-        state.roster[r.unlockChar].learnedSkills.push(skId);
+    const learnEntries = Object.entries(def.learnset || {}).sort((a, b) => Number(a[0]) - Number(b[0]));
+    for (const [lvStr, skId] of learnEntries) {
+      if (inst.level >= Number(lvStr)) {
+        if (!inst.learnedSkills.includes(skId)) {
+          inst.learnedSkills.push(skId);
+        }
+        if (inst.equippedSkills.length < 4 && !inst.equippedSkills.includes(skId)) {
+          inst.equippedSkills.push(skId);
+        }
       }
     }
     unlockedChar = def.name;
@@ -400,6 +407,27 @@ export function restAtTown(state) {
 
 export function getActivePartyIds(state) {
   return [...state.party.front, ...state.party.back];
+}
+
+export function isMaterialUnlockedInShop(state, matId) {
+  const coreMats = new Set(['stone_core', 'tide_pearl', 'ember_shard', 'gale_plume']);
+  if (coreMats.has(matId)) {
+    return { unlocked: true, reason: '' };
+  }
+  const done = state?.completedQuests || {};
+  if (matId === 'aether_dust') {
+    if (done.q_rankup || done.q_balance) return { unlocked: true, reason: '' };
+    return { unlocked: false, reason: 'Complete Quest: First Awakening or Echoes of Balance' };
+  }
+  if (matId === 'prism_core') {
+    if (done.q_story_climax) return { unlocked: true, reason: '' };
+    return { unlocked: false, reason: 'Complete Quest: The Shattered Sovereign' };
+  }
+  if (matId === 'apex_sigil') {
+    if (done.q_tier4_trial) return { unlocked: true, reason: '' };
+    return { unlocked: false, reason: 'Complete Quest: Monolith Warden [T4]' };
+  }
+  return { unlocked: false, reason: 'Unknown material' };
 }
 
 export function buyEquipment(state, equipId) {
@@ -427,6 +455,8 @@ export function buyTome(state, skillId) {
 export function buyMaterial(state, matId) {
   const mat = MATERIALS[matId];
   if (!mat) return { ok: false, reason: 'Invalid material' };
+  const lock = isMaterialUnlockedInShop(state, matId);
+  if (!lock.unlocked) return { ok: false, reason: lock.reason };
   const price = getShopPrice(state, mat.price);
   if (state.gold < price) return { ok: false, reason: 'Not enough Gold' };
   state.gold -= price;

@@ -1,7 +1,7 @@
 export const MATERIALS = {
-  stone_core:  { id: 'stone_core',  name: 'Stone Core',   color: '#f59e0b', price: 30, desc: 'Earth rank-up & crafting ore.' },
+  stone_core:  { id: 'stone_core',  name: 'Stone Core',   color: '#ca8a04', price: 30, desc: 'Earth rank-up & crafting ore.' },
   tide_pearl:  { id: 'tide_pearl',  name: 'Tide Pearl',   color: '#38bdf8', price: 30, desc: 'Water rank-up & alchemy pearl.' },
-  ember_shard: { id: 'ember_shard', name: 'Ember Shard',  color: '#fb923c', price: 30, desc: 'Fire rank-up & forging crystal.' },
+  ember_shard: { id: 'ember_shard', name: 'Ember Shard',  color: '#ef4444', price: 30, desc: 'Fire rank-up & forging crystal.' },
   gale_plume:  { id: 'gale_plume',  name: 'Gale Plume',   color: '#34d399', price: 30, desc: 'Wind rank-up & swiftness feather.' },
   aether_dust: { id: 'aether_dust', name: 'Aether Dust',  color: '#cbd5e1', price: 75, desc: 'Rare Tier 3+ essence for rank-ups.' },
   prism_core:  { id: 'prism_core',  name: 'Prism Core',   color: '#e879f9', price: 140, desc: 'Volatile late-game Tier 4–5 crystal.' },
