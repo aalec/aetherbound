@@ -1,32 +1,54 @@
-import { CHARACTERS, CHAR_BY_ID } from '../data/characters.js';
+import { CHARACTERS, CHAR_BY_ID, getTierUpgradeCost } from '../data/characters.js';
 import { CORE_ELEMENTS, ELEMENTS, getElementMultiplier } from '../data/elements.js';
-import { EQUIPMENT, MATERIALS, TOWN_UPGRADES, TOME_PRICES } from '../data/items.js';
-import { QUESTS } from '../data/quests.js';
+import { EQUIPMENT, GEAR_SETS, MATERIALS, TOWN_UPGRADES, TOME_PRICES } from '../data/items.js';
+import { QUESTS, getQuestsForMap } from '../data/quests.js';
 import { SKILLS, TOME_SHOP_IDS } from '../data/skills.js';
+import { MAPS, MAP_BY_ID, getMap } from '../data/world.js';
 import { renderCharacterAvatarDataUrl } from '../engine/sprites.js';
 import {
+  AI_STANCES,
   CURRENCIES,
   CURRENCY_ORDER,
+  applyLoadout,
+  autoEquipHero,
+  autoEquipSquad,
   buyEquipment,
   buyMaterial,
   buyTome,
   buyTownUpgrade,
   canAfford,
   canRankUp,
+  claimBounty,
+  claimMapExplorationBonus,
   claimQuest,
   computeCharacterStats,
   computeGlobalBonuses,
-  equipItemOnChar,
+  computeTeamResonance,
+  deleteLoadout,
+  ensureBounties,
+  exportSaveString,
   getActivePartyIds,
   getAvailableSkillsForChar,
-  getEquippedOwner,
+  getCharacterSetBonuses,
+  getEquipmentStats,
+  getHighestUnlockedMapIndex,
+  getMapExploration,
   getQuestProgress,
   getShopCost,
-  isMaterialUnlockedInShop,
+  getTemperCost,
+  getTierLevelCap,
+  importSaveString,
+  isMapStoryComplete,
   missingCostReason,
   performRankUp,
+  resetState,
   restAtTown,
+  saveLoadout,
   saveState,
+  sellEquipment,
+  sellJunkEquipment,
+  temperEquipment,
+  travelToMap,
   xpNeededForLevel,
 } from '../engine/state.js';
 import { sfx } from '../engine/sfx.js';
@@ -34,11 +56,55 @@ import { sfx } from '../engine/sfx.js';
 const avatarCache = new Map();
 
 const PARTY_MAX = { front: 2, back: 3 };
+const LOADOUT_SLOTS = 5;
+const MAX_TEMPER = 5;
+
+/** First map whose shops stock each rare material. buyMaterial() in state.js has the final say. */
+const MATERIAL_SHOP_MAP = { aether_dust: 4, prism_core: 9, apex_sigil: 15 };
+
 const GEAR_SLOTS = [
-  { id: 'weapon', label: 'Weapon', plural: 'Weapons' },
-  { id: 'armor', label: 'Armor', plural: 'Armor' },
-  { id: 'accessory', label: 'Accessory', plural: 'Accessories' },
+  { id: 'weapon', label: 'Weapon' },
+  { id: 'armor', label: 'Armor' },
+  { id: 'accessory', label: 'Accessory' },
 ];
+const ROLES = [
+  { id: 'tank', label: 'Tank' },
+  { id: 'healer', label: 'Healer' },
+  { id: 'carry', label: 'Carry' },
+  { id: 'support', label: 'Support' },
+];
+const ROLE_LABEL = Object.fromEntries(ROLES.map(r => [r.id, r.label]));
+const ALL = { id: 'all', label: 'All' };
+
+/** Gear stats in display order. `ref` is one "good roll" at Tier 1, used to compare unlike stats. */
+const GEAR_STATS = [
+  { id: 'atk', label: 'ATK', ref: 12 },
+  { id: 'hp', label: 'HP', ref: 45 },
+  { id: 'def', label: 'DEF', ref: 12 },
+  { id: 'spd', label: 'SPD', ref: 9 },
+  { id: 'crit', label: 'Crit', ref: 0.08, pct: true },
+  { id: 'healPct', label: 'Healing', ref: 0.2, pct: true },
+  { id: 'shieldPct', label: 'Shields', ref: 0.2, pct: true },
+  { id: 'reactionPct', label: 'Reaction', ref: 0.2, pct: true },
+];
+const ROLE_WEIGHTS = {
+  tank: { hp: 1, def: 1.1, shieldPct: 0.8, atk: 0.35, spd: 0.2 },
+  healer: { healPct: 1.3, hp: 0.6, shieldPct: 0.6, spd: 0.6, atk: 0.35, def: 0.4 },
+  carry: { atk: 1.2, crit: 0.9, reactionPct: 0.7, spd: 0.5, hp: 0.25, def: 0.2 },
+  support: { spd: 1.1, atk: 0.7, hp: 0.4, def: 0.4, crit: 0.4, healPct: 0.3, shieldPct: 0.4 },
+};
+const GEAR_SORTS = [
+  { id: 'fit', label: 'Best fit' },
+  { id: 'atk', label: 'ATK' },
+  { id: 'hp', label: 'HP' },
+  { id: 'def', label: 'DEF' },
+  { id: 'spd', label: 'SPD' },
+];
+
+/** Dragging: pointer distance from the list edge that scrolls it, and speed in px per 60Hz frame. */
+const EDGE_ZONE = 56;
+const EDGE_SPEED = { min: 4, max: 12 };
+const TOUCH_HOLD_MS = 170;
 
 function svgIcon(body) {
   return `<svg class="ui-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${body}</svg>`;
@@ -60,12 +126,35 @@ const ICONS = {
   users: svgIcon('<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>'),
   sliders: svgIcon('<line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="2" y1="14" x2="6" y2="14"/><line x1="10" y1="8" x2="14" y2="8"/><line x1="18" y1="16" x2="22" y2="16"/>'),
   grip: '<svg class="ui-icon grip-icon" width="12" height="14" viewBox="0 0 12 14" fill="currentColor" aria-hidden="true"><circle cx="3.5" cy="3" r="1.25"/><circle cx="8.5" cy="3" r="1.25"/><circle cx="3.5" cy="7" r="1.25"/><circle cx="8.5" cy="7" r="1.25"/><circle cx="3.5" cy="11" r="1.25"/><circle cx="8.5" cy="11" r="1.25"/></svg>',
+  check: svgIcon('<path d="M20 6 9 17l-5-5"/>'),
+  map: svgIcon('<path d="M9 4 3 6.5v13.5l6-2.5 6 2.5 6-2.5V4l-6 2.5z"/><path d="M9 4v13.5"/><path d="M15 6.5V20"/>'),
+  anvil: svgIcon('<path d="M7 6h14c0 4-3 6-7 6v3h2v4H7v-4h2v-3C5 12 3 9.5 3 7h4z"/>'),
+  crown: svgIcon('<path d="M3 7l4.5 4L12 5l4.5 6L21 7l-2 12H5z"/>'),
+  chest: svgIcon('<rect x="3" y="7" width="18" height="13" rx="2"/><path d="M3 12h18"/><path d="M12 10.5v4"/>'),
+  book: svgIcon('<path d="M4 19.5V5a2 2 0 0 1 2-2h14v18H6a2 2 0 0 1-2-1.5zm0 0A2 2 0 0 1 6 17h14"/>'),
+  save: svgIcon('<path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M4 20h16"/>'),
 };
 
 const CLOSE_BUTTON = `<button class="btn-close" id="modalClose" aria-label="Close">${ICONS.close}</button>`;
 
+function esc(text) {
+  return String(text ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+
+/** 9,850 in full, then 124.5k and 1.24M so chips keep their width late in the game. */
+function num(val) {
+  const n = Math.round(val || 0);
+  if (n >= 1e6) return `${(n / 1e6).toFixed(2)}M`;
+  if (n >= 1e5) return `${(n / 1e3).toFixed(1)}k`;
+  return n.toLocaleString('en-US');
+}
+
 function pct(val) {
   return `${Math.round((val || 0) * 100)}%`;
+}
+
+function barPct(part, whole) {
+  return Math.max(0, Math.min(100, Math.round((part / Math.max(1, whole)) * 100)));
 }
 
 function plural(n, word) {
@@ -77,19 +166,26 @@ function listNames(names) {
   return `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
 }
 
-function hpBarColor(hpPct) {
-  const p = hpPct ?? 1;
+function hpBarColor(p) {
   if (p > 0.5) return '#22c55e';
   if (p > 0.25) return '#f59e0b';
   return '#ef4444';
 }
 
+function hpFraction(inst) {
+  return Math.max(0, Math.min(1, inst.hpPct ?? 1));
+}
+
 function hpPercent(inst) {
-  return Math.max(0, Math.min(100, Math.round((inst.hpPct ?? 1) * 100)));
+  return Math.round(hpFraction(inst) * 100);
 }
 
 function hpBar(inst) {
-  return `<div class="mini-hp"><div style="width:${hpPercent(inst)}%;background:${hpBarColor(inst.hpPct)}"></div></div>`;
+  return `<div class="mini-hp"><div style="width:${hpPercent(inst)}%;background:${hpBarColor(hpFraction(inst))}"></div></div>`;
+}
+
+function progBar(part, whole, cls = '') {
+  return `<div class="prog-bar"><div class="prog-fill ${cls}" style="width:${barPct(part, whole)}%"></div></div>`;
 }
 
 function elBadge(elId) {
@@ -110,48 +206,153 @@ function skillTags(sk, heroElement = null) {
   `;
 }
 
+// === CURRENCY AND COSTS ===
+
 function currencyChip(key, amount, opts = {}) {
   const c = CURRENCIES[key];
   if (!c) return '';
-  const cls = opts.dim ? `cur-val cur-${key} is-short` : `cur-val cur-${key}`;
-  const label = opts.full ? `${amount} ${c.name}` : `${amount}${c.short}`;
-  return `<span class="${cls}" title="${c.name} (${c.source})"><span class="cur-dot"></span>${label}</span>`;
+  const label = opts.full ? `${num(amount)} ${c.name}` : `${num(amount)}${c.short}`;
+  return `<span class="cur-val cur-${key} ${opts.dim ? 'is-short' : ''}" title="${c.name}"><span class="cur-dot"></span>${label}</span>`;
 }
 
+function costKeys(cost) {
+  return CURRENCY_ORDER.filter(k => (cost?.[k] || 0) > 0);
+}
+
+/** Currencies the player is short of are dimmed when `state` is passed. */
 function costHtml(cost, state = null) {
-  return CURRENCY_ORDER
-    .filter(k => (cost?.[k] || 0) > 0)
+  return costKeys(cost)
     .map(k => currencyChip(k, cost[k], { dim: state ? (state[k] || 0) < cost[k] : false }))
     .join('');
 }
 
-function costAriaLabel(cost) {
-  return CURRENCY_ORDER
-    .filter(k => (cost?.[k] || 0) > 0)
-    .map(k => `${cost[k]} ${CURRENCIES[k].name}`)
-    .join(', ');
+const MAT_SHORT = {
+  stone_core: 'Stone',
+  tide_pearl: 'Pearl',
+  ember_shard: 'Ember',
+  gale_plume: 'Plume',
+  aether_dust: 'Dust',
+  prism_core: 'Prism',
+  apex_sigil: 'Sigil',
+};
+
+function matCostHtml(mats, state) {
+  return Object.entries(mats || {}).map(([m, q]) => {
+    const short = (state.materials[m] || 0) < q;
+    const label = MAT_SHORT[m] || MATERIALS[m]?.name || m;
+    return `<span class="mat-val ${short ? 'is-short' : ''}" title="${MATERIALS[m]?.name || m}"><span class="dot" style="background:${MATERIALS[m]?.color || '#fff'}"></span>${q} ${label}</span>`;
+  }).join('');
+}
+
+function costAriaLabel(cost, mats = {}) {
+  return [
+    ...costKeys(cost).map(k => `${cost[k]} ${CURRENCIES[k].name}`),
+    ...Object.entries(mats).map(([m, q]) => `${q} ${MATERIALS[m]?.name || m}`),
+  ].join(', ');
 }
 
 function walletHtml(state) {
-  return CURRENCY_ORDER
-    .map(k => currencyChip(k, state[k] || 0))
-    .join('');
+  return CURRENCY_ORDER.map(k => currencyChip(k, state[k] || 0)).join('');
 }
 
-function rewardChips(rewards = {}, mats = {}) {
-  const curChips = CURRENCY_ORDER
-    .filter(k => (rewards?.[k] || 0) > 0)
+function buyButton(state, attr, label, cost, extra = '') {
+  const affordable = canAfford(state, cost);
+  return `<button class="btn-buy btn-sm" ${attr} aria-label="${label} for ${costAriaLabel(cost)}" title="${affordable ? '' : missingCostReason(state, cost)}" ${affordable ? '' : 'disabled'}>${extra}${costHtml(cost, state)}</button>`;
+}
+
+function rewardChips(rewards = {}, mats = rewards?.mats) {
+  const currencies = costKeys(rewards)
     .map(k => `<span class="reward">${currencyChip(k, rewards[k], { full: true })}</span>`)
     .join('');
-  const matChips = Object.entries(mats || {}).map(([m, q]) => `
+  const materials = Object.entries(mats || {}).map(([m, q]) => `
     <span class="reward"><span class="dot" style="background:${MATERIALS[m]?.color || '#fff'}"></span>${q} ${MATERIALS[m]?.name || m}</span>
   `).join('');
-  return `${curChips}${matChips}`;
+  return `${currencies}${materials}`;
 }
 
-function gearStats(eq) {
-  return eq ? eq.desc.split('. ')[0].replace(/\.$/, '') : '';
+/** Everything a quest or chest can pay: hero, gear, tome, currencies and materials. */
+function lootChips(r = {}) {
+  const hero = CHAR_BY_ID[r.unlockChar];
+  return `
+    ${hero ? `<span class="reward">${renderAvatar(hero, 1, 26)}${hero.name} joins</span>` : ''}
+    ${r.equip ? `<span class="reward">${ICONS.shield}${EQUIPMENT[r.equip]?.name || r.equip}</span>` : ''}
+    ${r.tome ? `<span class="reward">${ICONS.tome}${SKILLS[r.tome]?.name || r.tome}</span>` : ''}
+    ${rewardChips(r)}
+  `;
 }
+
+// === GEAR ===
+
+function gearOwner(state, uid) {
+  return Object.values(state.roster).find(r => r.unlocked && GEAR_SLOTS.some(s => r.equip[s.id] === uid)) || null;
+}
+
+function formatStat(stat, val, signed = true) {
+  const text = stat.pct ? `${Math.round(Math.abs(val) * 100)}%` : num(Math.abs(val));
+  return `${val < 0 ? '−' : signed ? '+' : ''}${text} ${stat.label}`;
+}
+
+function gearStatsText(stats) {
+  return GEAR_STATS.filter(s => stats[s.id]).map(s => formatStat(s, stats[s.id])).join(', ');
+}
+
+/** "+18 ATK −4 DEF": what changes if these stats replace the ones being worn. */
+function gearDeltas(stats, worn) {
+  const deltas = GEAR_STATS
+    .map(s => ({ s, d: (stats[s.id] || 0) - (worn[s.id] || 0) }))
+    .filter(({ s, d }) => Math.abs(d) >= (s.pct ? 0.005 : 0.5));
+  if (!deltas.length) return '<span class="delta">Same stats</span>';
+  return deltas.map(({ s, d }) => `<span class="delta ${d > 0 ? 'up' : 'down'}">${formatStat(s, d)}</span>`).join('');
+}
+
+function gearFit(stats, role) {
+  const weights = ROLE_WEIGHTS[role] || ROLE_WEIGHTS.support;
+  return GEAR_STATS.reduce((sum, s) => sum + ((stats[s.id] || 0) / s.ref) * (weights[s.id] || 0), 0);
+}
+
+function gearName(item) {
+  const name = EQUIPMENT[item.equipId]?.name || item.equipId;
+  return item.temper > 0 ? `${name} <span class="temper-lv">+${item.temper}</span>` : name;
+}
+
+function setTag(eq) {
+  const set = GEAR_SETS[eq.setId];
+  return set ? `<span class="set-tag" title="${set.name} set"><span class="dot" style="background:${set.color}"></span>${set.name}</span>` : '';
+}
+
+function gearTags(eq) {
+  return `<span class="tier-mini">T${eq.tier}</span><span class="tier-mini">${ROLE_LABEL[eq.role] || ''}</span>${setTag(eq)}`;
+}
+
+function hasForge(state) {
+  return !!state.unlockedSystems?.resonanceForge;
+}
+
+function isMapUnlocked(state, mapId) {
+  return state.unlockedMaps.includes(mapId);
+}
+
+/** Tier 1 gear is cheap to rebuy, so only better or tempered pieces ask before selling. */
+function sellNeedsConfirm(item) {
+  return (EQUIPMENT[item.equipId]?.tier || 1) > 1 || (item.temper || 0) > 0;
+}
+
+/** Each Temper level adds 20% to the sale price, matching sellEquipment(). */
+function sellPrice(item) {
+  const sell = EQUIPMENT[item.equipId]?.sell || {};
+  const mult = 1 + (item.temper || 0) * 0.2;
+  return Object.fromEntries(costKeys(sell).map(k => [k, Math.round(sell[k] * mult)]));
+}
+
+function pills(group, options, current, label) {
+  return `
+    <div class="pills" role="group" aria-label="${label}">
+      ${options.map(o => `<button class="pill ${o.id === current ? 'on' : ''}" data-filter="${group}:${o.id}" aria-pressed="${o.id === current}">${o.label}</button>`).join('')}
+    </div>
+  `;
+}
+
+// === AVATARS ===
 
 function inferShapeForElement(element) {
   if (element === 'earth') return 'bulwark';
@@ -185,10 +386,14 @@ function renderAvatar(unitDef, tier = 1, size = 36, opts = null) {
   const el = ELEMENTS[unitDef?.element] || ELEMENTS.aether;
   const url = getCachedAvatar(unitDef, tier, size * 2, opts);
   if (url) {
-    return `<img class="avatar-thumb ${AVATAR_CLASS[size]}" src="${url}" alt="" width="${size}" height="${size}" />`;
+    return `<img class="avatar-thumb ${AVATAR_CLASS[size]}" src="${url}" alt="" width="${size}" height="${size}" draggable="false" />`;
   }
   const initial = (unitDef?.name || '?').slice(0, 1).toUpperCase();
   return `<span class="avatar-thumb ${AVATAR_CLASS[size]}" style="background:${el.bg};color:${el.color}">${initial}</span>`;
+}
+
+function unlockHint(c) {
+  return `Map ${getMap(c.unlockMap).index}: ${c.unlockHint || 'Story quest'}`;
 }
 
 /** The one or two core elements that hit this squad hardest. */
@@ -212,8 +417,41 @@ function hasZeroFocusSkill(skillIds) {
   return skillIds.some(id => id && SKILLS[id] && SKILLS[id].cost === 0 && !SKILLS[id].cooldown);
 }
 
+function hasUnseenSkills(inst) {
+  return Array.isArray(inst?.unseenSkills) && inst.unseenSkills.length > 0;
+}
+
+function isSkillUnseen(inst, sk, extraSet = null) {
+  if (!sk) return false;
+  if (extraSet && (extraSet.has(sk.id) || extraSet.has(sk.name))) return true;
+  if (!Array.isArray(inst?.unseenSkills) || !inst.unseenSkills.length) return false;
+  return inst.unseenSkills.includes(sk.id) || inst.unseenSkills.includes(sk.name);
+}
+
+function findMentionedSkills(tip) {
+  if (!tip) return [];
+  const matches = [];
+  for (const sk of Object.values(SKILLS)) {
+    if (!sk?.name || sk.name.length < 4) continue;
+    const escaped = sk.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    if (new RegExp(`\\b${escaped}\\b`, 'i').test(tip)) {
+      matches.push(sk);
+    }
+  }
+  return matches;
+}
+
+/** Heroes at their Tier's level cap earn no more XP until they Ascend. */
+function atLevelCap(inst) {
+  return inst.level >= getTierLevelCap(inst.tier);
+}
+
 function readyQuests(state) {
-  return QUESTS.filter(q => getQuestProgress(state, q).ready);
+  return QUESTS.filter(q => isMapUnlocked(state, q.mapId) && getQuestProgress(state, q).ready);
+}
+
+function readyBounties(state) {
+  return ensureBounties(state).filter(b => b.progress >= b.target).length;
 }
 
 function buttonSelector(el) {
@@ -223,38 +461,83 @@ function buttonSelector(el) {
 }
 
 export class ModalManager {
-  constructor(rootEl, getState, onStateChanged, toast) {
+  constructor(rootEl, getState, onStateChanged, toast, callbacks = {}) {
     this.root = rootEl;
     this.getState = getState;
     this.onStateChanged = onStateChanged;
     this.toast = toast;
+    this.callbacks = callbacks || {};
     this.activeModal = null;
     this.mountedView = null;
-    this.selectedCharId = 'bram';
+    this.selectedCharId = 'lyra';
     this.squadTab = 'formation'; // 'formation' | 'build'
     this.townTab = 'quests'; // 'quests' | 'gear' | 'tomes' | 'mats' | 'upgrades' | 'inn'
-    this.questOrder = null;
+    this.guideTab = 'guide'; // 'guide' | 'save'
+    this.atlasAct = 1;
+    this.loadoutSlot = 0;
+    this.filters = {
+      gearView: 'buy', gearRole: 'all', gearSlot: 'all', bagSlot: 'all',
+      gearSort: 'fit', tomeElement: 'all', matQty: '1',
+    };
+    this.otherQuestIds = null;
     this.pickingSkillSlot = null;
+    this.pickingGearSlot = null;
+    this.armedSell = null;
     this.onDismissCallback = null;
     this._dragCleanup = null;
+    this._dragging = false;
+    this._ignoreClickUntil = 0;
     this._lastTileTap = { id: null, at: 0 };
+    this._viewedBuildCharId = null;
+    this._pickerNewSkills = null;
 
     if (this.root) {
       this.root.addEventListener('click', (e) => {
+        // Letting go of a dragged hero over the backdrop is not a click on it
+        if (performance.now() < this._ignoreClickUntil) return;
         if (e.target === this.root && this.activeModal && this.activeModal !== 'summary') {
           sfx.tap();
           this.close();
         }
       });
-      // Escape backs out of the skill picker before it closes the whole window
+      // iOS only lets a page stop native scrolling from a listener that existed before the touch
+      this.root.addEventListener('touchmove', (e) => {
+        if (this._dragging && e.cancelable) e.preventDefault();
+      }, { passive: false });
+      // Typing a loadout name or save code must not trigger game shortcuts
+      this.root.addEventListener('keydown', (e) => {
+        if (e.key !== 'Escape' && e.target.matches?.('input, textarea')) e.stopPropagation();
+      });
+      // Escape backs out of a picker before it closes the whole window
       window.addEventListener('keydown', (e) => {
-        if (e.key === 'Escape' && this.activeModal === 'squad' && this.pickingSkillSlot !== null) {
+        if (e.key === 'Escape' && this.activeModal === 'squad' && this._isPicking()) {
           e.stopPropagation();
-          this.pickingSkillSlot = null;
+          this._stopPicking();
           this.render();
         }
       }, true);
     }
+  }
+
+  _isPicking() {
+    return this.pickingSkillSlot !== null || this.pickingGearSlot !== null;
+  }
+
+  _stopPicking() {
+    this.pickingSkillSlot = null;
+    this.pickingGearSlot = null;
+    this._pickerNewSkills = null;
+  }
+
+  _clearUnseenForChar(state, charId) {
+    if (!state || !charId) return false;
+    const inst = state.roster?.[charId];
+    if (Array.isArray(inst?.unseenSkills) && inst.unseenSkills.length > 0) {
+      inst.unseenSkills = [];
+      saveState(state);
+      return true;
+    }
+    return false;
   }
 
   _clearActiveDrag() {
@@ -266,10 +549,14 @@ export class ModalManager {
 
   close() {
     this._clearActiveDrag();
+    if (this._viewedBuildCharId) {
+      this._clearUnseenForChar(this.getState(), this._viewedBuildCharId);
+      this._viewedBuildCharId = null;
+    }
     const dismiss = this.onDismissCallback;
     this.activeModal = null;
     this.mountedView = null;
-    this.pickingSkillSlot = null;
+    this._stopPicking();
     this.onDismissCallback = null;
     this.root.classList.add('hidden');
     this.root.innerHTML = '';
@@ -289,15 +576,22 @@ export class ModalManager {
       this.squadTab = 'formation';
     }
     this.activeModal = 'squad';
-    this.pickingSkillSlot = null;
+    this._stopPicking();
     this.onDismissCallback = onDismiss;
     this.render();
   }
 
   openTown(tab = 'quests', onDismiss = null) {
     this.townTab = tab;
-    this.questOrder = null;
+    this.otherQuestIds = null;
     this.activeModal = 'town';
+    this.onDismissCallback = onDismiss;
+    this.render();
+  }
+
+  openAtlas(onDismiss = null) {
+    this.atlasAct = getMap(this.getState().currentMapId).act;
+    this.activeModal = 'atlas';
     this.onDismissCallback = onDismiss;
     this.render();
   }
@@ -309,6 +603,7 @@ export class ModalManager {
   }
 
   openGuide(onDismiss = null) {
+    this.guideTab = 'guide';
     this.activeModal = 'guide';
     this.onDismissCallback = onDismiss;
     this.render();
@@ -330,8 +625,9 @@ export class ModalManager {
     this.render();
   }
 
-  render() {
+  render({ armedSell = null } = {}) {
     this._clearActiveDrag();
+    this.armedSell = armedSell;
     if (!this.activeModal) {
       this.mountedView = null;
       this.root.classList.add('hidden');
@@ -342,6 +638,7 @@ export class ModalManager {
 
     if (this.activeModal === 'squad') this.renderSquadModal();
     else if (this.activeModal === 'town') this.renderTownModal();
+    else if (this.activeModal === 'atlas') this.renderAtlasModal();
     else if (this.activeModal === 'globals') this.renderGlobalsModal();
     else if (this.activeModal === 'guide') this.renderGuideModal();
     else if (this.activeModal === 'encounter') this.renderEncounterModal();
@@ -381,10 +678,171 @@ export class ModalManager {
   }
 
   /** Binds a click handler to every match inside the modal. */
+  /** Binds a click handler to every match inside the modal. */
   on(selector, handler) {
     this.root.querySelectorAll(selector).forEach(el => {
       el.onclick = () => handler(el);
     });
+  }
+
+  /** Shared [data-filter="group:value"] pills. */
+  wireFilters() {
+    this.on('[data-filter]', (el) => {
+      const [group, value] = el.dataset.filter.split(':');
+      if (this.filters[group] === value) return;
+      sfx.tap();
+      this.filters[group] = value;
+      this.render();
+    });
+  }
+
+  /** Refreshes the game bars and this window after an engine call, which has already saved. */
+  _changed() {
+    this.onStateChanged();
+    this.render();
+  }
+
+  tabBar(tabs, current, attr) {
+    return `
+      <div class="tab-bar" role="tablist">
+        ${tabs.map(t => `
+          <button class="tab-btn ${current === t.id ? 'active' : ''}" role="tab" aria-selected="${current === t.id}" data-${attr}="${t.id}">
+            <span class="tab-ico">${t.icon}</span>
+            <span>${t.label}</span>
+            ${t.badge > 0 ? `<span class="notif-dot">${t.badge}</span>` : ''}
+          </button>
+        `).join('')}
+      </div>
+    `;
+  }
+
+  // === WORLD ATLAS ===
+
+  renderAtlasModal() {
+    const state = this.getState();
+    const open = MAPS.filter(m => isMapUnlocked(state, m.id)).length;
+    const acts = [1, 2].map(act => {
+      const maps = MAPS.filter(m => m.act === act);
+      return { id: act, icon: ICONS.map, label: `Act ${act === 1 ? 'I' : 'II'} · Maps ${maps[0].index}–${maps[maps.length - 1].index}` };
+    });
+
+    this.mount(`
+      <div class="modal-card wide tall" role="dialog" aria-modal="true" aria-label="World Atlas">
+        <div class="modal-head">
+          <div class="modal-title">
+            <h2><span>World Atlas</span></h2>
+            <div class="modal-sub">${open} of ${MAPS.length} maps open · Story quests open the next</div>
+          </div>
+          ${CLOSE_BUTTON}
+        </div>
+        ${this.tabBar(acts, this.atlasAct, 'atlas-act')}
+        <div class="modal-body" data-scroll="atlas-${this.atlasAct}">
+          <div class="atlas-grid">
+            ${MAPS.filter(m => m.act === this.atlasAct).map(m => this.atlasCard(state, m)).join('')}
+          </div>
+        </div>
+      </div>
+    `);
+
+    this.on('[data-atlas-act]', (el) => {
+      sfx.tap();
+      this.atlasAct = Number(el.dataset.atlasAct);
+      this.render();
+    });
+
+    this.on('[data-claim-map]', (el) => this._claimExploration(state, el.dataset.claimMap));
+
+    this.on('[data-travel]', (el) => {
+      const res = travelToMap(state, el.dataset.travel);
+      if (!res.ok) {
+        this.toast(res.reason || 'That map is not open yet', '#f59e0b');
+        return;
+      }
+      sfx.tap();
+      this.onDismissCallback = null;
+      this.callbacks?.onTravelMap?.(el.dataset.travel);
+      if (this.activeModal === 'atlas') this.close();
+    });
+  }
+
+  _claimExploration(state, mapId) {
+    const res = claimMapExplorationBonus(state, mapId);
+    if (!res.ok) {
+      this.toast(res.reason || 'Keep exploring this map first', '#f59e0b');
+      return;
+    }
+    sfx.rankUp();
+    this.toast(`${getMap(mapId).name} exploration bonus claimed`, '#f59e0b');
+    this._changed();
+  }
+
+  atlasCard(state, map) {
+    const unlocked = isMapUnlocked(state, map.id);
+    const here = state.currentMapId === map.id;
+    const quests = getQuestsForMap(map.id);
+    const count = (kind) => {
+      const list = quests.filter(q => q.kind === kind);
+      return { done: list.filter(q => state.completedQuests[q.id]).length, total: list.length };
+    };
+    const story = count('story');
+    const optional = count('optional');
+    const explored = getMapExploration(state, map.id);
+    const exploredPct = barPct(explored.found, explored.total);
+
+    const reward = map.unlockReward;
+    const hero = CHAR_BY_ID[reward?.charId];
+    const earned = isMapStoryComplete(state, map.id);
+    const rewardText = hero ? `${hero.name}, ${ROLE_LABEL[hero.role]}` : reward?.system === 'resonance_forge' ? 'Resonance Forge' : 'Convergence Crown';
+    const rewardIcon = hero
+      ? renderAvatar(hero, 1, 36)
+      : `<span class="avatar-thumb system-thumb">${reward?.system === 'resonance_forge' ? ICONS.anvil : ICONS.crown}</span>`;
+
+    let action = `<button class="btn-primary btn-sm" data-travel="${map.id}" aria-label="Travel to ${map.name}">Travel</button>`;
+    if (here) action = '<span class="here-tag">You are here</span>';
+    else if (!unlocked) action = `<span class="lock-note">${ICONS.lock}<span>Locked</span></span>`;
+
+    return `
+      <div class="atlas-card ${here ? 'is-here' : ''} ${unlocked ? '' : 'is-locked'}">
+        <div class="atlas-head">
+          <span class="atlas-num">${map.index}</span>
+          <div class="atlas-id">
+            <div class="atlas-name"><strong>${map.name}</strong>${elBadge(map.element)}</div>
+            <div class="atlas-meta">Tier ${map.recTier} · Lv.${map.recLevel} · ${map.targetMins}</div>
+          </div>
+          <div class="atlas-action">${action}</div>
+        </div>
+        <div class="atlas-unlock" title="${reward?.label || ''}">
+          ${rewardIcon}
+          <div>
+            <span class="xs muted">${earned ? 'Unlocked' : 'Story reward'}</span>
+            <strong>${rewardText}</strong>
+          </div>
+          ${unlocked && explored.complete && !explored.claimed
+            ? `<button class="btn-gold btn-sm" data-claim-map="${map.id}" aria-label="Claim the 100% exploration bonus for ${map.name}">Claim 100% Bonus</button>`
+            : earned ? `<span class="done-mark">${ICONS.check}</span>` : ''}
+        </div>
+        ${unlocked ? `
+          <div class="atlas-stats">
+            <span class="${story.done === story.total ? 'is-done' : ''}">${story.done}/${story.total} Story</span>
+            <span class="${optional.done === optional.total ? 'is-done' : ''}">${optional.done}/${optional.total} Optional</span>
+            <span class="${explored.complete ? 'is-done' : ''}">${exploredPct}% explored</span>
+          </div>
+          ${progBar(explored.found, explored.total, explored.complete ? 'is-full' : '')}
+        ` : `<div class="atlas-lock">${this.atlasLockReason(state, map)}</div>`}
+      </div>
+    `;
+  }
+
+  /** Names the Story quests still standing between the player and this map. */
+  atlasLockReason(state, map) {
+    const prev = MAPS.find(m => m.unlocksNext === map.id);
+    if (!prev) return 'Not open yet';
+    const where = `Map ${prev.index} (${prev.name})`;
+    if (!isMapUnlocked(state, prev.id)) return `Finish ${where} first`;
+    const left = getQuestsForMap(prev.id).filter(q => q.kind === 'story' && !state.completedQuests[q.id]);
+    const ready = left.filter(q => getQuestProgress(state, q).ready);
+    if (left.length && ready.length === left.length) return `Claim your Story rewards from ${where} in Town`;
+    return `Finish Story on ${where}: ${listNames(left.map(q => q.title))}`;
   }
 
   // === SQUAD (TEAM SETUP + HERO BUILD) ===
@@ -393,16 +851,17 @@ export class ModalManager {
     const state = this.getState();
     const activeIds = getActivePartyIds(state);
     if (!state.roster[this.selectedCharId]?.unlocked) {
-      this.selectedCharId = activeIds[0] || 'bram';
+      this.selectedCharId = activeIds[0] || 'lyra';
     }
     const ch = CHAR_BY_ID[this.selectedCharId];
     const inst = state.roster[ch.id];
     const unlocked = CHARACTERS.filter(c => state.roster[c.id]?.unlocked);
     const readyAscendCount = unlocked.filter(c => canRankUp(state, c.id).ok).length;
+    const unseenHeroCount = unlocked.filter(c => hasUnseenSkills(state.roster[c.id])).length;
 
     const tabs = [
       { id: 'formation', icon: ICONS.users, label: 'Team Setup' },
-      { id: 'build', icon: ICONS.sliders, label: 'Hero Build', badge: readyAscendCount },
+      { id: 'build', icon: ICONS.sliders, label: 'Hero Build', badge: readyAscendCount + unseenHeroCount },
     ];
 
     const bodyHtml = this.squadTab === 'formation'
@@ -414,30 +873,24 @@ export class ModalManager {
         <div class="modal-head">
           <div class="modal-title">
             <h2><span>Squad</span></h2>
-            <div class="modal-sub">${activeIds.length}/5 active · ${unlocked.length} of ${CHARACTERS.length} heroes</div>
+            <div class="modal-sub">${activeIds.length}/5 active · ${unlocked.length}/${CHARACTERS.length}<span class="hide-sm"> heroes</span></div>
           </div>
           <div class="wallet-inline">${walletHtml(state)}</div>
           ${CLOSE_BUTTON}
         </div>
-
-        <div class="tab-bar" role="tablist">
-          ${tabs.map(t => `
-            <button class="tab-btn ${this.squadTab === t.id ? 'active' : ''}" role="tab" aria-selected="${this.squadTab === t.id}" data-squad-tab="${t.id}">
-              <span class="tab-ico">${t.icon}</span>
-              <span>${t.label}</span>
-              ${t.badge > 0 ? `<span class="notif-dot">${t.badge}</span>` : ''}
-            </button>
-          `).join('')}
-        </div>
-
+        ${this.tabBar(tabs, this.squadTab, 'squad-tab')}
         ${bodyHtml}
       </div>
     `);
 
     this.on('[data-squad-tab]', (el) => {
       sfx.tap();
+      if (this.squadTab === 'build' && el.dataset.squadTab !== 'build' && this._viewedBuildCharId) {
+        this._clearUnseenForChar(state, this._viewedBuildCharId);
+        this._viewedBuildCharId = null;
+      }
       this.squadTab = el.dataset.squadTab;
-      this.pickingSkillSlot = null;
+      this._stopPicking();
       this.render();
     });
 
@@ -446,6 +899,123 @@ export class ModalManager {
     } else {
       this.wireSquadModal(state, ch, inst);
     }
+  }
+
+  /** True when the squad, skills, gear and stances already equal this saved loadout. */
+  _loadoutIsActive(state, slot) {
+    const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+    if (!same(slot.party?.front, state.party.front) || !same(slot.party?.back, state.party.back)) return false;
+    return getActivePartyIds(state).every(id => {
+      const saved = slot.builds?.[id];
+      const inst = state.roster[id];
+      return !saved || (
+        same(saved.equippedSkills, inst.equippedSkills)
+        && GEAR_SLOTS.every(s => (saved.equip?.[s.id] || null) === (inst.equip[s.id] || null))
+        && (saved.aiStance || 'balanced') === (inst.aiStance || 'balanced')
+      );
+    });
+  }
+
+  _applyLoadout(state, idx) {
+    const res = applyLoadout(state, idx);
+    if (!res.ok) {
+      this.toast(res.reason || 'Could not apply that loadout', '#f59e0b');
+      return;
+    }
+    sfx.pickup();
+    this.toast(`${res.name || `Loadout ${idx + 1}`} applied`, '#38bdf8');
+    this._changed();
+  }
+
+  loadoutBar(state) {
+    const slots = Array.from({ length: LOADOUT_SLOTS }, (_, i) => state.loadouts?.[i] || null);
+    const picked = slots[this.loadoutSlot];
+    const defaultName = `Loadout ${this.loadoutSlot + 1}`;
+    return `
+      <div class="loadouts">
+        <div class="loadout-slots" role="group" aria-label="Saved loadouts">
+          ${slots.map((slot, i) => {
+            const active = slot && this._loadoutIsActive(state, slot);
+            return `
+              <div class="loadout-cell ${i === this.loadoutSlot ? 'selected' : ''} ${slot ? '' : 'is-empty'}">
+                <button class="loadout-name" data-loadout-select="${i}" aria-pressed="${i === this.loadoutSlot}" aria-label="Loadout ${i + 1}${slot ? `, ${esc(slot.name)}` : ', empty'}">
+                  <span class="loadout-num">${i + 1}</span><span>${slot ? esc(slot.name) : 'Empty'}</span>
+                </button>
+                ${slot
+                  ? `<button class="loadout-go" data-loadout-apply="${i}" ${active ? 'disabled' : ''}>${active ? 'Active' : 'Apply'}</button>`
+                  : `<button class="loadout-go" data-loadout-save="${i}">Save</button>`}
+              </div>
+            `;
+          }).join('')}
+        </div>
+        <div class="loadout-edit">
+          <span class="section-note">Slot ${this.loadoutSlot + 1} keeps your team, skills, gear and stances.</span>
+          <input id="loadoutName" type="text" maxlength="16" autocomplete="off" spellcheck="false" aria-label="Name for loadout ${this.loadoutSlot + 1}" placeholder="${defaultName}" value="${esc(picked?.name || '')}" />
+          <button class="btn-ghost btn-sm" id="btnLoadoutSave" title="Stores your current team, skills, gear and stances in slot ${this.loadoutSlot + 1}">${picked ? 'Overwrite' : 'Save team'}</button>
+          <button class="btn-ghost btn-sm" id="btnLoadoutClear" ${picked ? '' : 'disabled'}>Clear</button>
+        </div>
+      </div>
+    `;
+  }
+
+  wireLoadouts(state) {
+    const input = this.root.querySelector('#loadoutName');
+    const save = (idx, name) => {
+      const label = (name || '').trim() || state.loadouts?.[idx]?.name || `Loadout ${idx + 1}`;
+      const res = saveLoadout(state, idx, label);
+      if (!res.ok) {
+        this.toast(res.reason || 'Could not save that loadout', '#f59e0b');
+        return;
+      }
+      sfx.pickup();
+      this.loadoutSlot = idx;
+      this.toast(`Saved to slot ${idx + 1}: ${label}`, '#38bdf8');
+      this._changed();
+    };
+    this.on('[data-loadout-select]', (el) => {
+      sfx.tap();
+      this.loadoutSlot = Number(el.dataset.loadoutSelect);
+      this.render();
+    });
+    this.on('[data-loadout-apply]', (el) => {
+      this.loadoutSlot = Number(el.dataset.loadoutApply);
+      this._applyLoadout(state, this.loadoutSlot);
+    });
+    this.on('[data-loadout-save]', (el) => {
+      const idx = Number(el.dataset.loadoutSave);
+      save(idx, idx === this.loadoutSlot ? input?.value : '');
+    });
+    this.on('#btnLoadoutSave', () => save(this.loadoutSlot, input?.value));
+    this.on('#btnLoadoutClear', () => {
+      deleteLoadout(state, this.loadoutSlot);
+      sfx.tap();
+      this._changed();
+    });
+    input?.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') save(this.loadoutSlot, input.value);
+    });
+  }
+
+  resonanceBanner(state) {
+    const res = computeTeamResonance(state);
+    if (!hasForge(state)) {
+      return `
+        <div class="resonance is-locked">
+          ${ICONS.lock}
+          <div><strong>Team Resonance</strong><p>Bonuses for matching or mixing elements. Finish Map 10's Story to unlock.</p></div>
+        </div>
+      `;
+    }
+    return `
+      <div class="resonance">
+        <div class="resonance-title"><strong>Team Resonance</strong></div>
+        <div class="resonance-list">
+          ${res.active.length
+            ? res.active.map(r => `<span class="resonance-chip" title="${esc(r.desc)}"><strong>${r.name}</strong> ${r.desc}</span>`).join('')
+            : '<span class="muted">None active. Try two Earth, Water, Fire or Wind heroes, or one of each.</span>'}
+        </div>
+      </div>
+    `;
   }
 
   renderFormationBody(state, selectedCh, selectedInst, unlocked, activeIds) {
@@ -473,10 +1043,11 @@ export class ModalManager {
             <div class="tile-head">
               <strong>${c.name}</strong>${elDot(c.element)}
               ${isLeader ? '<span class="leader-tag" title="Leads on the open-world map">Lead</span>' : ''}
+              ${hasUnseenSkills(ci) ? '<span class="new-badge" title="New skill learned">New</span>' : ''}
               ${canUp ? `<span class="ascend-mark" title="Ready to ascend">${ICONS.up}</span>` : ''}
             </div>
             <div class="tile-meta">
-              <span>Lv.${ci.level} · T${ci.tier}</span>
+              <span>Lv.${ci.level} · T${ci.tier} · ${ROLE_LABEL[c.role]}</span>
               <span>${hpPercent(ci)}% HP</span>
             </div>
             ${hpBar(ci)}
@@ -514,17 +1085,22 @@ export class ModalManager {
 
     return `
       <div class="modal-body formation-body" data-scroll="formation">
+        ${this.loadoutBar(state)}
+
         <div class="formation-toolbar">
-          <span>Drag heroes to swap slots, reorder rows, or move off the bench.</span>
+          <span class="drag-hint"><span class="for-mouse">Drag heroes between rows and bench.</span><span class="for-touch">Hold a hero, then drag.</span></span>
           <span class="coverage-row" title="Elements in your active squad">
             ${activeElements.map(el => elDot(el)).join('')}
           </span>
+          <button class="btn-ghost btn-sm" id="btnAutoEquipSquad" title="Gives each active hero the best gear for their role">Auto-Equip Squad</button>
         </div>
 
         <div class="formation-board">
           ${renderRowSlots('back', PARTY_MAX.back, 'Back Row', 'Protected')}
           ${renderRowSlots('front', PARTY_MAX.front, 'Front Row', 'Takes melee hits')}
         </div>
+
+        ${this.resonanceBanner(state)}
 
         <div class="bench-section" data-drop-zone="bench" data-slot-idx="-1">
           <div class="formation-col-head">
@@ -538,7 +1114,7 @@ export class ModalManager {
           ` : `
             <div class="bench-empty">
               ${unlocked.length <= 5
-                ? 'All unlocked heroes are active. Complete Quests to recruit more heroes, or drag a hero here to bench them.'
+                ? 'All unlocked heroes are active. Finish Story quests to recruit more, or drop a hero here to bench them.'
                 : 'No heroes on the bench. Drop an active hero here to bench them.'}
             </div>
           `}
@@ -552,7 +1128,7 @@ export class ModalManager {
             </div>
             <div class="locked-grid">
               ${locked.map(c => {
-                const hint = (c.unlockHint || 'Quest reward').replace(/^Complete (Story Climax )?Quest: /, '').replace(/ \(.*\)$/, '');
+                const hint = unlockHint(c);
                 return `
                   <div class="locked-chip" title="Unlock: ${hint}">
                     ${renderAvatar(c, 1, 26, { silhouette: true })}
@@ -573,7 +1149,7 @@ export class ModalManager {
           ${renderAvatar(selectedCh, selectedInst.tier, 36)}
           <div class="selected-bar-info">
             <div class="tile-head"><strong>${selectedCh.name}</strong>${elBadge(selectedCh.element)}<span class="xs muted">${selPosLabel}</span></div>
-            <div class="xs muted">Lv.${selectedInst.level} · Tier ${selectedInst.tier} · ${selectedCh.passive.name}</div>
+            <div class="xs muted">${ROLE_LABEL[selectedCh.role]} · Lv.${selectedInst.level}/${getTierLevelCap(selectedInst.tier)} · Tier ${selectedInst.tier}</div>
           </div>
         </div>
         <div class="formation-foot-actions">
@@ -646,49 +1222,40 @@ export class ModalManager {
     return true;
   }
 
-  wireFormationModal(state, ch) {
-    const moveToRow = (targetRow) => {
-      if (state.party[targetRow].includes(ch.id)) return;
-      const otherRow = targetRow === 'front' ? 'back' : 'front';
-      state.party[otherRow] = state.party[otherRow].filter(id => id !== ch.id);
-      if (state.party[targetRow].length >= PARTY_MAX[targetRow]) {
-        const displaced = state.party[targetRow].pop();
-        if (state.party[otherRow].length < PARTY_MAX[otherRow]) state.party[otherRow].push(displaced);
-      }
-      state.party[targetRow].push(ch.id);
-      saveState(state);
-      sfx.tap();
-      this.onStateChanged();
-      this.render();
-    };
+  /** Moves a hero to a row, sending the last hero of a full row the other way. */
+  _moveToRow(state, charId, targetRow) {
+    if (state.party[targetRow].includes(charId)) return;
+    const otherRow = targetRow === 'front' ? 'back' : 'front';
+    state.party[otherRow] = state.party[otherRow].filter(id => id !== charId);
+    if (state.party[targetRow].length >= PARTY_MAX[targetRow]) {
+      const displaced = state.party[targetRow].pop();
+      if (state.party[otherRow].length < PARTY_MAX[otherRow]) state.party[otherRow].push(displaced);
+    }
+    state.party[targetRow].push(charId);
+    saveState(state);
+    sfx.tap();
+    this._changed();
+  }
 
-    this.on('#btnFormFront', () => moveToRow('front'));
-    this.on('#btnFormBack', () => moveToRow('back'));
+  wireFormationModal(state, ch) {
+    this.wireLoadouts(state);
+    this.on('#btnAutoEquipSquad', () => {
+      const res = autoEquipSquad(state);
+      sfx.pickup();
+      this.toast(res.changed ? 'Best gear equipped across the squad' : 'Your squad already wears its best gear', '#38bdf8');
+      this._changed();
+    });
+    this.on('#btnFormFront', () => this._moveToRow(state, ch.id, 'front'));
+    this.on('#btnFormBack', () => this._moveToRow(state, ch.id, 'back'));
     this.on('#btnFormBench', () => this._applyFormationDrop(state, ch.id, 'bench', -1));
     this.on('#btnEditSelectedBuild', () => {
       sfx.tap();
       this.squadTab = 'build';
-      this.pickingSkillSlot = null;
+      this._stopPicking();
       this.render();
     });
 
-    // Pointer-Events Drag-and-Drop (works seamlessly on desktop mouse & iOS/Android touch!)
-    const tiles = this.root.querySelectorAll('[data-drag-char]');
-    const findDropTarget = (x, y) => {
-      const slots = this.root.querySelectorAll('.formation-slot[data-drop-zone]');
-      for (const el of slots) {
-        const r = el.getBoundingClientRect();
-        if (x >= r.left && x <= r.right && y >= r.top && y <= r.bottom) return el;
-      }
-      const bench = this.root.querySelector('.bench-section[data-drop-zone="bench"]');
-      if (bench) {
-        const r = bench.getBoundingClientRect();
-        if (x >= r.left && x <= r.right && y >= r.top && y <= r.bottom) return bench;
-      }
-      return null;
-    };
-
-    tiles.forEach(tile => {
+    this.root.querySelectorAll('[data-drag-char]').forEach(tile => {
       tile.addEventListener('keydown', (e) => {
         if (e.key === 'Enter' || e.key === ' ') {
           e.preventDefault();
@@ -697,109 +1264,184 @@ export class ModalManager {
           this.render();
         }
       });
-
-      tile.addEventListener('pointerdown', (e) => {
-        if (e.button !== 0) return;
-        const charId = tile.dataset.dragChar;
-        const startX = e.clientX;
-        const startY = e.clientY;
-        const rect = tile.getBoundingClientRect();
-        const offsetX = startX - rect.left;
-        const offsetY = startY - rect.top;
-
-        let dragging = false;
-        let ghost = null;
-        let hoveredTarget = null;
-
-        const clearHighlight = () => {
-          if (hoveredTarget) {
-            hoveredTarget.classList.remove('is-drop-target');
-            hoveredTarget = null;
-          }
-        };
-
-        const cleanup = () => {
-          window.removeEventListener('pointermove', onMove);
-          window.removeEventListener('pointerup', onUp);
-          window.removeEventListener('pointercancel', onCancel);
-          clearHighlight();
-          tile.classList.remove('is-dragging');
-          document.body.classList.remove('is-dragging-hero');
-          if (ghost && ghost.parentNode) ghost.parentNode.removeChild(ghost);
-          ghost = null;
-          if (this._dragCleanup === cleanup) this._dragCleanup = null;
-        };
-
-        const onMove = (ev) => {
-          const dx = ev.clientX - startX;
-          const dy = ev.clientY - startY;
-          if (!dragging && Math.hypot(dx, dy) > 6) {
-            dragging = true;
-            sfx.tap();
-            tile.classList.add('is-dragging');
-            document.body.classList.add('is-dragging-hero');
-            ghost = tile.cloneNode(true);
-            ghost.classList.remove('is-dragging');
-            ghost.classList.add('drag-ghost');
-            ghost.style.width = `${rect.width}px`;
-            ghost.style.height = `${rect.height}px`;
-            ghost.style.transform = `translate3d(${ev.clientX - offsetX}px, ${ev.clientY - offsetY}px, 0)`;
-            document.body.appendChild(ghost);
-          }
-          if (!dragging) return;
-          ev.preventDefault();
-          if (ghost) {
-            ghost.style.transform = `translate3d(${ev.clientX - offsetX}px, ${ev.clientY - offsetY}px, 0)`;
-          }
-          const target = findDropTarget(ev.clientX, ev.clientY);
-          if (target !== hoveredTarget) {
-            clearHighlight();
-            hoveredTarget = target;
-            if (hoveredTarget) hoveredTarget.classList.add('is-drop-target');
-          }
-        };
-
-        const onUp = (ev) => {
-          const wasDragging = dragging;
-          const target = wasDragging ? findDropTarget(ev.clientX, ev.clientY) : null;
-          cleanup();
-
-          if (wasDragging) {
-            if (target) {
-              const tZone = target.dataset.dropZone;
-              const tIdx = Number(target.dataset.slotIdx);
-              this._applyFormationDrop(state, charId, tZone, tIdx);
-            }
-            return;
-          }
-
-          // Clean tap: select hero, or double-tap to jump straight into Hero Build
-          const now = Date.now();
-          const isDoubleTap = this._lastTileTap.id === charId && (now - this._lastTileTap.at) < 340;
-          this._lastTileTap = { id: charId, at: now };
-          sfx.tap();
-          this.selectedCharId = charId;
-          if (isDoubleTap) {
-            this.squadTab = 'build';
-            this.pickingSkillSlot = null;
-          }
-          this.render();
-        };
-
-        const onCancel = () => cleanup();
-
-        this._clearActiveDrag();
-        this._dragCleanup = cleanup;
-        window.addEventListener('pointermove', onMove, { passive: false });
-        window.addEventListener('pointerup', onUp);
-        window.addEventListener('pointercancel', onCancel);
+      tile.addEventListener('contextmenu', (e) => {
+        if (this._dragCleanup) e.preventDefault();
       });
+      tile.addEventListener('pointerdown', (e) => this._startTileDrag(e, tile, state));
     });
   }
 
+  /**
+   * Pointer-events drag and drop, shared by mouse and touch. Holding a hero near the top or
+   * bottom of the list scrolls it, so all 19 heroes can reach any slot in one drag.
+   *
+   * Mouse drags start after 6px. On touch a quick vertical swipe still scrolls the list, so a
+   * drag starts from the grip, from a sideways move, or after a short hold.
+   */
+  _startTileDrag(e, tile, state) {
+    if (e.button !== 0 || !e.isPrimary) return;
+    const charId = tile.dataset.dragChar;
+    const { pointerId } = e;
+    const start = { x: e.clientX, y: e.clientY };
+    const pointer = { ...start };
+    const rect = tile.getBoundingClientRect();
+    const scroller = this.root.querySelector('.formation-body');
+    const waitForHold = e.pointerType === 'touch' && !e.target.closest('.tile-grip');
+
+    let dragging = false;
+    let moved = false;
+    let ghost = null;
+    let hovered = null;
+    let holdTimer = 0;
+    let raf = 0;
+    let lastFrame = 0;
+    // Grabbing a hero that already sits near an edge must not scroll until it is moved that way
+    const armed = { up: false, down: false };
+
+    const findDropTarget = () => {
+      const { x, y } = pointer;
+      const inside = (r) => x >= r.left && x <= r.right && y >= r.top && y <= r.bottom;
+      if (!inside(scroller.getBoundingClientRect())) return null;
+      for (const el of scroller.querySelectorAll('.formation-slot[data-drop-zone]')) {
+        if (inside(el.getBoundingClientRect())) return el;
+      }
+      const bench = scroller.querySelector('.bench-section');
+      return bench && inside(bench.getBoundingClientRect()) ? bench : null;
+    };
+
+    const setHovered = (target) => {
+      if (target === hovered) return;
+      hovered?.classList.remove('is-drop-target');
+      hovered = target;
+      hovered?.classList.add('is-drop-target');
+    };
+
+    const placeGhost = () => {
+      ghost.style.transform = `translate3d(${pointer.x - (start.x - rect.left)}px, ${pointer.y - (start.y - rect.top)}px, 0)`;
+    };
+
+    const edgeSpeed = () => {
+      const r = scroller.getBoundingClientRect();
+      const zone = Math.min(EDGE_ZONE, r.height / 3);
+      const intoTop = r.top + zone - pointer.y;
+      const intoBottom = pointer.y - (r.bottom - zone);
+      if (intoTop <= 0 || start.y - pointer.y > 8) armed.up = true;
+      if (intoBottom <= 0 || pointer.y - start.y > 8) armed.down = true;
+      const speed = (depth) => EDGE_SPEED.min + (EDGE_SPEED.max - EDGE_SPEED.min) * Math.min(1, depth / zone);
+      if (intoTop > 0 && armed.up) return -speed(intoTop);
+      if (intoBottom > 0 && armed.down) return speed(intoBottom);
+      return 0;
+    };
+
+    const tick = (now) => {
+      if (!dragging) return;
+      const frames = lastFrame ? Math.min(3, (now - lastFrame) / (1000 / 60)) : 1;
+      lastFrame = now;
+      const speed = edgeSpeed();
+      if (speed) {
+        const before = scroller.scrollTop;
+        scroller.scrollTop = before + speed * frames;
+        if (scroller.scrollTop !== before) setHovered(findDropTarget());
+      }
+      raf = requestAnimationFrame(tick);
+    };
+
+    const beginDrag = () => {
+      clearTimeout(holdTimer);
+      dragging = true;
+      this._dragging = true;
+      sfx.tap();
+      ghost = tile.cloneNode(true);
+      ghost.classList.add('drag-ghost');
+      ghost.style.width = `${rect.width}px`;
+      ghost.style.height = `${rect.height}px`;
+      placeGhost();
+      document.body.appendChild(ghost);
+      tile.classList.add('is-dragging');
+      document.body.classList.add('is-dragging-hero');
+      raf = requestAnimationFrame(tick);
+    };
+
+    const cleanup = () => {
+      clearTimeout(holdTimer);
+      cancelAnimationFrame(raf);
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onCancel);
+      setHovered(null);
+      dragging = false;
+      this._dragging = false;
+      tile.classList.remove('is-dragging');
+      document.body.classList.remove('is-dragging-hero');
+      ghost?.remove();
+      ghost = null;
+      if (this._dragCleanup === cleanup) this._dragCleanup = null;
+    };
+
+    const onMove = (ev) => {
+      if (ev.pointerId !== pointerId) return;
+      pointer.x = ev.clientX;
+      pointer.y = ev.clientY;
+      const dx = Math.abs(pointer.x - start.x);
+      const dy = Math.abs(pointer.y - start.y);
+      if (Math.hypot(dx, dy) > 6) moved = true;
+      if (!dragging) {
+        if (!moved) return;
+        if (waitForHold && dy >= dx) {
+          cleanup(); // a swipe: leave it to native scrolling
+          return;
+        }
+        beginDrag();
+      }
+      ev.preventDefault();
+      placeGhost();
+      setHovered(findDropTarget());
+    };
+
+    const onUp = (ev) => {
+      if (ev.pointerId !== pointerId) return;
+      pointer.x = ev.clientX;
+      pointer.y = ev.clientY;
+      const dropped = dragging && moved;
+      const target = dropped ? findDropTarget() : null;
+      cleanup();
+      if (dropped) {
+        this._ignoreClickUntil = performance.now() + 80;
+        if (target) this._applyFormationDrop(state, charId, target.dataset.dropZone, Number(target.dataset.slotIdx));
+        return;
+      }
+
+      // Clean tap: select hero, or double-tap to jump straight into Hero Build
+      const now = Date.now();
+      const isDoubleTap = this._lastTileTap.id === charId && (now - this._lastTileTap.at) < 340;
+      this._lastTileTap = { id: charId, at: now };
+      sfx.tap();
+      this.selectedCharId = charId;
+      if (isDoubleTap) {
+        this.squadTab = 'build';
+        this._stopPicking();
+      }
+      this.render();
+    };
+
+    const onCancel = (ev) => {
+      if (ev.pointerId === pointerId) cleanup();
+    };
+
+    this._clearActiveDrag();
+    this._dragCleanup = cleanup;
+    if (waitForHold) holdTimer = setTimeout(beginDrag, TOUCH_HOLD_MS);
+    window.addEventListener('pointermove', onMove, { passive: false });
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onCancel);
+  }
+
   renderBuildBody(state, ch, inst, unlocked, activeIds) {
+    this._viewedBuildCharId = ch.id;
     const stats = computeCharacterStats(state, ch.id);
-    const xpNext = xpNeededForLevel(inst.level);
+    const cap = getTierLevelCap(inst.tier);
+    const capped = atLevelCap(inst);
+    const xpNext = xpNeededForLevel(inst.level, inst.tier);
     const inFront = state.party.front.includes(ch.id);
     const inBack = state.party.back.includes(ch.id);
 
@@ -811,7 +1453,7 @@ export class ModalManager {
     }
     const statBar = (label, key) => `
       <div>
-        <div class="stat-head"><span>${label}</span><strong>${stats[key]}</strong></div>
+        <div class="stat-head"><span>${label}</span><strong>${num(stats[key])}</strong></div>
         <div class="stat-track"><div style="width:${Math.round((stats[key] / caps[key]) * 100)}%"></div></div>
       </div>
     `;
@@ -819,7 +1461,7 @@ export class ModalManager {
     const rosterItem = (c) => {
       const ci = state.roster[c.id];
       if (!ci.unlocked) {
-        const hint = (c.unlockHint || 'Quest reward').replace(/^Complete (Story Climax )?Quest: /, '').replace(/ \(.*\)$/, '');
+        const hint = unlockHint(c);
         return `
           <div class="roster-item locked" title="Unlock: ${hint}">
             ${renderAvatar(c, 1, 36, { silhouette: true })}
@@ -836,6 +1478,7 @@ export class ModalManager {
           <div class="roster-info">
             <div class="roster-name">
               <strong>${c.name}</strong>${elDot(c.element)}
+              ${hasUnseenSkills(ci) ? '<span class="new-badge" title="New skill learned">New</span>' : ''}
               ${canRankUp(state, c.id).ok ? `<span class="ascend-mark" title="Ready to ascend">${ICONS.up}</span>` : ''}
               <span class="roster-sub">Lv.${ci.level}</span>
             </div>
@@ -856,10 +1499,11 @@ export class ModalManager {
     const skillSlot = (idx) => {
       const sk = SKILLS[inst.equippedSkills[idx]];
       if (!sk) return `<div class="slot-wrap"><button class="skill-slot empty" data-slot-idx="${idx}">Add skill</button></div>`;
+      const isNew = isSkillUnseen(inst, sk);
       return `
         <div class="slot-wrap">
           <button class="skill-slot" data-slot-idx="${idx}" title="${sk.desc}">
-            <div class="skill-line">${elDot(sk.element)}<strong>${sk.name}</strong>${skillTags(sk, ch.element)}</div>
+            <div class="skill-line">${elDot(sk.element)}<strong>${sk.name}</strong>${isNew ? '<span class="new-badge">New</span>' : ''}${skillTags(sk, ch.element)}</div>
             <p>${sk.desc}</p>
           </button>
           <button class="slot-clear" data-unequip-idx="${idx}" aria-label="Remove ${sk.name}">${ICONS.close}</button>
@@ -867,27 +1511,7 @@ export class ModalManager {
       `;
     };
 
-    const gearField = ({ id, label }) => {
-      const items = state.ownedEquipment.filter(o => EQUIPMENT[o.equipId]?.slot === id);
-      const worn = items.find(o => o.uid === inst.equip[id]);
-      const wornStats = worn ? gearStats(EQUIPMENT[worn.equipId]) : '';
-      return `
-        <label class="gear-field">
-          <span>${label}</span>
-          <select data-eq-slot="${id}">
-            <option value="">None</option>
-            ${items.map(o => {
-              const eq = EQUIPMENT[o.equipId];
-              const owner = getEquippedOwner(state, o.uid);
-              const heldBy = owner && owner !== ch.id ? ` (${CHAR_BY_ID[owner]?.name})` : '';
-              const effect = o === worn ? '' : `, ${gearStats(eq)}`;
-              return `<option value="${o.uid}" ${o === worn ? 'selected' : ''}>${eq.name}${effect}${heldBy}</option>`;
-            }).join('')}
-          </select>
-          <span class="gear-stats" title="${wornStats}">${wornStats}</span>
-        </label>
-      `;
-    };
+    const sets = this.setBonusRow(state, ch.id);
 
     return `
       <div class="squad-layout">
@@ -905,9 +1529,9 @@ export class ModalManager {
               <div class="hero-id">
                 <div class="hero-name"><strong>${ch.name}</strong>${elBadge(ch.element)}</div>
                 <div class="hero-xp">
-                  <span>Lv.${inst.level}, Tier ${inst.tier}</span>
-                  <div class="prog-bar"><div class="prog-fill" style="width:${Math.min(100, Math.round((inst.xp / xpNext) * 100))}%"></div></div>
-                  <span>${inst.xp}/${xpNext} XP</span>
+                  <span>Tier ${inst.tier} · Lv.${inst.level} / ${cap}</span>
+                  ${capped ? progBar(1, 1, 'is-full') : progBar(inst.xp, xpNext)}
+                  <span>${capped ? 'MAX' : `${num(inst.xp)}/${num(xpNext)} XP`}</span>
                 </div>
               </div>
               <div class="seg" role="group" aria-label="Position">
@@ -927,54 +1551,248 @@ export class ModalManager {
               <span>Crit ${pct(stats.crit)}</span>
               <span>Healing +${pct(stats.healPct)}</span>
               <span>Shields +${pct(stats.shieldPct)}</span>
+              <span>Reactions +${pct(stats.reactionPct)}</span>
             </div>
 
             <div class="trait-row">
               <div class="trait"><strong>${ch.passive.name}</strong><p>${ch.passive.desc}</p></div>
-              <div class="trait"><strong>Global bonus</strong><p>${ch.globalLabel.replace(' per Rank-Up', ' per tier')}</p></div>
+              <div class="trait"><strong>Global bonus</strong><p>${ch.globalLabel.replace(' per Rank-Up', ' per Tier')}</p></div>
             </div>
 
             ${this.ascendRow(state, ch, inst)}
 
-            <div class="section-lbl">Skills</div>
+            <div class="section-lbl">Skills${hasUnseenSkills(inst) ? '<span class="new-badge">New</span>' : ''}</div>
             <div class="skill-slots">${[0, 1, 2, 3].map(skillSlot).join('')}</div>
 
-            <div class="section-lbl">Gear</div>
-            <div class="gear-row">${GEAR_SLOTS.map(gearField).join('')}</div>
+            <div class="section-lbl section-lbl-action">
+              <span>Gear</span>
+              <button class="btn-ghost btn-sm" id="btnAutoEquipHero" title="Picks the best free gear for a ${ROLE_LABEL[ch.role]}">Auto-Equip</button>
+            </div>
+            <div class="gear-row">${GEAR_SLOTS.map(slot => this.gearSlotCard(state, inst, slot)).join('')}</div>
+            ${sets}
+            ${this.stanceRow(state, inst)}
           </div>
           ${this.skillPicker(state, ch, inst)}
+          ${this.gearPicker(state, ch, inst)}
         </div>
       </div>
     `;
   }
 
   ascendRow(state, ch, inst) {
+    const cap = getTierLevelCap(inst.tier);
     if (inst.tier >= 5) {
-      return `<div class="ascend-row"><div><strong>Tier 5</strong><div class="reqs">Highest tier reached</div></div></div>`;
+      return `
+        <div class="ascend-row">
+          <div>
+            <div class="ascend-title"><strong>Tier 5, the highest Tier</strong><span>Lv. ${inst.level} / ${cap}</span></div>
+            <p class="ascend-note">Every Global Bonus from ${ch.name} is active.</p>
+          </div>
+        </div>
+      `;
     }
     const check = canRankUp(state, ch.id);
-    const { minLevel, cost, mats } = check.cost;
+    const nextTier = inst.tier + 1;
+    const { minLevel, cost, mats } = getTierUpgradeCost(ch.id, nextTier);
     const req = (met, html) => `<span class="${met ? 'met' : ''}">${html}</span>`;
+    const relevelingPeers = check.ok
+      ? getActivePartyIds(state).filter(id => {
+          if (id === ch.id) return false;
+          const peer = state.roster[id];
+          return peer && peer.tier >= 2 && peer.level <= 6;
+        }).length
+      : 0;
+    const massAscendWarn = relevelingPeers >= 2;
     return `
-      <div class="ascend-row">
+      <div class="ascend-row ${check.ok ? 'ready' : ''}">
         <div>
-          <strong>Ascend to Tier ${inst.tier + 1}</strong>
+          <div class="ascend-title"><strong>Ascend to Tier ${nextTier}</strong><span class="${inst.level >= minLevel ? 'met' : ''}">Lv. ${inst.level} / ${cap}</span></div>
+          <p class="ascend-note">Resets to Lv.1 (Cap ${getTierLevelCap(nextTier)}) + Unlocks Global Bonus</p>
           <div class="reqs">
-            ${req(inst.level >= minLevel, `Lv.${minLevel}`)}
-            ${CURRENCY_ORDER.filter(k => (cost?.[k] || 0) > 0).map(k => {
-              const need = cost[k];
-              const have = state[k] || 0;
-              return req(have >= need, currencyChip(k, need, { dim: have < need }));
+            ${costKeys(cost).map(k => {
+              const met = (state[k] || 0) >= cost[k];
+              return req(met, currencyChip(k, cost[k], { dim: !met }));
             }).join('')}
             ${Object.entries(mats).map(([m, q]) => {
               const have = state.materials[m] || 0;
               return req(have >= q, `${Math.min(have, q)}/${q} ${MATERIALS[m]?.name || m}`);
             }).join('')}
           </div>
+          ${massAscendWarn ? '<p class="ascend-warn">2+ squadmates are still re-leveling — consider ascending 1–2 at a time or leveling on the previous map.</p>' : ''}
         </div>
-        <button class="btn-primary" id="btnRankUp" ${check.ok ? '' : `disabled title="${check.reason}"`}>Ascend</button>
+        <button class="btn-primary" id="btnRankUp" ${check.ok ? '' : `disabled title="${check.reason || ''}"`}>Ascend</button>
       </div>
     `;
+  }
+
+  // === GEAR SLOTS, PICKER AND ITEM CARDS ===
+
+  gearSlotCard(state, inst, { id, label }) {
+    const worn = state.ownedEquipment.find(o => o.uid === inst.equip[id]);
+    const eq = EQUIPMENT[worn?.equipId];
+    if (!eq) {
+      const free = state.ownedEquipment.filter(o => EQUIPMENT[o.equipId]?.slot === id && !gearOwner(state, o.uid)).length;
+      return `
+        <button class="gear-slot empty" data-gear-slot="${id}">
+          <span class="gear-slot-label">${label}</span>
+          <strong>Empty</strong>
+          <span class="gear-stats">${free ? `${free} available` : 'Nothing free to equip'}</span>
+        </button>
+      `;
+    }
+    return `
+      <button class="gear-slot" data-gear-slot="${id}" aria-label="${label}: ${eq.name}. Change">
+        <span class="gear-slot-label">${label}${setTag(eq)}</span>
+        <strong>${gearName(worn)}</strong>
+        <span class="gear-stats">${gearStatsText(getEquipmentStats(worn))}</span>
+      </button>
+    `;
+  }
+
+  setBonusRow(state, charId) {
+    if (!hasForge(state)) return '';
+    const sets = getCharacterSetBonuses(state, charId).sets.filter(s => GEAR_SETS[s.setId]);
+    return `
+      <div class="set-row">
+        ${sets.length ? sets.map(({ setId, count }) => {
+          const set = GEAR_SETS[setId];
+          return `
+            <div class="set-line">
+              <span class="set-count"><span class="dot" style="background:${set.color}"></span><strong>${count}/3 ${set.name}</strong></span>
+              ${Object.entries(set.bonuses).map(([need, b]) => `<span class="${count >= Number(need) ? 'met' : ''}">${need}: ${b.desc}</span>`).join('')}
+            </div>
+          `;
+        }).join('') : '<div class="set-line">No set bonus active. Wear two or three pieces of one set.</div>'}
+      </div>
+    `;
+  }
+
+  stanceRow(state, inst) {
+    if (!hasForge(state)) return '';
+    const current = AI_STANCES.find(s => s.id === inst.aiStance) || AI_STANCES[0];
+    return `
+      <div class="section-lbl stance-lbl">Auto-Battle stance</div>
+      <div class="seg seg-4" role="group" aria-label="Auto-Battle stance">
+        ${AI_STANCES.map(s => `<button data-stance="${s.id}" class="${s === current ? 'on' : ''}" aria-pressed="${s === current}">${s.label}</button>`).join('')}
+      </div>
+      <p class="stance-desc">${current.desc}</p>
+    `;
+  }
+
+  /** Temper and Sell actions, shared by the Gear Picker and the Town bag. */
+  gearActions(state, item, owner) {
+    const eq = EQUIPMENT[item.equipId];
+    let temper = '';
+    if (hasForge(state)) {
+      const t = (item.temper || 0) < MAX_TEMPER ? getTemperCost(item) : null;
+      if (!t?.ok) {
+        temper = `<button class="btn-sm" disabled>Max +${MAX_TEMPER}</button>`;
+      } else {
+        const matsShort = Object.entries(t.mats || {}).filter(([m, q]) => (state.materials[m] || 0) < q);
+        const ok = canAfford(state, t.cost) && !matsShort.length;
+        const reason = ok ? '' : matsShort.length ? `Needs ${matsShort.map(([m, q]) => `${q} ${MATERIALS[m]?.name || m}`).join(', ')}` : missingCostReason(state, t.cost);
+        temper = `<button class="btn-buy btn-sm" data-temper="${item.uid}" aria-label="Temper ${eq.name} to +${t.nextTemper} for ${costAriaLabel(t.cost, t.mats)}" title="${reason}" ${ok ? '' : 'disabled'}><span class="btn-word"><span class="long">Temper </span>+${t.nextTemper}</span>${costHtml(t.cost, state)}${matCostHtml(t.mats, state)}</button>`;
+      }
+    }
+    const price = sellPrice(item);
+    const armed = this.armedSell === item.uid;
+    const sell = owner
+      ? '<button class="btn-sm" disabled title="Unequip it first">Equipped</button>'
+      : `<button class="btn-sm btn-sell ${armed ? 'is-armed' : ''}" data-sell="${item.uid}" aria-label="Sell ${eq.name} for ${costAriaLabel(price)}"><span class="btn-word">${armed ? 'Confirm' : 'Sell'}</span>${costHtml(price)}</button>`;
+    return `<div class="gear-actions">${temper}${sell}</div>`;
+  }
+
+  wireGearActions(state) {
+    this.on('[data-temper]', (el) => {
+      const item = state.ownedEquipment.find(o => o.uid === el.dataset.temper);
+      const res = temperEquipment(state, el.dataset.temper);
+      if (!res.ok) {
+        this.toast(res.reason || 'Could not temper that item', '#f59e0b');
+        return;
+      }
+      sfx.rankUp();
+      this.toast(`${EQUIPMENT[item?.equipId]?.name || 'Item'} tempered to +${res.temper}`, '#38bdf8');
+      this._changed();
+    });
+    this.on('[data-sell]', (el) => {
+      const { sell: uid } = el.dataset;
+      const item = state.ownedEquipment.find(o => o.uid === uid);
+      if (!item) return;
+      if (sellNeedsConfirm(item) && this.armedSell !== uid) {
+        sfx.tap();
+        this.render({ armedSell: uid });
+        return;
+      }
+      const res = sellEquipment(state, uid);
+      if (!res.ok) {
+        this.toast(res.reason || 'Could not sell that item', '#f59e0b');
+        return;
+      }
+      sfx.pickup();
+      this.toast(`Sold ${res.name} for ${costAriaLabel(res)}`, '#38bdf8');
+      this._changed();
+    });
+  }
+
+  gearPicker(state, ch, inst) {
+    if (this.pickingGearSlot === null) return '';
+    const slot = GEAR_SLOTS.find(s => s.id === this.pickingGearSlot);
+    const worn = state.ownedEquipment.find(o => o.uid === inst.equip[slot.id]);
+    const wornStats = worn ? getEquipmentStats(worn) : {};
+    const sort = this.filters.gearSort;
+    const score = (stats) => (sort === 'fit' ? gearFit(stats, ch.role) : stats[sort] || 0);
+    // The worn item stays first, so sorting never hides what everything is compared against
+    const items = state.ownedEquipment
+      .filter(o => EQUIPMENT[o.equipId]?.slot === slot.id)
+      .map(item => ({ item, eq: EQUIPMENT[item.equipId], stats: getEquipmentStats(item), owner: gearOwner(state, item.uid) }))
+      .sort((a, b) => (b.item === worn) - (a.item === worn) || score(b.stats) - score(a.stats) || b.eq.tier - a.eq.tier);
+
+    return `
+      <div class="skill-picker gear-picker">
+        <div class="picker-head">
+          <strong>${ch.name}'s ${slot.label}</strong>
+          ${worn ? '<button class="btn-ghost btn-sm" id="btnUnequipGear">Unequip</button>' : ''}
+          <button class="btn-ghost btn-sm" id="closeGearPicker">Done</button>
+        </div>
+        <div class="picker-tools">
+          <span class="xs muted">Sort</span>
+          ${pills('gearSort', GEAR_SORTS.map(s => (s.id === 'fit' ? { id: 'fit', label: `Best ${ROLE_LABEL[ch.role]}` } : s)), sort, 'Sort gear')}
+        </div>
+        <div class="gear-list" data-scroll="gear-picker">
+          ${items.length ? items.map(({ item, eq, stats, owner }) => {
+            const isWorn = item === worn;
+            const other = owner && owner.id !== ch.id ? CHAR_BY_ID[owner.id] : null;
+            return `
+              <div class="gear-item ${isWorn ? 'current' : ''}">
+                <button class="gear-main" data-pick-gear="${item.uid}" ${isWorn ? 'aria-current="true"' : ''}>
+                  <div class="gear-line"><strong>${gearName(item)}</strong>${gearTags(eq)}</div>
+                  <div class="gear-stats">${gearStatsText(stats)}</div>
+                  <div class="gear-delta">${isWorn
+                    ? '<span class="delta">Equipped now</span>'
+                    : `${other ? `<span class="owner-tag">${renderAvatar(other, owner.tier, 26)}Equipped by ${other.name}</span>` : ''}${gearDeltas(stats, wornStats)}`}</div>
+                </button>
+                ${this.gearActions(state, item, owner)}
+              </div>
+            `;
+          }).join('') : `<p class="empty-note">No ${slot.label.toLowerCase()} owned yet. Buy one in Town under Gear, or open chests on the map.</p>`}
+        </div>
+      </div>
+    `;
+  }
+
+  /** Puts an item on a hero. If someone else wears it, the two heroes trade. */
+  _equipGear(state, charId, slotId, uid) {
+    const inst = state.roster[charId];
+    const previous = inst.equip[slotId] || null;
+    const owner = uid ? gearOwner(state, uid) : null;
+    if (owner && owner.id !== charId) {
+      owner.equip[slotId] = previous;
+      this.toast(`${CHAR_BY_ID[charId].name} took it from ${CHAR_BY_ID[owner.id].name}${previous ? ', who got the old one' : ''}`, '#38bdf8');
+    }
+    inst.equip[slotId] = uid || null;
+    saveState(state);
+    sfx.tap();
+    this._changed();
   }
 
   skillPicker(state, ch, inst) {
@@ -990,11 +1808,13 @@ export class ModalManager {
           ${getAvailableSkillsForChar(state, ch.id).map(sk => {
             const isCurrent = sk === current;
             const equipped = inst.equippedSkills.includes(sk.id);
+            const isNew = isSkillUnseen(inst, sk, this._pickerNewSkills);
             return `
               <button class="picker-item ${isCurrent ? 'current' : ''}" data-pick-skill="${sk.id}">
                 <div class="skill-line">
                   ${elDot(sk.element)}<strong>${sk.name}</strong>
-                  ${equipped ? '<span class="affinity-tag">Equipped</span>' : ''}
+                  ${isNew ? '<span class="new-badge">New</span>' : ''}
+                  ${equipped ? '<span class="affinity-tag equipped-tag">Equipped</span>' : ''}
                   ${skillTags(sk, equipped ? null : ch.element)}
                 </div>
                 <p>${sk.desc}</p>
@@ -1007,46 +1827,63 @@ export class ModalManager {
   }
 
   wireSquadModal(state, ch, inst) {
+    this.wireFilters();
+    this.wireGearActions(state);
     this.on('[data-select-char]', (el) => {
       sfx.tap();
+      if (this._viewedBuildCharId && this._viewedBuildCharId !== el.dataset.selectChar) {
+        if (this._clearUnseenForChar(state, this._viewedBuildCharId)) this.onStateChanged();
+      }
       this.selectedCharId = el.dataset.selectChar;
-      this.pickingSkillSlot = null;
+      this._stopPicking();
       this.render();
     });
 
-    const moveToRow = (targetRow) => {
-      if (state.party[targetRow].includes(ch.id)) return;
-      const otherRow = targetRow === 'front' ? 'back' : 'front';
-      state.party[otherRow] = state.party[otherRow].filter(id => id !== ch.id);
-      if (state.party[targetRow].length >= PARTY_MAX[targetRow]) {
-        const displaced = state.party[targetRow].pop();
-        if (state.party[otherRow].length < PARTY_MAX[otherRow]) state.party[otherRow].push(displaced);
-      }
-      state.party[targetRow].push(ch.id);
-      saveState(state);
-      sfx.tap();
-      this.onStateChanged();
-      this.render();
-    };
-    this.on('#btnMoveFront', () => moveToRow('front'));
-    this.on('#btnMoveBack', () => moveToRow('back'));
-    this.on('#btnBench', () => {
-      const active = getActivePartyIds(state);
-      if (!active.includes(ch.id) || active.length <= 1) return;
-      state.party.front = state.party.front.filter(id => id !== ch.id);
-      state.party.back = state.party.back.filter(id => id !== ch.id);
-      saveState(state);
-      sfx.tap();
-      this.onStateChanged();
-      this.render();
-    });
+    this.on('#btnMoveFront', () => this._moveToRow(state, ch.id, 'front'));
+    this.on('#btnMoveBack', () => this._moveToRow(state, ch.id, 'back'));
+    this.on('#btnBench', () => this._applyFormationDrop(state, ch.id, 'bench', -1));
 
     this.on('#btnRankUp', () => {
       const res = performRankUp(state, ch.id);
-      if (!res.ok) return;
+      if (!res.ok) {
+        if (res.reason) this.toast(res.reason, '#f59e0b');
+        return;
+      }
       sfx.rankUp();
-      this.toast(`${ch.name} reached Tier ${res.newTier}`, '#eab308');
-      this.onStateChanged();
+      this.toast(`${ch.name} reached Tier ${res.newTier}. New level cap: ${res.nextCap || getTierLevelCap(res.newTier)}`, '#f59e0b');
+      this._changed();
+    });
+
+    this.on('#btnAutoEquipHero', () => {
+      const res = autoEquipHero(state, ch.id);
+      sfx.pickup();
+      this.toast(res.changed ? `${ch.name} equipped their best free gear` : `${ch.name} already wears the best free gear`, '#38bdf8');
+      this._changed();
+    });
+
+    this.on('[data-gear-slot]', (el) => {
+      sfx.tap();
+      this._stopPicking();
+      this.pickingGearSlot = el.dataset.gearSlot;
+      this.render();
+    });
+    this.on('#closeGearPicker', () => {
+      sfx.tap();
+      this._stopPicking();
+      this.render();
+    });
+    this.on('#btnUnequipGear', () => this._equipGear(state, ch.id, this.pickingGearSlot, null));
+    this.on('[data-pick-gear]', (el) => {
+      if (inst.equip[this.pickingGearSlot] !== el.dataset.pickGear) {
+        this._equipGear(state, ch.id, this.pickingGearSlot, el.dataset.pickGear);
+      }
+    });
+
+    this.on('[data-stance]', (el) => {
+      if (inst.aiStance === el.dataset.stance) return;
+      inst.aiStance = el.dataset.stance;
+      saveState(state);
+      sfx.tap();
       this.render();
     });
 
@@ -1060,6 +1897,7 @@ export class ModalManager {
       inst.equippedSkills = next;
       saveState(state);
       this.pickingSkillSlot = null;
+      this._pickerNewSkills = null;
       this.render();
     };
 
@@ -1070,6 +1908,8 @@ export class ModalManager {
 
     this.on('[data-slot-idx]', (el) => {
       sfx.tap();
+      this._pickerNewSkills = hasUnseenSkills(inst) ? new Set(inst.unseenSkills) : null;
+      if (this._clearUnseenForChar(state, ch.id)) this.onStateChanged();
       this.pickingSkillSlot = Number(el.dataset.slotIdx);
       this.render();
     });
@@ -1077,6 +1917,7 @@ export class ModalManager {
     this.on('#closeSkillPicker', () => {
       sfx.tap();
       this.pickingSkillSlot = null;
+      this._pickerNewSkills = null;
       this.render();
     });
 
@@ -1096,25 +1937,18 @@ export class ModalManager {
       }
       setSkills(next.filter(Boolean));
     });
-
-    this.root.querySelectorAll('[data-eq-slot]').forEach(sel => {
-      sel.onchange = () => {
-        equipItemOnChar(state, ch.id, sel.dataset.eqSlot, sel.value || null);
-        sfx.tap();
-        this.render();
-      };
-    });
   }
 
   // === TOWN ===
 
   renderTownModal() {
     const state = this.getState();
+    const town = getMap(state.currentMapId).town;
     const discount = computeGlobalBonuses(state).shopDiscountPct;
-    const wounded = Object.values(state.roster).filter(r => r.unlocked && (r.hpPct ?? 1) < 0.999).length;
+    const wounded = Object.values(state.roster).filter(r => r.unlocked && hpFraction(r) < 0.999).length;
 
     const tabs = [
-      { id: 'quests', icon: ICONS.scroll, label: 'Quests', badge: readyQuests(state).length },
+      { id: 'quests', icon: ICONS.scroll, label: 'Quests', badge: readyQuests(state).length + readyBounties(state) },
       { id: 'gear', icon: ICONS.sword, label: 'Gear' },
       { id: 'tomes', icon: ICONS.tome, label: 'Tomes' },
       { id: 'mats', icon: ICONS.crystal, label: 'Materials' },
@@ -1123,39 +1957,30 @@ export class ModalManager {
     ];
     const tabBody = {
       quests: () => this.townQuests(state),
-      gear: () => this.townGear(state),
+      gear: () => (this.filters.gearView === 'bag' ? this.townBag(state) : this.townGear(state)),
       tomes: () => this.townTomes(state),
       mats: () => this.townMaterials(state),
       upgrades: () => this.townUpgrades(state),
       inn: () => this.townRest(state),
     }[this.townTab];
+    const scrollKey = this.townTab === 'gear' ? `town-gear-${this.filters.gearView}` : `town-${this.townTab}`;
 
     this.mount(`
-      <div class="modal-card wide tall" role="dialog" aria-modal="true" aria-label="Hearthhaven">
+      <div class="modal-card wide tall" role="dialog" aria-modal="true" aria-label="${town.name}">
         <div class="modal-head">
           <div class="modal-title">
-            <h2><span>Hearthhaven</span></h2>
+            <h2><span>${town.name}</span></h2>
             <div class="modal-sub modal-sub-wallet">
               ${walletHtml(state)}
-              <span class="wallet-note">${discount > 0 ? `${pct(discount)} off · ` : ''}Non-transferable</span>
+              ${discount > 0 ? `<span class="wallet-note">Shops ${pct(discount)} off</span>` : ''}
             </div>
           </div>
           <span class="xs hide-sm ${wounded ? 'wounded-text' : 'muted'}">${wounded ? `${wounded} wounded` : 'Full HP'}</span>
-          <button class="${wounded ? 'btn-primary' : 'btn-ghost'}" id="btnRestTown" title="Heals everyone. Enemies, Bronze caches, and materials return.">Rest &amp; Heal</button>
+          <button class="${wounded ? 'btn-primary' : 'btn-ghost'}" id="btnRestTown" title="Heals everyone and brings enemies back">Rest &amp; Heal</button>
           ${CLOSE_BUTTON}
         </div>
-
-        <div class="tab-bar" role="tablist">
-          ${tabs.map(t => `
-            <button class="tab-btn ${this.townTab === t.id ? 'active' : ''}" role="tab" aria-selected="${this.townTab === t.id}" data-town-tab="${t.id}">
-              <span class="tab-ico">${t.icon}</span>
-              <span>${t.label}</span>
-              ${t.badge > 0 ? `<span class="notif-dot">${t.badge}</span>` : ''}
-            </button>
-          `).join('')}
-        </div>
-
-        <div class="modal-body stack" data-scroll="town-${this.townTab}">${tabBody ? tabBody() : ''}</div>
+        ${this.tabBar(tabs, this.townTab, 'town-tab')}
+        <div class="modal-body stack" data-scroll="${scrollKey}">${tabBody ? tabBody() : ''}</div>
       </div>
     `);
 
@@ -1163,82 +1988,242 @@ export class ModalManager {
   }
 
   townQuests(state) {
-    // Order is fixed while the window is open, so claiming never shuffles the list
-    if (!this.questOrder) {
-      const rank = (q) => {
-        const p = getQuestProgress(state, q);
-        return p.ready ? 0 : p.completed ? 2 : 1;
-      };
-      this.questOrder = [...QUESTS].sort((a, b) => rank(a) - rank(b));
+    const map = getMap(state.currentMapId);
+    const quests = getQuestsForMap(map.id);
+    const story = quests.filter(q => q.kind === 'story');
+    const optional = quests.filter(q => q.kind === 'optional');
+    const allReady = readyQuests(state);
+    const otherReady = allReady
+      .filter(q => q.mapId !== map.id)
+      .sort((a, b) => getMap(a.mapId).index - getMap(b.mapId).index);
+    const otherReadyIds = new Set(otherReady.map(q => q.id));
+    // Listed once per visit, so claiming a quest never shuffles the rows under the pointer
+    if (!this.otherQuestIds) {
+      const ready = (q) => (getQuestProgress(state, q).ready ? 0 : 1);
+      this.otherQuestIds = QUESTS
+        .filter(q => q.mapId !== map.id && isMapUnlocked(state, q.mapId) && !state.completedQuests[q.id])
+        .sort((a, b) => ready(a) - ready(b) || getMap(b.mapId).index - getMap(a.mapId).index)
+        .map(q => q.id);
     }
-    const doneCount = QUESTS.filter(q => state.completedQuests[q.id]).length;
+    const others = this.otherQuestIds
+      .map(id => QUESTS.find(q => q.id === id))
+      .filter(q => q && q.mapId !== map.id && !otherReadyIds.has(q.id));
+    const next = MAP_BY_ID[map.unlocksNext];
+    const storyDone = isMapStoryComplete(state, map.id);
+    let storyNote = `Finish both to open Map ${next?.index}: ${next?.name}`;
+    if (!next) storyNote = storyDone ? 'Campaign complete' : 'The final Story quests';
+    else if (storyDone) storyNote = `Map ${next.index}: ${next.name} is open`;
 
     return `
-      <div class="town-toolbar">
-        <span>${doneCount} of ${QUESTS.length} complete · Quests &amp; Bosses are your source of Gold.</span>
-        ${readyQuests(state).length ? '<button class="btn-gold btn-sm" id="btnClaimAll">Claim All</button>' : ''}
+      ${this.explorationCard(state, map)}
+
+      <div class="section-lbl section-lbl-action">
+        <span>Story</span>
+        <span class="section-note">${storyNote}</span>
+        ${allReady.length
+          ? `<button class="btn-gold btn-sm" id="btnClaimAll">Claim All (${allReady.length})</button>`
+          : `<button class="btn-ghost btn-sm" id="btnOpenAtlas">${ICONS.map}Atlas</button>`}
       </div>
-      <div class="row-list">
-        ${this.questOrder.map(q => {
-          const p = getQuestProgress(state, q);
-          const { mats, unlockChar, tome } = q.rewards;
-          const hero = CHAR_BY_ID[unlockChar];
-          let side = `
-            <span class="xs muted">${p.current}/${p.target}</span>
-            <div class="prog-bar"><div class="prog-fill" style="width:${Math.round((p.current / Math.max(1, p.target)) * 100)}%"></div></div>
-          `;
-          if (p.completed) side = '<span class="xs">Done</span>';
-          else if (p.ready) side = `<button class="btn-gold btn-sm" data-claim-quest="${q.id}">Claim</button>`;
-          return `
-            <div class="list-card ${p.completed ? 'done' : p.ready ? 'ready' : ''}">
-              <div class="list-main">
-                <strong>${q.title.replace(/\s*\[.*\]$/, '')}</strong> <span class="tier-mini">${q.tierHint}</span>
-                <p>${q.desc}</p>
-                <div class="reward-row">
-                  ${hero ? `<span class="reward">${renderAvatar(hero, 1, 26)}${hero.name} joins</span>` : ''}
-                  ${rewardChips(q.rewards, mats)}
-                  ${tome ? `<span class="reward">${ICONS.tome}${SKILLS[tome]?.name || tome}</span>` : ''}
+      ${otherReady.length ? `
+        <div class="other-ready-box">
+          <div class="other-ready-head">
+            <span>Ready on other maps</span>
+            <span class="xs muted">${otherReady.length} ready</span>
+          </div>
+          <div class="row-list">
+            ${otherReady.map(q => {
+              const qMap = getMap(q.mapId);
+              return `
+                <div class="list-card ready compact-ready-card">
+                  <div class="list-main">
+                    <div class="quest-head">
+                      <span class="kind-tag">M${qMap.index} · ${qMap.name}</span>
+                      <strong>${q.title}</strong>
+                    </div>
+                    <div class="reward-row">${lootChips(q.rewards)}</div>
+                  </div>
+                  <div class="list-side quest-side">
+                    <button class="btn-gold btn-sm" data-claim-quest="${q.id}" aria-label="Claim ${q.title}">Claim</button>
+                  </div>
                 </div>
-              </div>
-              <div class="list-side quest-side">${side}</div>
-            </div>
-          `;
-        }).join('')}
+              `;
+            }).join('')}
+          </div>
+        </div>
+      ` : ''}
+      <div class="row-list">${story.map(q => this.questCard(state, q)).join('')}</div>
+
+      <div class="section-lbl">Optional</div>
+      <div class="row-list">${optional.map(q => this.questCard(state, q)).join('')}</div>
+
+      <div class="section-lbl section-lbl-action">
+        <span>Bounty Board</span>
+        <span class="section-note">Repeatable contracts, refilled as you claim</span>
+      </div>
+      <div class="bounty-grid">${ensureBounties(state).map((b, i) => this.bountyCard(b, i)).join('')}</div>
+
+      ${others.length ? `
+        <div class="section-lbl">Open on other maps</div>
+        <div class="row-list">${others.map(q => this.questCard(state, q, true)).join('')}</div>
+      ` : ''}
+    `;
+  }
+
+  explorationCard(state, map) {
+    const x = getMapExploration(state, map.id);
+    let side = `<button class="btn-sm" disabled>${barPct(x.found, x.total)}%</button>`;
+    if (x.claimed) side = '<span class="xs done-text">Claimed</span>';
+    else if (x.complete) side = '<button class="btn-gold btn-sm" id="btnClaimExploration" aria-label="Claim the 100% exploration bonus">Claim 100%</button>';
+    return `
+      <div class="explore-card ${x.complete && !x.claimed ? 'ready' : ''}">
+        <div class="list-main">
+          <div class="explore-head">
+            <strong>${map.name}</strong>${elBadge(map.element)}
+            <span class="xs muted">Map ${map.index} · Lv.${map.recLevel}</span>
+          </div>
+          <div class="explore-counts">Caches ${x.cachesFound}/${x.cachesTotal} · Nodes ${x.nodesFound}/${x.nodesTotal} · Chests ${x.chestsFound}/${x.chestsTotal}</div>
+          ${progBar(x.found, x.total, x.complete ? 'is-full' : '')}
+          <div class="reward-row"><span class="muted">100% bonus</span>${rewardChips(map.explorationBonus)}</div>
+          ${map.teachingTip ? `<p class="explore-tip">${map.teachingTip}</p>` : ''}
+        </div>
+        <div class="list-side">${side}</div>
+      </div>
+    `;
+  }
+
+  questCard(state, q, showMap = false) {
+    const p = getQuestProgress(state, q);
+    const isStory = q.kind === 'story';
+    let side = `<span class="xs muted">${num(p.current)}/${num(p.target)}</span>${progBar(p.current, p.target)}`;
+    if (p.completed) side = '<span class="xs done-text">Done</span>';
+    else if (p.ready) side = `<button class="btn-gold btn-sm" data-claim-quest="${q.id}" aria-label="Claim ${q.title}">Claim</button>`;
+    return `
+      <div class="list-card ${p.completed ? 'done' : p.ready ? 'ready' : ''}">
+        <div class="list-main">
+          <div class="quest-head">
+            <span class="kind-tag ${isStory ? 'is-story' : ''}">${isStory ? 'STORY' : 'OPTIONAL'}</span>
+            <strong>${q.title}</strong>
+            <span class="tier-mini">${showMap ? `Map ${getMap(q.mapId).index} · ` : ''}${q.tierHint}</span>
+          </div>
+          <p>${q.desc.replace(/^Optional: (.)/, (_, c) => c.toUpperCase())}</p>
+          <div class="reward-row">${lootChips(q.rewards)}</div>
+        </div>
+        <div class="list-side quest-side">${side}</div>
+      </div>
+    `;
+  }
+
+  bountyCard(b, idx) {
+    const ready = b.progress >= b.target;
+    return `
+      <div class="bounty-card ${ready ? 'ready' : ''}">
+        <strong>${b.title}</strong>
+        <p>${b.desc.replace('{n}', b.target)}${b.mapId && MAP_BY_ID[b.mapId] && !b.desc.includes(MAP_BY_ID[b.mapId].name) ? ` <span class="nowrap">(${MAP_BY_ID[b.mapId].name})</span>` : ''}</p>
+        <div class="bounty-prog">${progBar(b.progress, b.target, ready ? 'is-full' : '')}<span>${Math.min(b.progress, b.target)}/${b.target}</span></div>
+        <div class="bounty-foot">
+          <span class="bounty-pay">${currencyChip('gold', b.rewardGold)}${currencyChip('silver', b.rewardSilver)}</span>
+          <button class="${ready ? 'btn-gold' : 'btn-ghost'} btn-sm" data-claim-bounty="${idx}" aria-label="Claim ${b.title}" ${ready ? '' : 'disabled'}>Claim</button>
+        </div>
+      </div>
+    `;
+  }
+
+  // === TOWN: GEAR SHOP AND BAG ===
+
+  gearViewToggle(state) {
+    const view = this.filters.gearView;
+    return `
+      <div class="seg seg-2" role="group" aria-label="Shop or bag">
+        <button data-filter="gearView:buy" class="${view === 'buy' ? 'on' : ''}" aria-pressed="${view === 'buy'}">Buy Gear</button>
+        <button data-filter="gearView:bag" class="${view === 'bag' ? 'on' : ''}" aria-pressed="${view === 'bag'}">My Bag &amp; Sell (${state.ownedEquipment.length})</button>
       </div>
     `;
   }
 
   townGear(state) {
-    return GEAR_SLOTS.map(slot => `
-      <div class="section-lbl">${slot.plural}</div>
-      <div class="shop-grid">
-        ${Object.values(EQUIPMENT).filter(eq => eq.slot === slot.id).map(eq => {
-          const cost = getShopCost(state, eq.cost);
-          const affordable = canAfford(state, cost);
-          const owned = state.ownedEquipment.filter(o => o.equipId === eq.id).length;
-          return `
-            <div class="shop-card">
-              <strong class="shop-name">${eq.name}</strong>
-              <p>${eq.desc}</p>
-              <div class="shop-foot">
-                <span>${owned ? `Owned ${owned}` : ''}</span>
-                <button class="btn-buy btn-sm" data-buy-eq="${eq.id}" aria-label="Buy ${eq.name} for ${costAriaLabel(cost)}" title="${affordable ? '' : missingCostReason(state, cost)}" ${affordable ? '' : 'disabled'}>${costHtml(cost, state)}</button>
-              </div>
-            </div>
-          `;
-        }).join('')}
+    const { gearRole, gearSlot } = this.filters;
+    const highest = getHighestUnlockedMapIndex(state);
+    const all = Object.values(EQUIPMENT);
+    const stock = all
+      .filter(eq => (eq.minMap || 1) <= highest
+        && (gearRole === 'all' || eq.role === gearRole)
+        && (gearSlot === 'all' || eq.slot === gearSlot))
+      .sort((a, b) => b.tier - a.tier || b.minMap - a.minMap);
+    const nextMap = Math.min(...all.map(eq => eq.minMap || 1).filter(m => m > highest));
+
+    return `
+      <div class="gear-toolbar">
+        ${this.gearViewToggle(state)}
+        <span class="section-note">${Number.isFinite(nextMap) ? `New stock at Map ${nextMap}` : 'Full catalog in stock'}</span>
       </div>
-    `).join('');
+      <div class="filter-row">
+        ${pills('gearSlot', [ALL, ...GEAR_SLOTS], gearSlot, 'Filter by slot')}
+        ${pills('gearRole', [ALL, ...ROLES], gearRole, 'Filter by role')}
+      </div>
+      ${stock.length ? `
+        <div class="shop-grid">
+          ${stock.map(eq => {
+            const owned = state.ownedEquipment.filter(o => o.equipId === eq.id).length;
+            return `
+              <div class="shop-card">
+                <strong class="shop-name">${eq.name}</strong>
+                <div class="gear-line">${gearTags(eq)}</div>
+                <p>${gearStatsText(eq.stats)}</p>
+                <div class="shop-foot">
+                  <span>${owned ? `Owned ${owned}` : ''}</span>
+                  ${buyButton(state, `data-buy-eq="${eq.id}"`, `Buy ${eq.name}`, getShopCost(state, eq.cost))}
+                </div>
+              </div>
+            `;
+          }).join('')}
+        </div>
+      ` : '<p class="empty-note">Nothing in stock matches both filters yet. Later maps add more gear.</p>'}
+    `;
+  }
+
+  townBag(state) {
+    const { bagSlot } = this.filters;
+    const items = state.ownedEquipment
+      .map(item => ({ item, eq: EQUIPMENT[item.equipId], owner: gearOwner(state, item.uid) }))
+      .filter(({ eq }) => eq && (bagSlot === 'all' || eq.slot === bagSlot))
+      .sort((a, b) => b.eq.tier - a.eq.tier || (b.item.temper || 0) - (a.item.temper || 0) || a.eq.name.localeCompare(b.eq.name));
+    return `
+      <div class="gear-toolbar">
+        ${this.gearViewToggle(state)}
+        <button class="btn-ghost btn-sm" id="btnSellJunk" title="Sells unequipped gear you have outgrown and spare copies. Equipped and top-tier items are kept.">Sell Lower-Tier Extras</button>
+      </div>
+      <div class="filter-row">${pills('bagSlot', [ALL, ...GEAR_SLOTS], bagSlot, 'Filter by slot')}</div>
+      ${items.length ? `
+        <div class="gear-list in-town">
+          ${items.map(({ item, eq, owner }) => `
+            <div class="gear-item">
+              <div class="gear-main">
+                <div class="gear-line"><strong>${gearName(item)}</strong>${gearTags(eq)}</div>
+                <div class="gear-stats">${gearStatsText(getEquipmentStats(item))}</div>
+                <div class="gear-delta">${owner
+                  ? `<span class="owner-tag">${renderAvatar(CHAR_BY_ID[owner.id], owner.tier, 26)}Equipped by ${CHAR_BY_ID[owner.id].name}</span>`
+                  : '<span class="delta">In bag</span>'}</div>
+              </div>
+              ${this.gearActions(state, item, owner)}
+            </div>
+          `).join('')}
+        </div>
+      ` : `<p class="empty-note">${state.ownedEquipment.length ? 'Nothing here for this slot.' : 'Your bag is empty. Buy gear here or open chests on the map.'}</p>`}
+    `;
   }
 
   townTomes(state) {
+    const { tomeElement } = this.filters;
+    const elements = [ALL, ...Object.values(ELEMENTS).map(e => ({ id: e.id, label: e.name }))];
+    const tomes = TOME_SHOP_IDS.filter(sid => SKILLS[sid] && TOME_PRICES[sid] && (tomeElement === 'all' || SKILLS[sid].element === tomeElement));
     return `
-      <div class="town-toolbar"><span>Any hero can equip an owned tome.</span></div>
+      <div class="filter-row">
+        ${pills('tomeElement', elements, tomeElement, 'Filter by element')}
+        <span class="section-note">Any hero can equip a tome you own</span>
+      </div>
       <div class="shop-grid">
-        ${TOME_SHOP_IDS.filter(sid => SKILLS[sid]).map(sid => {
+        ${tomes.map(sid => {
           const sk = SKILLS[sid];
-          const cost = getShopCost(state, TOME_PRICES[sid]);
-          const affordable = canAfford(state, cost);
           return `
             <div class="shop-card">
               <div class="skill-line">${elDot(sk.element)}<strong>${sk.name}</strong>${skillTags(sk)}</div>
@@ -1246,8 +2231,8 @@ export class ModalManager {
               <div class="shop-foot">
                 <span>${ELEMENTS[sk.element]?.name || ''}</span>
                 ${state.ownedTomes.includes(sid)
-                  ? '<span>Owned</span>'
-                  : `<button class="btn-buy btn-sm" data-buy-tome="${sid}" aria-label="Buy ${sk.name} for ${costAriaLabel(cost)}" title="${affordable ? '' : missingCostReason(state, cost)}" ${affordable ? '' : 'disabled'}>${costHtml(cost, state)}</button>`}
+                  ? '<span class="done-text">Owned</span>'
+                  : buyButton(state, `data-buy-tome="${sid}"`, `Buy ${sk.name}`, getShopCost(state, TOME_PRICES[sid]))}
               </div>
             </div>
           `;
@@ -1257,22 +2242,26 @@ export class ModalManager {
   }
 
   townMaterials(state) {
+    const qty = Number(this.filters.matQty);
     return `
-      <div class="town-toolbar"><span>Core ores cost Bronze · Rare essence costs Silver &amp; Gold.</span></div>
+      <div class="filter-row">
+        ${pills('matQty', [1, 5, 10].map(n => ({ id: String(n), label: `Buy ${n}` })), this.filters.matQty, 'Amount to buy')}
+        <span class="section-note">Common materials cost Silver. Rare ones also cost Gold.</span>
+      </div>
       <div class="shop-grid">
         ${Object.values(MATERIALS).map(m => {
-          const cost = getShopCost(state, m.cost);
-          const affordable = canAfford(state, cost);
-          const lock = isMaterialUnlockedInShop(state, m.id);
+          const total = Object.fromEntries(costKeys(m.cost).map(k => [k, getShopCost(state, m.cost)[k] * qty]));
+          const firstMap = MATERIAL_SHOP_MAP[m.id] || 1;
+          const stocked = getHighestUnlockedMapIndex(state) >= firstMap || (state.materials[m.id] || 0) > 0;
           return `
             <div class="shop-card">
               <strong class="shop-name"><span class="dot" style="background:${m.color}"></span>${m.name}</strong>
               <p>${m.desc}</p>
               <div class="shop-foot">
-                ${lock.unlocked
-                  ? `<span>Have ${state.materials[m.id] || 0}</span>
-                     <button class="btn-buy btn-sm" data-buy-mat="${m.id}" aria-label="Buy ${m.name} for ${costAriaLabel(cost)}" title="${affordable ? '' : missingCostReason(state, cost)}" ${affordable ? '' : 'disabled'}>${costHtml(cost, state)}</button>`
-                  : `<span class="lock-note">${ICONS.lock}<span>${lock.reason.replace('Complete Quest: ', 'Quest: ').replace(/\s*\[.*\]$/, '')}</span></span>`}
+                <span>Have ${num(state.materials[m.id])}</span>
+                ${stocked
+                  ? buyButton(state, `data-buy-mat="${m.id}"`, `Buy ${qty} ${m.name}`, total)
+                  : `<span class="lock-note">${ICONS.lock}<span>Map ${firstMap}</span></span>`}
               </div>
             </div>
           `;
@@ -1283,15 +2272,13 @@ export class ModalManager {
 
   townUpgrades(state) {
     return `
-      <div class="town-toolbar"><span>Permanent roster upgrades require Bronze (map), Silver (battles), and Gold (quests &amp; bosses).</span></div>
+      <div class="town-toolbar"><span>Permanent bonuses for every hero, on every map.</span></div>
       <div class="row-list">
         ${TOWN_UPGRADES.map(u => {
           const built = state.townUpgrades.includes(u.id);
           const locked = u.requires && !state.townUpgrades.includes(u.requires);
-          const cost = getShopCost(state, u.cost);
-          const affordable = canAfford(state, cost);
-          let side = `<button class="btn-buy btn-sm" data-buy-upg="${u.id}" aria-label="Build ${u.name} for ${costAriaLabel(cost)}" title="${affordable ? '' : missingCostReason(state, cost)}" ${affordable ? '' : 'disabled'}>${costHtml(cost, state)}</button>`;
-          if (built) side = '<span class="xs">Built</span>';
+          let side = buyButton(state, `data-buy-upg="${u.id}"`, `Build ${u.name}`, getShopCost(state, u.cost));
+          if (built) side = '<span class="xs done-text">Built</span>';
           else if (locked) side = `<span class="lock-note">${ICONS.lock}<span>Locked</span></span>`;
           const required = TOWN_UPGRADES.find(x => x.id === u.requires)?.name;
           return `
@@ -1309,16 +2296,9 @@ export class ModalManager {
   }
 
   townRest(state) {
-    const squads = Object.values(state.cooldownEnemies || {}).filter(Boolean).length;
-    const nodes = Object.values(state.gatheredNodes || {}).filter(Boolean).length;
-    const caches = Object.values(state.collectedBronze || {}).filter(Boolean).length;
-    const returning = [
-      squads && plural(squads, 'enemy squad'),
-      nodes && plural(nodes, 'material node'),
-      caches && plural(caches, 'Bronze cache'),
-    ].filter(Boolean);
     const active = getActivePartyIds(state);
     const bench = CHARACTERS.filter(c => state.roster[c.id]?.unlocked && !active.includes(c.id)).map(c => c.id);
+    const cleared = Object.values(state.defeatedEnemies || {}).filter(Boolean).length;
     const card = (id) => {
       const inst = state.roster[id];
       return `
@@ -1332,41 +2312,76 @@ export class ModalManager {
       `;
     };
     return `
-      <div class="town-toolbar">
-        <span>${returning.length ? `Resting also brings back ${listNames(returning)}.` : 'Resting is free and heals everyone.'}</span>
+      <div class="rest-note">
+        <p>Heals all heroes &amp; respawns enemies and bosses for farming. Ground Silver, Material Nodes, and Chests are permanent one-time discoveries.</p>
+        <span class="xs">${cleared ? `${plural(cleared, 'squad')} will return` : 'No squads to bring back'}</span>
       </div>
       <div class="rest-grid">${[...active, ...bench].map(card).join('')}</div>
     `;
   }
 
   wireTownModal(state) {
+    this.wireFilters();
+    this.wireGearActions(state);
     this.on('[data-town-tab]', (el) => {
       sfx.tap();
       this.townTab = el.dataset.townTab;
-      this.questOrder = null;
+      this.otherQuestIds = null;
       this.render();
     });
 
     this.on('#btnRestTown', () => {
       restAtTown(state);
       sfx.heal();
-      this.toast('Everyone healed. Enemies, Bronze caches, and materials are back.', '#4ade80');
-      this.onStateChanged();
-      this.render();
+      this.toast('Everyone is healed. Enemies and bosses are back.', '#4ade80');
+      this._changed();
+    });
+
+    this.on('#btnOpenAtlas', () => {
+      sfx.tap();
+      this.openAtlas();
+    });
+
+    this.on('#btnClaimExploration', () => this._claimExploration(state, state.currentMapId));
+
+    this.on('[data-claim-bounty]', (el) => {
+      const res = claimBounty(state, Number(el.dataset.claimBounty));
+      if (!res.ok) {
+        this.toast(res.reason || 'That bounty is not finished', '#f59e0b');
+        return;
+      }
+      sfx.pickup();
+      this.toast(`${res.title}: ${costAriaLabel(res)}`, '#f59e0b');
+      this._changed();
     });
 
     const claim = (questIds) => {
-      const claimed = questIds.map(id => claimQuest(state, id)).filter(Boolean);
+      const claimed = questIds.map(id => claimQuest(state, id)).filter(res => res?.ok);
       if (!claimed.length) return;
       sfx.rankUp();
-      const joined = claimed.map(r => r.unlockedChar).filter(Boolean);
-      const what = claimed.length === 1 ? claimed[0].quest.title.replace(/\s*\[.*\]$/, '') : `${claimed.length} quests`;
-      this.toast(`${what} complete${joined.length ? `. ${listNames(joined)} joined` : ''}`, '#eab308');
-      this.onStateChanged();
-      this.render();
+      const joined = claimed.map(r => CHAR_BY_ID[r.quest?.rewards?.unlockChar]?.name).filter(Boolean);
+      const opened = claimed
+        .map(r => r.newlyUnlockedMap && (MAP_BY_ID[r.newlyUnlockedMap.id || r.newlyUnlockedMap]?.name))
+        .filter(Boolean);
+      const parts = [claimed.length === 1 ? `${claimed[0].quest.title} complete` : `${claimed.length} quests complete`];
+      if (joined.length) parts.push(`${listNames(joined)} joined`);
+      if (opened.length) parts.push(`${listNames(opened)} opened on the Atlas`);
+      this.toast(parts.join('. '), '#f59e0b');
+      this._changed();
     };
     this.on('[data-claim-quest]', (el) => claim([el.dataset.claimQuest]));
     this.on('#btnClaimAll', () => claim(readyQuests(state).map(q => q.id)));
+
+    this.on('#btnSellJunk', () => {
+      const res = sellJunkEquipment(state);
+      if (!res.count) {
+        this.toast('No lower-tier extras to sell', '#f59e0b');
+        return;
+      }
+      sfx.pickup();
+      this.toast(`Sold ${plural(res.count, 'item')} for ${costAriaLabel(res)}`, '#38bdf8');
+      this._changed();
+    });
 
     const purchase = (res, sound, message) => {
       if (!res.ok) {
@@ -1375,44 +2390,48 @@ export class ModalManager {
       }
       sound();
       if (message) this.toast(message, '#38bdf8');
-      this.onStateChanged();
-      this.render();
+      this._changed();
     };
     this.on('[data-buy-eq]', ({ dataset: { buyEq } }) =>
       purchase(buyEquipment(state, buyEq), () => sfx.pickup(), `Bought ${EQUIPMENT[buyEq].name}`));
     this.on('[data-buy-tome]', ({ dataset: { buyTome: id } }) =>
       purchase(buyTome(state, id), () => sfx.pickup(), `Bought ${SKILLS[id].name}. Equip it in Squad`));
     this.on('[data-buy-mat]', ({ dataset: { buyMat } }) =>
-      purchase(buyMaterial(state, buyMat), () => sfx.pickup()));
+      purchase(buyMaterial(state, buyMat, Number(this.filters.matQty)), () => sfx.pickup()));
     this.on('[data-buy-upg]', ({ dataset: { buyUpg } }) =>
       purchase(buyTownUpgrade(state, buyUpg), () => sfx.rankUp(), `${TOWN_UPGRADES.find(u => u.id === buyUpg).name} built`));
   }
 
-  // === GLOBAL BONUSES ===
+  // === GLOBAL BONUSES AND RESONANCE ===
 
   renderGlobalsModal() {
-    const g = computeGlobalBonuses(this.getState());
+    const state = this.getState();
+    const g = computeGlobalBonuses(state);
     const bonuses = [
       ['HP', g.hpPct], ['ATK', g.atkPct], ['DEF', g.defPct],
-      ['SPD', g.spdPct], ['Shields', g.shieldPct], ['Healing', g.healPct],
-      ['Reactions', g.reactionPct], ['Weakness', g.weakPct], ['XP', g.xpPct],
-      ['Drops', g.dropPct], ['Move speed', g.moveSpeedPct], ['Shop prices', g.shopDiscountPct, '-'],
+      ['SPD', g.spdPct], ['Crit', g.critPct], ['Shields', g.shieldPct],
+      ['Healing', g.healPct], ['Reactions', g.reactionPct], ['Weakness', g.weakPct],
+      ['XP', g.xpPct], ['Drops', g.dropPct], ['Move speed', g.moveSpeedPct],
+      ['Shop prices', g.shopDiscountPct, '−'],
     ];
+    const focus = Math.round((g.startFocus || 0) * 100) / 100;
     this.mount(`
       <div class="modal-card" role="dialog" aria-modal="true" aria-label="Global bonuses">
         <div class="modal-head">
           <div class="modal-title">
             <h2><span>Global bonuses</span></h2>
-            <div class="modal-sub">Always on, for the whole roster</div>
+            <div class="modal-sub">Always on for every hero, even from the bench</div>
           </div>
           ${CLOSE_BUTTON}
         </div>
-        <div class="modal-body" data-scroll="globals">
+        <div class="modal-body stack" data-scroll="globals">
           <div class="bonus-grid">
             ${bonuses.map(([label, val, sign = '+']) => `
               <div class="${val ? '' : 'zero'}"><span>${label}</span><strong>${val ? sign : ''}${pct(val)}</strong></div>
             `).join('')}
+            <div class="${focus ? '' : 'zero'}"><span>Starting Focus</span><strong>${focus ? '+' : ''}${focus}</strong></div>
           </div>
+          ${this.resonanceBanner(state)}
           <div class="section-lbl">Sources</div>
           ${g.sources.length ? `
             <div class="row-list">
@@ -1420,7 +2439,7 @@ export class ModalManager {
                 <div class="list-card">
                   <div class="list-main">
                     <strong>${s.name}</strong>
-                    <p>${s.desc.replace(' per Rank-Up', ' per tier')}${s.ranks > 1 ? `, ${s.ranks} tiers` : ''}</p>
+                    <p>${s.desc.replace(' per Rank-Up', ' per Tier')}${s.ranks > 1 ? `, ${s.ranks} Tiers` : ''}</p>
                   </div>
                   ${elBadge(s.element)}
                 </div>
@@ -1432,51 +2451,142 @@ export class ModalManager {
     `);
   }
 
-  // === GUIDE ===
+  // === GUIDE AND SAVE DATA ===
 
   renderGuideModal() {
+    const tabs = [
+      { id: 'guide', icon: ICONS.book, label: 'Guide' },
+      { id: 'save', icon: ICONS.save, label: 'Save Data' },
+    ];
     this.mount(`
-      <div class="modal-card" role="dialog" aria-modal="true" aria-label="Guide">
+      <div class="modal-card tall" role="dialog" aria-modal="true" aria-label="Guide">
         <div class="modal-head">
-          <div class="modal-title"><h2><span>Guide</span></h2></div>
+          <div class="modal-title">
+            <h2><span>Guide &amp; Settings</span></h2>
+            <div class="modal-sub">How things work, plus save backup and reset</div>
+          </div>
           ${CLOSE_BUTTON}
         </div>
-        <div class="modal-body" data-scroll="guide">
-          <dl class="guide-list">
-            <dt>Moving</dt>
-            <dd>Tap the map or use <kbd>WASD</kbd>. Walk over Bronze caches, material nodes, and chests to collect them.</dd>
-            <dt>Team Setup</dt>
-            <dd>Open Squad to drag and drop heroes between Front Row, Back Row, and Bench. Double-tap a hero to edit their build.</dd>
-            <dt>Currencies</dt>
-            <dd>Three non-transferable coins: <strong>Bronze (B)</strong> from map caches, chests, and battles; <strong>Silver (S)</strong> from battles; <strong>Gold (G)</strong> from quests and boss fights. Major upgrades require all three.</dd>
-            <dt>Shortcuts</dt>
-            <dd><kbd>P</kbd> Squad, <kbd>T</kbd> Town, <kbd>G</kbd> Global bonuses, <kbd>A</kbd> Auto-Battle, <kbd>S</kbd> Speed, <kbd>Esc</kbd> Close</dd>
-            <dt>Battle</dt>
-            <dd>Pick a skill, then tap a target to cast. Melee skills must hit the front row while anyone there is standing.</dd>
-            <dt>Focus</dt>
-            <dd>Skills marked +1 FOC build Focus for the whole team. Stronger skills spend it.</dd>
-            <dt>Elements</dt>
-            <dd>Water beats Fire, Fire beats Wind, Wind beats Earth, Earth beats Water. Weakness hits deal 1.5× and resisted hits 0.75×. Aether is neutral. Prism deals and takes 1.5×.</dd>
-            <dt>Affinity</dt>
-            <dd>A skill that matches its hero's element is 15% stronger.</dd>
-            <dt>Reactions</dt>
-            <dd>Elemental hits can prime a target. Hit a primed target with a different element to set off a reaction.</dd>
-            <dt>Bosses</dt>
-            <dd>Interrupt a charging boss with its weakness or a reaction. Prism bosses need a reaction.</dd>
-            <dt>XP &amp; Tiers</dt>
-            <dd>Heroes earn XP from damage, tanking, healing, and tactics. Ascend at levels 6, 14, 22, and 32 to raise stats and global bonuses.</dd>
-          </dl>
-        </div>
-        <div class="modal-foot">
-          <button class="btn-danger btn-sm" id="btnResetSave">Reset save</button>
+        ${this.tabBar(tabs, this.guideTab, 'guide-tab')}
+        <div class="modal-body" data-scroll="guide-${this.guideTab}">
+          ${this.guideTab === 'save' ? this.saveDataBody() : this.guideBody()}
         </div>
       </div>
     `);
-    this.on('#btnResetSave', () => {
-      if (confirm('Erase all progress and start over?')) {
-        localStorage.removeItem('aetherbound_proto_v1');
-        location.reload();
+
+    this.on('[data-guide-tab]', (el) => {
+      sfx.tap();
+      this.guideTab = el.dataset.guideTab;
+      this.render();
+    });
+    if (this.guideTab === 'save') this.wireSaveData();
+  }
+
+  guideBody() {
+    const caps = [1, 2, 3, 4, 5].map(getTierLevelCap).join(' / ');
+    const entries = [
+      ['Moving', 'Tap the map or use <kbd>WASD</kbd>. Walk over Silver caches, material nodes, and open chests to collect them. Each one is a one-time find.'],
+      ['World Atlas', 'Finish both Story quests on a map to open the next. Travel is free, and older maps stay open for farming.'],
+      ['Silver', 'Comes from every battle, ground caches, and selling gear. Patrols pay about 20% more on each new map, so farm the newest one you can clear safely.'],
+      ['Gold', 'Comes from quests, bounties, Guardians, and bosses. For a steady loop, rest in Town, then rematch the boss and Guardian on your newest map with bounties active.'],
+      ['Tiers', `Level caps are ${caps}. At the cap a hero stops earning XP and can Ascend: back to Lv.1 of the next Tier, a higher cap, and a permanent Global Bonus. They start a little weaker and pass their old peak within 8 to 14 levels.`],
+      ['Chest Guardians', 'Each map has a Guardian protecting its best chest. Every one has a mechanic, and the preview screen tells you what counters it.'],
+      ['Loadouts', 'Save up to five teams with their skills, gear, and stances in Team Setup. Useful sets are one for farming, one for bosses, and one for leveling the bench.'],
+      ['Gear', 'Auto-Equip picks the best free gear for a hero\'s role. Sell what you outgrow in Town under My Bag &amp; Sell.'],
+      ['Resonance Forge', 'Opens after Map 10. Adds Team Resonance, gear set bonuses, Tempering up to +5, and Auto-Battle stances.'],
+      ['Battle', 'Pick a skill, then tap a target. Melee skills must hit the front row while anyone there is standing.'],
+      ['Focus', 'Skills marked +1 FOC build Focus for the whole team. Stronger skills spend it.'],
+      ['Elements', 'Water beats Fire, Fire beats Wind, Wind beats Earth, Earth beats Water. Weakness hits deal 1.5× and resisted hits 0.75×. Aether is neutral. Prism deals and takes 1.5×. A skill matching its hero\'s element is 15% stronger.'],
+      ['Reactions', 'Elemental hits can prime a target. Hit a primed target with a different element to set off a reaction.'],
+      ['Bosses', 'Interrupt a charging boss with its weakness or a reaction. Prism bosses need a reaction.'],
+      ['Shortcuts', '<kbd>P</kbd> Squad, <kbd>T</kbd> Town, <kbd>M</kbd> Atlas, <kbd>G</kbd> Global bonuses, <kbd>A</kbd> Auto-Battle, <kbd>S</kbd> Speed, <kbd>Esc</kbd> Close'],
+    ];
+    return `<dl class="guide-list">${entries.map(([term, text]) => `<dt>${term}</dt><dd>${text}</dd>`).join('')}</dl>`;
+  }
+
+  saveDataBody() {
+    return `
+      <div class="save-section">
+        <strong>Export</strong>
+        <p>Your game saves in this browser. Copy a save code to back it up or move it to another device.</p>
+        <button class="btn-primary btn-sm" id="btnCopySave">Copy Save Code</button>
+      </div>
+      <div class="save-section">
+        <strong>Import</strong>
+        <p>Paste a save code to replace the game in this browser.</p>
+        <textarea id="saveCodeInput" rows="4" spellcheck="false" autocomplete="off" autocapitalize="off" aria-label="Save code" placeholder="AB1:…"></textarea>
+        <button class="btn-ghost btn-sm" id="btnLoadSave">Load Save Code</button>
+      </div>
+      <div class="save-section">
+        <strong>Start over</strong>
+        <p>Erases all progress in this browser. Copy a save code first if you may want it back.</p>
+        <button class="btn-danger btn-sm" id="btnResetSave">Reset save</button>
+      </div>
+    `;
+  }
+
+  /** Hands a whole new state to the game, or reloads when nothing is listening for it. */
+  _replaceState(newState, message) {
+    this.onDismissCallback = null;
+    if (!this.callbacks?.onReplaceState) {
+      saveState(newState);
+      location.reload();
+      return;
+    }
+    this.callbacks.onReplaceState(newState);
+    if (this.isOpen()) this.close();
+    this.toast(message, '#4ade80');
+  }
+
+  wireSaveData() {
+    const input = this.root.querySelector('#saveCodeInput');
+
+    this.on('#btnCopySave', async () => {
+      const code = exportSaveString(this.getState());
+      let copied = false;
+      try {
+        await navigator.clipboard.writeText(code);
+        copied = true;
+      } catch {
+        // No clipboard API over plain http (a phone on the local network), so copy a selection instead
+        const field = document.createElement('textarea');
+        field.value = code;
+        field.readOnly = true;
+        field.className = 'copy-source';
+        this.root.appendChild(field);
+        field.select();
+        field.setSelectionRange(0, code.length);
+        copied = document.execCommand('copy');
+        field.remove();
       }
+      if (copied) {
+        sfx.pickup();
+        this.toast('Save code copied', '#4ade80');
+      } else if (input) {
+        input.value = code;
+        input.select();
+        this.toast('Copy was blocked. The code is selected in the box below.', '#f59e0b');
+      }
+    });
+
+    this.on('#btnLoadSave', () => {
+      const code = input.value.trim();
+      if (!code) {
+        this.toast('Paste a save code first', '#f59e0b');
+        return;
+      }
+      // importSaveString writes the save as soon as it decodes, so ask first
+      if (!confirm('Replace your current game with this save code?')) return;
+      const res = importSaveString(code);
+      if (!res.ok || !res.state) {
+        this.toast(res.reason || 'That save code could not be read', '#f59e0b');
+        return;
+      }
+      this._replaceState(res.state, 'Save loaded');
+    });
+
+    this.on('#btnResetSave', () => {
+      if (confirm('Erase all progress and start over?')) this._replaceState(resetState(), 'New game started');
     });
   }
 
@@ -1496,9 +2606,137 @@ export class ModalManager {
     return parts.join('');
   }
 
+  /** The gimmick a Guardian or Boss brings, and what to change before fighting it. */
+  mechanicCard(state, sq) {
+    if (!sq.mechanicName && !sq.mechanicTip) return '';
+    const [effect, counter] = (sq.mechanicTip || '').split(' — ');
+    const chest = sq.guardsChest && getMap(state.currentMapId).chests.find(c => c.id === sq.guardsChest);
+    const activeIds = getActivePartyIds(state);
+    const mentioned = findMentionedSkills(sq.mechanicTip);
+    const counterActions = [];
+    for (const sk of mentioned) {
+      const equippedBy = activeIds.find(id => (state.roster[id]?.equippedSkills || []).includes(sk.id));
+      if (equippedBy) {
+        counterActions.push(`<span class="counter-pill is-equipped">✓ ${esc(sk.name)} equipped</span>`);
+      } else {
+        const ownedOrLearned = (state.ownedTomes || []).includes(sk.id)
+          || activeIds.some(id => (state.roster[id]?.learnedSkills || []).includes(sk.id))
+          || activeIds.some(id => getAvailableSkillsForChar(state, id).some(s => s.id === sk.id));
+        if (ownedOrLearned) {
+          counterActions.push(`<button class="btn-ghost btn-sm counter-equip-btn" data-quick-equip-skill="${sk.id}">Equip ${esc(sk.name)}</button>`);
+        }
+      }
+    }
+    return `
+      <div class="mechanic-card">
+        <div class="mechanic-head">
+          <span class="mechanic-badge">${sq.mechanicName || 'Special mechanic'}</span>
+          <span>${effect}</span>
+        </div>
+        ${counter ? `<p><strong>Counter</strong> ${counter.charAt(0).toUpperCase()}${counter.slice(1)}</p>` : ''}
+        ${chest ? `<p><strong>Guards</strong> ${chest.label}${state.openedChests?.[chest.id] ? ' (opened)' : ''}</p>` : ''}
+        ${counterActions.length ? `<div class="mechanic-actions">${counterActions.join('')}</div>` : ''}
+      </div>
+    `;
+  }
+
+  _quickEquipCounterSkill(state, skillId) {
+    const sk = SKILLS[skillId];
+    if (!sk) return;
+    const activeIds = getActivePartyIds(state);
+    if (activeIds.some(id => (state.roster[id]?.equippedSkills || []).includes(skillId))) return;
+
+    const eligible = activeIds.filter(id => {
+      const inst = state.roster[id];
+      if (!inst) return false;
+      if ((state.ownedTomes || []).includes(skillId)) return true;
+      if ((inst.learnedSkills || []).includes(skillId)) return true;
+      return getAvailableSkillsForChar(state, id).some(s => s.id === skillId);
+    });
+    if (!eligible.length) {
+      this.toast(`No active hero can equip ${sk.name}`, '#f59e0b');
+      return;
+    }
+
+    const isSupportSkill = sk.target === 'ally' || sk.target === 'all_allies' || sk.target === 'self';
+    const scoreHero = (id) => {
+      const ch = CHAR_BY_ID[id];
+      const inst = state.roster[id];
+      let score = 0;
+      if (ch?.element === sk.element) score += 30;
+      if ((inst.learnedSkills || []).includes(skillId)) score += 25;
+      if ((inst.equippedSkills || []).filter(Boolean).length < 4) score += 15;
+      if (isSupportSkill && ch?.role === 'support') score += 10;
+      if (!isSupportSkill && ch?.role === 'dps') score += 10;
+      return score;
+    };
+
+    eligible.sort((a, b) => scoreHero(b) - scoreHero(a));
+    const bestId = eligible[0];
+    const ch = CHAR_BY_ID[bestId];
+    const inst = state.roster[bestId];
+    const cur = (inst.equippedSkills || []).filter(Boolean);
+    let next = null;
+
+    if (cur.length < 4) {
+      const cand = [...cur, skillId];
+      if (hasZeroFocusSkill(cand) || !hasZeroFocusSkill(cur)) next = cand;
+    } else {
+      // Prefer replacing a non-0-FOC-no-cd slot from the back (slot 3 -> 0) while preserving a 0-FOC basic
+      for (const preferNonBasic of [true, false]) {
+        for (let i = cur.length - 1; i >= 0; i--) {
+          const existing = SKILLS[cur[i]];
+          const isBasic = !!(existing && existing.cost === 0 && !existing.cooldown);
+          if (preferNonBasic && isBasic) continue;
+          const cand = [...cur];
+          cand[i] = skillId;
+          if (hasZeroFocusSkill(cand)) {
+            next = cand;
+            break;
+          }
+        }
+        if (next) break;
+      }
+    }
+
+    if (!next) {
+      this.toast(`Could not slot ${sk.name} without removing a +1 FOC skill`, '#f59e0b');
+      return;
+    }
+
+    inst.equippedSkills = next;
+    saveState(state);
+    sfx.pickup();
+    this.toast(`Equipped ${sk.name} on ${ch.name}`, '#4ade80');
+    this._changed();
+  }
+
+  /** First clear pays Gold plus the one-time bonus, every later win pays the rematch amount. */
+  goldPayout(state, sq) {
+    const first = (sq.gold || 0) + (sq.firstGold || 0);
+    const rematch = sq.rematchGold || 0;
+    if (!first && !rematch) return '';
+    const cleared = !!state.firstClearedEnemies?.[sq.id];
+    return `
+      <div class="payout">
+        <span class="${cleared ? 'is-past' : 'is-next'}">First Clear: ${cleared ? 'claimed' : `<strong>+${num(first)}G</strong>`}</span>
+        <span class="${cleared ? 'is-next' : ''}">Rematch: <strong>+${num(rematch)}G</strong></span>
+      </div>
+    `;
+  }
+
   renderEncounterModal() {
     const state = this.getState();
     const sq = this.previewSquad;
+    const tag = sq.isBoss ? 'Map Boss' : sq.isGuardian ? 'Chest Guardian' : sq.isElite ? 'Elite' : '';
+    const saved = (state.loadouts || []).map((slot, i) => ({ slot, i })).filter(({ slot }) => slot);
+    const activeIds = getActivePartyIds(state);
+    const hasUnfilledGear = activeIds.some(id => {
+      const eq = state.roster[id]?.equip || {};
+      return GEAR_SLOTS.some(s =>
+        !eq[s.id] && (state.ownedEquipment || []).some(o => EQUIPMENT[o.equipId]?.slot === s.id && !gearOwner(state, o.uid))
+      );
+    });
     const enemyCard = (u) => `
       <div class="enemy">
         ${renderAvatar({
@@ -1511,7 +2749,7 @@ export class ModalManager {
         }, sq.tier || 1, 36)}
         <div>
           <div class="row-between"><strong>${u.name}</strong>${elBadge(u.element)}</div>
-          <div class="enemy-stats">HP ${u.hp}, ATK ${u.atk}, SPD ${u.spd}</div>
+          <div class="enemy-stats">HP ${num(u.hp)}, ATK ${num(u.atk)}, SPD ${num(u.spd)}</div>
         </div>
       </div>
     `;
@@ -1526,12 +2764,13 @@ export class ModalManager {
       <div class="modal-card mid" role="dialog" aria-modal="true" aria-label="${sq.name}">
         <div class="modal-head">
           <div class="modal-title">
-            <h2><span>${sq.name}</span>${sq.boss ? '<span class="boss-tag">Boss</span>' : sq.elite ? '<span class="boss-tag">Elite</span>' : ''}</h2>
-            <div class="modal-sub">Lv.${sq.level}, Tier ${sq.tier}</div>
+            <h2><span>${sq.name}</span>${tag ? `<span class="boss-tag">${tag}</span>` : ''}</h2>
+            <div class="modal-sub">Tier ${sq.tier}, Lv.${sq.level}</div>
           </div>
           ${CLOSE_BUTTON}
         </div>
         <div class="modal-body" data-scroll="encounter">
+          ${this.mechanicCard(state, sq)}
           <div class="enc-hint">${this.encounterHint(sq.units)}</div>
           <div class="enc-rows">
             ${row('Front', sq.units.filter(u => u.row === 'front'))}
@@ -1539,26 +2778,50 @@ export class ModalManager {
           </div>
           <div class="section-lbl">Your squad</div>
           <div class="enc-squad">
-            ${getActivePartyIds(state).map(id => `
+            ${activeIds.map(id => `
               <div class="enc-ally">
                 ${renderAvatar(CHAR_BY_ID[id], state.roster[id].tier, 36)}
                 <div>
-                  <div class="enc-ally-name">${CHAR_BY_ID[id].name} <span class="tier-mini">Lv.${state.roster[id].level}</span></div>
+                  <div class="enc-ally-name">${CHAR_BY_ID[id].name} <span class="tier-mini">T${state.roster[id].tier} Lv.${state.roster[id].level}</span></div>
                   ${hpBar(state.roster[id])}
                 </div>
               </div>
             `).join('')}
           </div>
+          ${hasUnfilledGear ? `
+            <div class="enc-callout">
+              <span>Unfilled gear slots on your squad</span>
+              <button class="btn-ghost btn-sm" id="btnEncAutoEquip">Auto-Equip Squad</button>
+            </div>
+          ` : ''}
+          ${saved.length ? `
+            <div class="enc-loadouts">
+              <span class="xs muted">Loadouts</span>
+              ${saved.map(({ slot, i }) => {
+                const active = this._loadoutIsActive(state, slot);
+                return `<button class="pill ${active ? 'on' : ''}" data-enc-loadout="${i}" aria-pressed="${active}">${esc(slot.name)}</button>`;
+              }).join('')}
+            </div>
+          ` : ''}
           <div class="section-lbl">Rewards</div>
-          <div class="reward-row enc-rewards">${rewardChips(sq, sq.mats)}</div>
+          ${this.goldPayout(state, sq)}
+          <div class="reward-row enc-rewards">${rewardChips({ silver: sq.silver }, sq.mats)}</div>
         </div>
         <div class="modal-foot">
-          <button class="btn-ghost" id="btnSwapSquad">Team Setup</button>
+          <button class="btn-ghost" id="btnSwapSquad">Loadouts &amp; Team</button>
           <button class="btn-primary" id="btnStartBattle">Fight</button>
         </div>
       </div>
     `);
 
+    this.on('[data-quick-equip-skill]', (el) => this._quickEquipCounterSkill(state, el.dataset.quickEquipSkill));
+    this.on('#btnEncAutoEquip', () => {
+      const res = autoEquipSquad(state);
+      sfx.pickup();
+      this.toast(res.changed ? 'Equipped best free gear on your squad' : 'Squad already wears the best free gear', '#38bdf8');
+      this._changed();
+    });
+    this.on('[data-enc-loadout]', (el) => this._applyLoadout(state, Number(el.dataset.encLoadout)));
     this.on('#btnSwapSquad', () => {
       sfx.tap();
       // Closing the squad window returns here, ready to fight
@@ -1579,31 +2842,36 @@ export class ModalManager {
   renderSummaryModal() {
     const state = this.getState();
     const s = this.battleSummary;
+    const town = getMap(state.currentMapId).town.name;
     const readyId = s.xpReports.find(r => canRankUp(state, r.charId).ok)?.charId;
     const statChip = (icon, label, val) =>
-      `<span class="${val > 0 ? '' : 'zero'}" title="${label}">${icon}<span class="word">${label}</span> ${val}</span>`;
-    const battleCurrencies = {
-      bronze: s.bronzeEarned || 0,
-      silver: s.silverEarned || 0,
-      gold: s.goldEarned || 0,
-    };
+      `<span class="${val > 0 ? '' : 'zero'}" title="${label}">${icon}<span class="word">${label}</span> ${num(val)}</span>`;
 
     this.mount(`
       <div class="modal-card mid" role="dialog" aria-modal="true" aria-label="${s.won ? 'Victory' : 'Defeat'}">
         <div class="modal-head">
           <div class="modal-title">
             <h2><span class="${s.won ? 'won-text' : 'lost-text'}">${s.won ? 'Victory' : 'Defeat'}</span></h2>
-            <div class="modal-sub">${s.won ? s.squadName : 'Back in Hearthhaven, fully healed'}</div>
+            <div class="modal-sub">${s.won ? s.squadName : `Back in ${town}, fully healed`}</div>
           </div>
         </div>
         <div class="modal-body" data-scroll="summary">
-          ${s.won ? `<div class="reward-row" style="margin:0 0 12px">${rewardChips(battleCurrencies, s.matsEarned)}</div>` : ''}
+          ${s.won ? `
+            <div class="reward-row summary-rewards">
+              ${rewardChips({ silver: s.silverEarned }, {})}
+              ${s.goldEarned > 0 ? `<span class="reward">${currencyChip('gold', s.goldEarned, { full: true })}${s.isFirstClear ? '<span class="first-tag">First Clear!</span>' : ''}</span>` : ''}
+              ${rewardChips({}, s.matsEarned)}
+            </div>
+          ` : ''}
+          ${s.newlyReadyQuests?.length ? `<p class="quest-ready">Ready to claim in Town: ${listNames(s.newlyReadyQuests.map(q => `<strong>${q.title}</strong>`))}</p>` : ''}
           <div class="row-list">
             ${s.xpReports.map(r => {
               const def = CHAR_BY_ID[r.charId] || { id: r.charId, name: r.name, element: r.element };
               const inst = state.roster[r.charId];
-              const xpPct = inst ? Math.min(100, Math.round((inst.xp / xpNeededForLevel(inst.level)) * 100)) : 0;
-              const canAscend = !!inst && canRankUp(state, r.charId).ok;
+              const capped = !!inst && atLevelCap(inst);
+              const cap = inst ? getTierLevelCap(inst.tier) : 0;
+              let xpBar = progBar(inst?.xp || 0, inst ? xpNeededForLevel(inst.level, inst.tier) : 1);
+              if (capped) xpBar = progBar(1, 1, 'is-full');
               return `
                 <div class="xp-card">
                   ${renderAvatar(def, inst?.tier || 1, 44)}
@@ -1612,9 +2880,9 @@ export class ModalManager {
                       ${elDot(r.element)}<strong>${r.name}</strong>
                       <span class="xs muted">Lv.${r.newLevel}</span>
                       ${r.levelsGained > 0 ? '<span class="level-up">Level up</span>' : ''}
-                      <span class="xp-gain">+${r.xpGained} XP</span>
+                      <span class="xp-gain">+${num(r.xpGained)} XP</span>
                     </div>
-                    <div class="prog-bar"><div class="prog-fill" style="width:${xpPct}%"></div></div>
+                    ${xpBar}
                     <div class="xp-stats">
                       ${statChip(ICONS.sword, 'Damage', r.breakdown.dmg)}
                       ${statChip(ICONS.shield, 'Tanked', r.breakdown.tank)}
@@ -1622,7 +2890,7 @@ export class ModalManager {
                       ${statChip(ICONS.target, 'Tactics', r.breakdown.tactics)}
                     </div>
                     ${r.newSkills.length ? `<div class="xp-note">Learned ${listNames(r.newSkills)}</div>` : ''}
-                    ${canAscend ? `<div class="xp-note">Ready for Tier ${inst.tier + 1}</div>` : ''}
+                    ${capped ? `<div class="xp-note is-max">MAX Lv.${cap}${inst.tier < 5 ? ' — Ready to Ascend!' : ''}</div>` : ''}
                   </div>
                 </div>
               `;
@@ -1630,7 +2898,7 @@ export class ModalManager {
           </div>
         </div>
         <div class="modal-foot">
-          ${readyId ? '<button class="btn-ghost" id="btnSummarySquad">Squad</button>' : ''}
+          ${readyId ? '<button class="btn-ghost" id="btnSummarySquad">Ascend</button>' : ''}
           <button class="btn-primary" id="btnContinueWorld">Continue</button>
         </div>
       </div>

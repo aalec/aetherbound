@@ -3,7 +3,7 @@
  * buildings, chests, ore nodes and enemy camps. Each is painted once per pixel
  * density into a sprite; the renderer adds sway, light and smoke on top.
  */
-import { GOLD, GOLD_LT, INK, SERIF, TAU, circleD, dark, fill, finishSprite, gemD, light, line, makeCanvas, mix, part, rgba, rng, starD } from './artkit.js';
+import { GOLD, GOLD_LT, INK, SERIF, TAU, circleD, dark, fill, finishSprite, gemD, glow, light, line, makeCanvas, mix, part, rgba, rng, starD } from './artkit.js';
 
 const cache = new Map();
 /** box = [left, top, right, bottom] extents around the anchor, in world units. */
@@ -154,6 +154,29 @@ export const DECOR = {
     part(c, circleD(0, -9, 8.6, 3.6), '#e0b77c', { sh: 0.8, inside: (k) => line(k, `${circleD(0, -9, 5.6, 2.2)}${circleD(0, -9, 2.8, 1)}`, '#a8743e', 0.9) });
     line(c, 'M4 -11L12 -22', '#6b4329', 1.8); part(c, 'M8 -21L14 -25L16 -20L11 -17Z', '#aab6c6', { sh: 0.9 });
   } },
+  coral: { box: [22, 30, 22, 10], sh: [14, 4.6], draw: (c, r, v) => {
+    const col = v ? '#ff7f94' : '#ff9a6a';
+    const sec = v ? '#56d8d0' : '#ffb870';
+    part(c, 'M-14 4L-10 -2H10L14 4Q0 7 -14 4Z', '#7a8f96', { sh: 1.4 });
+    line(c, 'M-5 1V-14M-5 -7L-11 -14M-5 -9L0 -17M5 1V-17M5 -9L11 -15M5 -11L1 -21', INK, 5);
+    line(c, 'M-5 1V-14M-5 -7L-11 -14M-5 -9L0 -17M5 1V-17M5 -9L11 -15M5 -11L1 -21', col, 2.8);
+    for (const [x, y] of [[-11, -14], [0, -17], [11, -15], [1, -21], [-5, -14]]) fill(c, circleD(x, y, 2), sec);
+  } },
+  stalagmite: { box: [20, 44, 20, 10], sh: [15, 5], draw: (c, r, v) => {
+    const base = v ? '#586862' : '#64706a';
+    part(c, 'M-14 4L-9 -24L-4 -36L1 -22L6 -32L12 -14L15 4Q0 7 -14 4Z', base, {
+      sh: 3.4, inside: (k) => {
+        line(k, 'M-4 -36L-3 4M6 -32L5 4', dark(base, 0.5), 1);
+        fill(k, 'M-9 -16C-6 -14 -4 -18 -2 -14C-4 -10 -8 -10 -10 -12Z', '#4d8c5c');
+      },
+    });
+  } },
+  scrub: { box: [22, 24, 22, 9], sh: [14, 4.6], draw: (c, r, v) => {
+    const L = v ? ['#7a5c22', '#b38834', '#d9b24e', '#f2d478'] : ['#5d6b2c', '#88963a', '#b6be4e', '#dce07a'];
+    for (const [x, y, q] of [[-8, -3, 7], [8, -3, 6.8], [0, -5, 8], [-2, -10, 6.5]]) {
+      part(c, scallop(x, y, q, q * 0.72, 7, r), mix(L[1], L[2], -y / 14), { sh: 2, hi: 0, ink: 0.7, dark: L[0] });
+    }
+  } },
 };
 
 export function rockSprite(p, ppu) {
@@ -197,11 +220,196 @@ export function pillarSprite(p, ppu) {
 }
 export const RUNES = 'M0 -43L2 -40L0 -37L-2 -40ZM-2 -33H2M0 -33V-28M-2 -25L2 -22L-2 -19M-2 -15L0 -12L2 -15';
 
+// --- New Thematic Props: tide_pool, crystal, wind_spire -----------------------------
+/** Shimmering coral-rimmed coastal tide pool sprite. */
+export function tidePoolSprite(p, ppu = 2) {
+  const R = Math.round(p.r || 36);
+  const v = Math.abs(Math.round((p.x || 0) + (p.y || 0))) % 3;
+  return sprite(`tidePool${R}_${v}`, [R * 1.45, R * 1.05, R * 1.45, R * 1.05], ppu, (c) => {
+    const r = rng(R * 41 + v * 17 + 7);
+    const makeLoop = (rad, k) => {
+      const n = 22;
+      const pts = Array.from({ length: n }, () => 0.88 + r() * 0.2);
+      let d = '';
+      for (let i = 0; i <= n; i++) {
+        const a = (i / n) * TAU;
+        const m = rad * pts[i % n];
+        const px = Math.cos(a) * m;
+        const py = Math.sin(a) * m * k;
+        d += `${i ? 'L' : 'M'}${px.toFixed(1)} ${py.toFixed(1)}`;
+      }
+      return `${d}Z`;
+    };
+    const rim = makeLoop(R + 9, 0.72);
+    const lip = makeLoop(R + 3, 0.69);
+    const pool = makeLoop(R - 1, 0.66);
+    part(c, rim, '#d8cfb0', { sh: 2.2, hi: 0.8, ink: 1.1, inkCol: '#4c5f68' });
+    part(c, lip, '#7ec2c2', { sh: 1.4, hi: 0.6, ink: 0.9, inkCol: '#24667a' });
+    part(c, pool, '#28a4c4', {
+      sh: 0, hi: 0, ink: 1, inkCol: '#17546e',
+      inside: (k) => {
+        const g = k.createRadialGradient(-R * 0.15, -R * 0.1, 3, 0, 0, R);
+        g.addColorStop(0, '#72e6e8');
+        g.addColorStop(0.55, '#28a4c4');
+        g.addColorStop(1, '#156284');
+        k.fillStyle = g;
+        k.fillRect(-R * 1.3, -R, R * 2.6, R * 2);
+        // Submerged pale pebbles & starfish
+        for (let i = 0; i < 4; i++) {
+          const a = r() * TAU;
+          const q = R * (0.2 + r() * 0.45);
+          fill(k, circleD(Math.cos(a) * q, Math.sin(a) * q * 0.55, 2.4 + r() * 2, 1.5), 'rgba(180,240,248,.35)');
+        }
+        fill(k, starD(-R * 0.22, R * 0.12, 4.4, 0.42, 5, 0.3), 'rgba(255,146,120,.72)');
+      },
+    });
+    // Coral & shell clusters tucked along the pool rim
+    const coralAngles = [0.4, 2.4, 4.3, 5.4];
+    coralAngles.forEach((a, idx) => {
+      const cx = Math.cos(a) * (R + 3);
+      const cy = Math.sin(a) * (R + 3) * 0.68;
+      const col = idx % 2 === 0 ? '#ff8578' : '#f472b6';
+      line(c, `M${cx} ${cy + 2}V${cy - 7}M${cx} ${cy - 2}L${cx - 4} ${cy - 6}M${cx} ${cy - 3}L${cx + 4} ${cy - 7}`, INK, 3.6);
+      line(c, `M${cx} ${cy + 2}V${cy - 7}M${cx} ${cy - 2}L${cx - 4} ${cy - 6}M${cx} ${cy - 3}L${cx + 4} ${cy - 7}`, col, 1.9);
+      fill(c, circleD(cx - 4, cy - 6, 1.3), '#ffd4c8');
+      fill(c, circleD(cx + 4, cy - 7, 1.3), '#ffd4c8');
+    });
+  }, null);
+}
+
+export function drawTidePool(ctx, x, y, r = 36, t = 0, ppu = 2) {
+  const s = tidePoolSprite({ x, y, r }, ppu);
+  put(ctx, s, x, y);
+  // Shimmering animated ripples & specular glints
+  ctx.save();
+  for (let i = 0; i < 2; i++) {
+    const ph = (t * 0.45 + i * 0.5 + x * 0.01) % 1;
+    ctx.strokeStyle = `rgba(224, 252, 255, ${(1 - ph) * 0.65})`;
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.ellipse(x + (i ? 5 : -4), y + (i ? 2 : -2), (r * 0.18) + ph * r * 0.56, ((r * 0.18) + ph * r * 0.56) * 0.62, 0, 0, TAU);
+    ctx.stroke();
+  }
+  const tw = Math.max(0, Math.sin(t * 2.8 + x * 0.05));
+  ctx.fillStyle = `rgba(255, 255, 255, ${0.4 + tw * 0.55})`;
+  ctx.fill(new Path2D(starD(x - r * 0.25, y - r * 0.14, 1.8 + tw * 3.2, 0.22)));
+  ctx.fill(new Path2D(starD(x + r * 0.28, y + r * 0.08, 1.4 + (1 - tw) * 2.6, 0.22)));
+  ctx.restore();
+}
+
+/** Faceted glowing cavern/prism crystal cluster prop sprite. */
+export function crystalPropSprite(p, ppu = 2) {
+  const R = Math.round(p.r || 24);
+  const v = Math.abs(Math.round((p.x || 0) * 3 + (p.y || 0) * 5)) % 3;
+  const sc = Math.max(0.75, Math.min(1.5, R / 24));
+  return sprite(`crystalProp${R}_${v}`, [32 * sc, 64 * sc, 32 * sc, 18 * sc], ppu, (c) => {
+    c.scale(sc, sc);
+    const palettes = [
+      ['#7be3ff', '#b79bff', '#ff8bea'],
+      ['#5eead4', '#38bdf8', '#a78bfa'],
+      ['#ff8bea', '#ffe07a', '#7be3ff'],
+    ];
+    const cols = palettes[v];
+    // Faceted crystal spires
+    const spires = [
+      [-14, 24, 4.8, -0.46, 0],
+      [14, 26, 5, 0.42, 1],
+      [-6, 40, 5.8, -0.16, 2],
+      [6, 36, 5.2, 0.18, 0],
+      [0, 54, 7.2, 0.02, 1],
+    ];
+    for (const [sx, h, w, rot, ci] of spires) {
+      c.save();
+      c.translate(sx * 0.72, 2);
+      c.rotate(rot);
+      part(c, `M${-w} 2L${-w * 1.12} ${-h * 0.68}L${-w * 0.12} ${-h}L${w * 1.05} ${-h * 0.62}L${w * 0.92} 2Z`, cols[ci], {
+        sh: w * 0.72, hi: 0.85, light: '#ffffff', dark: '#3f2884',
+        inside: (k) => {
+          fill(k, `M${-w * 0.12} ${-h}L${-w * 1.12} ${-h * 0.68}L${-w * 0.18} ${-h * 0.54}Z`, 'rgba(255,255,255,.52)');
+          line(k, `M${-w * 0.12} ${-h}L${-w * 0.18} ${-h * 0.54}L0 2M${-w * 1.12} ${-h * 0.68}L${-w * 0.18} ${-h * 0.54}L${w * 1.05} ${-h * 0.62}`, 'rgba(255,255,255,.78)', 0.85);
+        },
+      });
+      c.restore();
+    }
+    // Craggy mineral base
+    part(c, 'M-20 8L-16 0L-8 -3L0 0L9 -3L17 0L21 8Q0 12 -20 8Z', '#4d466d', {
+      sh: 2.2, inside: (k) => line(k, 'M-14 4L-6 1L2 5L12 1', '#282242', 1),
+    });
+  }, { rim: '#ffffff', rimA: 0.55 });
+}
+
+export function drawCrystal(ctx, x, y, r = 24, t = 0, ppu = 2) {
+  const sc = Math.max(0.75, Math.min(1.5, r / 24));
+  const v = Math.abs(Math.round(x * 3 + y * 5)) % 3;
+  const glowCol = ['#7be3ff', '#5eead4', '#ff8bea'][v];
+  const pulse = 0.72 + Math.sin(t * 2.4 + x * 0.04) * 0.28;
+  shadow(ctx, x + 2, y + 7 * sc, 20 * sc, 6.5 * sc, 0.34);
+  glow(ctx, x, y - 22 * sc, 36 * sc, glowCol, 0.28 * pulse);
+  put(ctx, crystalPropSprite({ x, y, r }, ppu), x, y);
+  const tw = Math.max(0, Math.sin(t * 3.1 + y * 0.03));
+  ctx.fillStyle = `rgba(255, 255, 255, ${tw * 0.9})`;
+  ctx.fill(new Path2D(starD(x + 2 * sc, y - 48 * sc, (1.5 + tw * 3.4) * sc, 0.22)));
+}
+
+/** Weathered canyon stone wind-spire sprite (base stone; ribbons animate live). */
+export function windSpireSprite(p, ppu = 2) {
+  const R = Math.round(p.r || 24);
+  const v = Math.abs(Math.round((p.x || 0) + (p.y || 0) * 3)) % 2;
+  const sc = Math.max(0.78, Math.min(1.45, R / 24));
+  return sprite(`windSpire${R}_${v}`, [26 * sc, 82 * sc, 26 * sc, 18 * sc], ppu, (c) => {
+    c.scale(v ? -sc : sc, sc);
+    const stone = '#a7b2ad';
+    // Stratified base rock
+    part(c, 'M-21 10L-18 1L-11 -2H12L19 2L22 10Q0 15 -21 10Z', '#7c8a88', { sh: 2.6 });
+    // Tall wind-carved monolith spire
+    part(c, 'M-14 4L-11 -24L-13 -42L-7 -62L0 -76L7 -60L12 -38L10 -18L14 4Q0 8 -14 4Z', stone, {
+      sh: 4.5, hi: 1.1,
+      inside: (k) => {
+        // Horizontal wind-erosion strata grooves
+        line(k, 'M-13 -12Q0 -9 13 -13M-12 -26Q0 -22 12 -27M-11 -40Q0 -37 11 -41M-9 -54Q0 -51 9 -54', dark(stone, 0.45), 1.3);
+        line(k, 'M-12 -10Q0 -7 12 -11M-11 -38Q0 -35 10 -39', light(stone, 0.35), 0.9);
+        // Carved wind-eye aperture near top
+        part(k, 'M0 -61L4.6 -51L0 -41L-4.6 -51Z', '#2d4e52', { sh: 0, hi: 0, ink: 1 });
+        fill(k, 'M0 -57L2.4 -51L0 -45L-2.4 -51Z', '#7fd8c0');
+      },
+    });
+    // Tied cloth collar below wind-eye
+    part(c, 'M-10.4 -36Q0 -33 10.4 -36L9.8 -31.6Q0 -29 -9.8 -31.6Z', '#258a78', { sh: 0.9, inside: (k) => line(k, 'M-9 -34Q0 -31.5 9 -34', '#d8fff0', 0.9) });
+  }, { rim: '#e4fff6', rimA: 0.48 });
+}
+
+export function drawWindSpire(ctx, x, y, r = 24, t = 0, ppu = 2) {
+  const sc = Math.max(0.78, Math.min(1.45, r / 24));
+  shadow(ctx, x + 4, y + 9 * sc, 21 * sc, 6.8 * sc, 0.32);
+  put(ctx, windSpireSprite({ x, y, r }, ppu), x, y);
+  // Fluttering wind-ribbons streaming off the carved stone collar
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.scale(sc, sc);
+  const ribbons = [
+    { sy: -34, len: 30, col: '#34d399', edge: '#d8fff0', ph: 0 },
+    { sy: -31, len: 22, col: '#e6fff6', edge: '#258a78', ph: 1.7 },
+  ];
+  for (const rb of ribbons) {
+    const w1 = Math.sin(t * 4.6 + x * 0.04 + rb.ph) * 4.5;
+    const w2 = Math.sin(t * 5.8 + x * 0.04 + rb.ph + 1.4) * 6.5;
+    const d = `M8 ${rb.sy}Q${14 + rb.len * 0.35} ${rb.sy - 4 + w1} ${8 + rb.len} ${rb.sy - 1 + w2}L${6 + rb.len * 0.9} ${rb.sy + 3.4 + w2}Q${14 + rb.len * 0.35} ${rb.sy + 0.5 + w1} 8 ${rb.sy + 3.2}Z`;
+    ctx.fillStyle = rb.col;
+    ctx.strokeStyle = INK;
+    ctx.lineWidth = 1.1;
+    const path = new Path2D(d);
+    ctx.fill(path);
+    ctx.stroke(path);
+  }
+  ctx.restore();
+}
+
 // --- Interactables -------------------------------------------------------------------
-export function chestSprite(opened, ppu) {
-  return sprite(`chest${opened ? 1 : 0}`, [26, 32, 26, 18], ppu, (c) => {
-    const wood = opened ? '#6a5a54' : '#a8622c';
-    const trim = opened ? '#8f8a94' : GOLD;
+export function chestSprite(opened, ppu, guarded = false) {
+  const warded = !opened && !!guarded;
+  return sprite(`chest${opened ? 1 : warded ? 2 : 0}`, [28, 34, 28, 18], ppu, (c) => {
+    const wood = opened ? '#6a5a54' : warded ? '#5a3d4c' : '#a8622c';
+    const trim = opened ? '#8f8a94' : warded ? '#7c8498' : GOLD;
     if (opened) {
       part(c, 'M-18 -9C-19 -24 -12 -27 0 -27C12 -27 19 -24 18 -9Z', wood, { sh: 2.4, inside: (k) => fill(k, 'M-14 -9C-15 -20 -9 -22 0 -22C9 -22 15 -20 14 -9Z', '#2b2028') });
       line(c, 'M-18 -9C-19 -24 -12 -27 0 -27C12 -27 19 -24 18 -9', trim, 2);
@@ -212,10 +420,59 @@ export function chestSprite(opened, ppu) {
       part(c, 'M-19 -8C-20 -20 -12 -23 0 -23C12 -23 20 -20 19 -8Z', light(wood, 0.08), { sh: 2.6, inside: (k) => line(k, 'M-19 -13H19M-16 -18H16', dark(wood, 0.45), 1) });
       for (const x of [-12, 12]) part(c, `M${x - 2.4} -8L${x - 2.2} -21.6L${x + 2.2} -21.6L${x + 2.4} -8Z`, trim, { sh: 1, hi: 0.5 });
       part(c, 'M-19.6 -9.6H19.6V-6H-19.6Z', trim, { sh: 0.9, hi: 0.5 });
-      part(c, 'M-4.6 -11.4H4.6V-2.6L0 0.8L-4.6 -2.6Z', GOLD_LT, { sh: 1.3 });
-      fill(c, `${circleD(0, -7, 1.5)}M-0.8 -6.4H0.8L1.2 -2.8H-1.2Z`, INK);
+      if (warded) {
+        // Heavy diagonal iron-arcane ward bands sealing the lid
+        line(c, 'M-18 -18L17 8M18 -18L-17 8', INK, 5.2);
+        line(c, 'M-18 -18L17 8M18 -18L-17 8', '#475569', 3.1);
+        line(c, 'M-18 -18L17 8M18 -18L-17 8', '#c084fc', 1.1);
+        // Arcane ward lock sigil emblem
+        part(c, 'M-6.4 -13.6L0 -17.4L6.4 -13.6V-3.2L0 2.4L-6.4 -3.2Z', '#3b245c', { sh: 1.1, ink: 1.1 });
+        part(c, gemD(0, -7.6, 3.6, 5.2), '#d8b4fe', { sh: 0.7, dark: '#7e22ce', light: '#ffffff', ink: 0.8 });
+        fill(c, gemD(0, -7.6, 1.5, 2.4), '#fef08a');
+      } else {
+        part(c, 'M-4.6 -11.4H4.6V-2.6L0 0.8L-4.6 -2.6Z', GOLD_LT, { sh: 1.3 });
+        fill(c, `${circleD(0, -7, 1.5)}M-0.8 -6.4H0.8L1.2 -2.8H-1.2Z`, INK);
+      }
     }
-  });
+  }, warded ? { rim: '#e9d5ff', rimA: 0.5 } : {});
+}
+
+/**
+ * Draw a treasure chest (standard, opened, or Guardian-warded).
+ * When `guarded === true && !opened`, renders crisp iron-arcane ward bands & pulsing lock sigil.
+ */
+export function drawChest(ctx, x, y, opened = false, guarded = false, t = 0, ppu = 2) {
+  const warded = !opened && !!guarded;
+  shadow(ctx, x, y + 11, 21, 6.4, 0.36);
+  if (!opened) {
+    if (warded) {
+      const pulse = 0.72 + Math.sin(t * 3.2 + x * 0.03) * 0.28;
+      glow(ctx, x, y - 7, 36, '#a855f7', 0.32 * pulse);
+    } else {
+      glow(ctx, x, y - 6, 40, '#ffc24a', 0.34 + Math.sin(t * 2.4 + x) * 0.1);
+    }
+  }
+  put(ctx, chestSprite(opened, ppu, warded), x, y);
+  if (opened) return;
+  if (warded) {
+    // Crisp pulsing arcane lock sigil ring over the clasp
+    const pulse = 0.65 + Math.sin(t * 3.8 + x * 0.04) * 0.35;
+    ctx.save();
+    ctx.translate(x, y - 7.5);
+    ctx.strokeStyle = `rgba(216, 180, 254, ${0.55 + pulse * 0.38})`;
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.arc(0, 0, 8.2 + pulse * 1.4, 0, TAU);
+    ctx.stroke();
+    glow(ctx, 0, 0, 12, '#e879f9', 0.38 * pulse);
+    ctx.restore();
+  } else {
+    for (let i = 0; i < 3; i++) {
+      const s = Math.max(0, Math.sin(t * 2.6 + x + i * 2.1));
+      ctx.fillStyle = `rgba(255, 246, 200, ${s})`;
+      ctx.fill(new Path2D(starD(x + [-14, 13, 3][i], y + [-18, -14, -25][i], 2 + s * 5, 0.2)));
+    }
+  }
 }
 
 export function nodeSprite(mat, col, ppu) {
@@ -255,7 +512,13 @@ export function nodeSprite(mat, col, ppu) {
 // --- Enemy camps ------------------------------------------------------------------------
 export function campSprite(biome, tierCol, boss, ppu) {
   return sprite(`camp${biome}${tierCol}${boss ? 1 : 0}`, [70, 92, 70, 20], ppu, (c) => {
-    const hide = { meadow: '#8c6a42', quarry: '#9a7a54', gale: '#5f8a7c', river: '#5a7f94', ember: '#7a3f34', ruins: '#5f4d8c' }[biome] || '#8c6a42';
+    const hide = {
+      meadow: '#8c6a42', cavern: '#596b5e', quarry: '#9a7a54',
+      shoals: '#6d9996', river: '#5a7f94', trench: '#3b5785',
+      steppe: '#a67642', ember: '#7a3f34', caldera: '#52343c',
+      gale: '#5f8a7c', crags: '#8a999a', ruins: '#5f4d8c',
+      prism: '#5b4ca0', sanctum: '#5a638f',
+    }[biome] || '#8c6a42';
     if (boss) {
       for (const s of [-1, 1]) {
         c.save(); c.translate(s * 48, 0); c.scale(s, 1);

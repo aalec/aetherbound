@@ -1,12 +1,12 @@
 /**
- * The twelve heroes of Aetherbound. Each is drawn facing right in a ~50-unit tall
+ * The nineteen heroes of Aetherbound. Each is drawn facing right in a ~50-unit tall
  * local space (feet at y=20, crown near y=-28). Every function paints one still
  * pose for the frame cache in sprites.js; `r` is the rig for that frame:
  *   w / w2   secondary cloth motion (sin / cos of the loop)
  *   step     stride -1..1, lift1 / lift2 foot lifts, moving
  *   tier     1..5, acc element ramp, trim tier metal, glow[] post-ink light passes
  */
-import { GOLD, GOLD_DK, INK, circleD, dark, fill, flame, gemD, glow, light, limbD, line, part, rgba, starD } from './artkit.js';
+import { GOLD, GOLD_DK, GOLD_LT, INK, circleD, dark, fill, flame, gemD, glow, light, limbD, line, part, rgba, starD } from './artkit.js';
 
 const STEEL = '#9aa7bd';
 const LEATHER = '#6b4329';
@@ -733,4 +733,516 @@ function vex(c, r) {
   crown(c, r, 2.2, -28.4);
 }
 
-export const HERO_ART = { bram, tessa, nori, mira, pyra, ignis, sora, zeph, kael, cinder, lyra, vex };
+// --- The seven Act II heroes ---------------------------------------------------------
+/** Veyra: frostbinder with ice-crystal circlet, frost-blue mantle, crystalline staff. */
+function veyra(c, r) {
+  const skin = '#eef2fa';
+  const hair = '#d9f2ff';
+  const robe = '#1e62a0';
+  const b = r.w * 1.4 + (r.moving ? 4.5 : 0);
+  cape(c, r, '#1a4c84', { lining: '#8fe4ff', spread: 13, len: 17, front: 6 });
+  // Flowing pale hair trailing behind
+  part(c, `M-3 -20C-10 -16 ${-11 - b * 0.4} -5 ${-13 - b * 0.8} 6C${-10 - b * 0.6} 9 ${-6 - b * 0.3} 8 -4 2L3 -14Z`, hair, {
+    sh: 1.6, dark: '#7cbbe0', inside: (k) => line(k, `M-5 -16C-8 -7 ${-9 - b * 0.5} 1 ${-11 - b * 0.7} 6`, '#a6dcf5', 0.85),
+  });
+  legs(c, r, { pant: '#173056', boot: '#2c5b8f', cuff: '#d8f6ff', gap: 3.4, w: 2.2 });
+  // Layered frostbinder robe
+  part(c, `M-5.8 -7C-6.4 0 -8.8 9 ${-10.6 - b * 0.3} 16.4L-6 18.2L-1 15.6L3.6 18.2L9.8 16.2C8.4 9 6.6 0 6 -7Q0 -9.6 -5.8 -7Z`, robe, {
+    sh: 2.2,
+    inside: (k) => {
+      fill(k, 'M-2.6 -8L0.8 -3.4L4.2 -8L5.4 19H-3.6Z', '#e4f8ff');
+      line(k, 'M0.8 1L-1.8 6L0.8 11L3.4 6Z', '#38bdf8', 0.9);
+      line(k, 'M-11 14.6L-6 16.6L-1 14L3.6 16.6L11 14.4', r.trim, 1.2);
+      line(k, 'M-4 3L-6 13M4.8 3L6.6 12', dark(robe, 0.5), 0.85);
+    },
+  });
+  belt(c, 3.2, 5.8, '#133a68', r.trim, '#a8e8ff');
+  // Crystalline frost staff
+  c.save(); c.translate(13.2, 0);
+  shaft(c, -0.4, 19.6, 0.4, -15, 1, '#9fc4e2', r.trim);
+  // Staff cradle prongs
+  part(c, 'M-4.6 -15L-6.8 -22.6L-2.8 -19.6L0 -15.4L2.8 -19.6L6.8 -22.6L4.6 -15L0 -12.6Z', '#b8ecff', { sh: 0.9, dark: '#2c7cb8', light: '#fff' });
+  // Main faceted frost crystal head
+  part(c, 'M0 -33.4L4.8 -24.4L0 -16.4L-4.8 -24.4Z', '#7be3ff', {
+    sh: 0.9, dark: '#1f70b8', light: '#fff',
+    inside: (k) => {
+      fill(k, 'M0 -33.4L-4.8 -24.4L0 -22.4Z', '#e6fbff');
+      fill(k, 'M0 -22.4L4.8 -24.4L0 -16.4Z', '#2684cc');
+      line(k, 'M0 -33.4V-16.4M-4.8 -24.4L4.8 -24.4', '#fff', 0.65);
+    },
+  });
+  c.restore();
+  const sy = -24.4 + r.w * 0.6;
+  r.glow.push((k) => {
+    glow(k, 13.4, sy, 10 + r.tier * 1.8, '#5fd3ff', 0.48 + r.tier * 0.05);
+    if (r.tier >= 2) {
+      fill(k, gemD(7.6, sy - 2, 1.3, 2.2), '#d8f7ff');
+      fill(k, gemD(19.2, sy + 1.5, 1.3, 2.2), '#d8f7ff');
+    }
+  });
+  arm(c, 5.8, -5, 9.6, -1.2, 12.8, 0.4, robe, { hand: skin, cuff: '#d8f6ff', w: 2.1 });
+  arm(c, -5.8, -5, -9, 0.4, -5.8, 4.4, robe, { hand: skin, cuff: '#d8f6ff', w: 2.1 });
+  // Frost-blue crystalline shoulder mantle with icicle hem
+  part(c, 'M-9.6 -6.4C-6 -10.2 6 -10.2 9.6 -6.4L10.6 -1.6L7.4 -3.4L5.2 0.8L2.6 -2.4L0.6 1.8L-1.8 -2.4L-4.8 0.8L-7.2 -3.4L-10.4 -1.6Z', '#6fcdf5', {
+    sh: 1.4, dark: '#1e69a8', light: '#f0fcff',
+    inside: (k) => line(k, 'M-8.6 -5.4Q0 -2.6 8.6 -5.4', '#ffffff', 0.9),
+  });
+  part(c, gemD(0.6, -4.6, 1.9, 2.6), '#e6fbff', { sh: 0.7, dark: '#2684cc' });
+  if (r.tier >= 3) { pauldron(c, -7.2, -5.6, 0.68, '#7ccff2', r); pauldron(c, 7.2, -5.6, 0.62, '#7ccff2', r, { flip: -1 }); }
+  mantle(c, r, 7.8);
+  face(c, { skin, eye: '#38bdf8', brow: '#4d92be', mood: 'calm', lash: true });
+  // Sleek winter bob & bangs
+  part(c, 'M-6.8 -9.4C-10 -17 -7.4 -26.4 1 -26.8C8 -26.6 10.6 -20 9.2 -12C8 -13.6 7.4 -16.6 6.6 -19.8C3.8 -17.4 -0.4 -16.8 -3 -17.2C-3 -13.6 -4.4 -10.6 -6.8 -9.4Z', hair, {
+    sh: 1.5, dark: '#7cbbe0', inside: (k) => line(k, 'M2 -26.6C-2 -23 -4.6 -18 -5.2 -11M5 -25.4C3.6 -22 1.6 -19 -0.6 -17.4', '#9ed7f2', 0.85),
+  });
+  // Ice-crystal circlet
+  part(c, 'M-7.6 -20.4Q1.2 -24 9.2 -20.6L9 -18.8Q1.2 -22 -7.2 -18.6Z', r.trim, { sh: 0.6 });
+  for (const [px, h, w] of [[-4.2, 6.2, 1.5], [1.4, 9.6, 2], [6.2, 5.6, 1.4]]) {
+    part(c, `M${px - w} -21.2L${px} ${-21.2 - h}L${px + w} -21.2L${px} -19.4Z`, '#9be7ff', { sh: 0.7, dark: '#1f70b8', light: '#fff', ink: 0.7 });
+  }
+  r.glow.push((k) => glow(k, 1.4, -27, 6.5, '#7be3ff', 0.45));
+  crown(c, r, 1.4, -28.6);
+}
+
+/** Kestrel: agile wind counter-striker with feathered hood/scarf and twin emerald sabers. */
+function kestrel(c, r) {
+  const skin = '#e6b994';
+  const tunic = '#166e54';
+  const s = r.w * 2 + (r.moving ? 6 : 0);
+  const s2 = r.w2 * 1.8;
+  // Swept feathered scarf streamers
+  part(c, `M-3 -8C-10 -11 ${-16 - s} -4 ${-22 - s} -8C${-26 - s} -10 ${-27 - s} ${-4 + s2} ${-23 - s} -1C${-18 - s} 1 ${-12 - s * 0.5} -1 -3 -3Z`, '#1f8a68', {
+    sh: 1.5, inside: (k) => line(k, `M-5 -6C-12 -7 ${-17 - s} -4 ${-23 - s} -5`, '#aef7d8', 1.1),
+  });
+  part(c, `M-3 -5C-8 -1 ${-12 - s * 0.7} 6 ${-18 - s} 7C${-15 - s} 11 ${-9 - s * 0.5} 9 -2 0Z`, '#c8f8e2', { sh: 1.2, dark: '#4ab08a' });
+  legs(c, r, { pant: '#243a3a', boot: '#4a3122', cuff: '#279976', gap: 4.2, w: 2.2 });
+  // Split scout skirt
+  part(c, 'M-6 2L-9.6 10.6L-4.4 9.4L-2 13L1.4 8.6L5.6 12L8.4 9.6L6 2Z', '#115442', {
+    sh: 1.3, inside: (k) => line(k, 'M-9 9L-4.4 8L-2 11.4L1.4 7.2L5.6 10.4L8.4 8.4', r.trim, 0.9),
+  });
+  // Brigandine torso
+  part(c, 'M-5.8 -7C-6.2 -2 -4.8 1.2 -5.4 4.8Q0 6.6 5.6 4.8C5 1.2 6.4 -2 5.8 -7Q0 -9.6 -5.8 -7Z', tunic, {
+    sh: 1.7,
+    inside: (k) => {
+      fill(k, 'M-2.2 -9L0.8 1.4L3.8 -9Z', '#263f3d');
+      line(k, 'M-5.6 -5.4L5.6 3.6M5.6 -5.4L-5.6 3.6', LEATHER, 1.5);
+    },
+  });
+  belt(c, 3.8, 5.6, LEATHER, r.trim, '#34d399');
+  // Curved emerald twin-sabers
+  const saber = (x, y, rot, fl, len = 18.5) => {
+    c.save(); c.translate(x, y); c.rotate(rot); c.scale(1, fl);
+    part(c, 'M-3.6 -1H2.4V1.2H-3.6Z', '#4a2e1e', { sh: 0.4 });
+    part(c, `M2.2 -2.4C${len * 0.42} -3.6 ${len * 0.78} -1.4 ${len} 5.4C${len * 0.7} 2.6 ${len * 0.38} 2 2.2 1.8Z`, '#dffcf2', {
+      sh: 1.1, dark: '#2d9474', light: '#fff',
+      inside: (k) => line(k, `M3 -2C${len * 0.44} -2.8 ${len * 0.76} -0.6 ${len * 0.94} 4`, '#34d399', r.tier >= 2 ? 1.5 : 1),
+    });
+    part(c, 'M1.4 -3.8C3.2 -3.4 3.4 3.4 1.4 3.8L0.6 2.6V-2.6Z', r.trim, { sh: 0.5 });
+    c.restore();
+  };
+  // Back counter-saber
+  saber(-10.8, 4.8 + r.w * 0.7, 2.55, -1, 16.5);
+  arm(c, -5.8, -5, -9.6, 0, -10.6, 4.8 + r.w * 0.7, tunic, { w: 2, hand: skin, cuff: LEATHER });
+  // Front strike-saber
+  saber(12.2, 1.2 - r.w * 0.8, -0.58, 1, 19);
+  arm(c, 5.8, -5, 9.4, -0.8, 12, 1.4 - r.w * 0.8, tunic, { w: 2, hand: skin, cuff: LEATHER });
+  if (r.tier >= 2) {
+    r.glow.push((k) => {
+      glow(k, 23, -4, 8 + r.tier, '#34d399', 0.24 + r.tier * 0.05);
+      glow(k, -20, 6, 7 + r.tier, '#34d399', 0.18 + r.tier * 0.05);
+    });
+  }
+  // Feathered shoulder guard
+  for (let i = 0; i < 4; i++) {
+    c.save(); c.translate(-6 + i * 0.8, -6.2); c.rotate(0.8 - i * 0.28 + r.w * 0.04);
+    part(c, `M-1.8 0C-2.6 4.4 -2 8 0 ${10 - i * 0.7}C2 8 2.4 4.4 1.6 0Z`, i % 2 ? '#c8f8e2' : '#2ba87f', { sh: 0.8, dark: '#125a45' });
+    c.restore();
+  }
+  if (r.tier >= 3) pauldron(c, 6.4, -5.6, 0.66, tunic, r, { flip: -1 });
+  // Wrapped scarf collar
+  part(c, 'M-7 -8.4Q1 -10.8 7.8 -8.2L7 -3.6Q1 -1.8 -6.6 -3.8Z', '#1f8a68', { sh: 1.2, inside: (k) => line(k, 'M-6 -6Q1 -4 7 -6', '#aef7d8', 0.9) });
+  mantle(c, r, 7.4);
+  face(c, { skin, eye: '#2dd49a', brow: '#164a3c', mood: 'fierce', blush: false });
+  // Sleek dark bangs beneath hood
+  part(c, 'M-5 -16L-2.6 -18.8L0.4 -16.8L3.4 -19.2L6.8 -16.6L7.4 -21H-5.6Z', '#1f3632', { sh: 0.8 });
+  // Feathered hunter hood
+  part(c, 'M-7.8 -11C-12 -18.4 -9 -28.6 -0.2 -29.4C6.8 -30 11.4 -24.4 10.6 -17.4C8.4 -19.8 6.4 -21.8 1.6 -22.2C-2.6 -22.4 -4.6 -19.6 -5.2 -15C-5.6 -13 -6.4 -11.6 -7.8 -11Z', '#135a47', {
+    sh: 1.7,
+    inside: (k) => {
+      line(k, 'M-7.4 -12C-6.2 -17.4 -4.4 -22.4 1.8 -22.8C6.6 -23 8.8 -20.6 10 -18.4', r.trim, 1.3);
+      line(k, 'M-9 -20C-7 -25.4 -2 -28 4 -27.4', '#2ba87f', 0.9);
+    },
+  });
+  // Twin kestrel plume feathers sweeping back from hood
+  part(c, 'M-6.4 -21.4C-12 -24.6 -17.6 -24.4 -21.4 -20.6C-16.4 -19 -11.4 -18.6 -6.6 -18.8Z', '#dffcf0', { sh: 1, dark: '#48b08c', inside: (k) => line(k, 'M-7 -20.2C-12 -21.6 -16.4 -21.6 -20 -20.6', '#166e54', 0.7) });
+  part(c, 'M-5.6 -23.6C-11 -28 -16.4 -29.2 -20.6 -27.4C-16.4 -24.6 -11.4 -23 -6 -21.6Z', '#34c494', { sh: 0.9, dark: '#125a45' });
+  part(c, circleD(-6, -21.4, 1.6), r.trim, { sh: 0.5 });
+  crown(c, r, 1.6, -28.6);
+}
+
+/** Doran: thorns fortress juggernaut, horned granite helm, spiked basalt tower-shield. */
+function doran(c, r) {
+  const basalt = '#4f5560';
+  const granite = r.tier >= 3 ? '#c69346' : '#787e88';
+  cape(c, r, '#35403a', { lining: '#1d2422', spread: 14, len: 17, tatter: true, front: 8 });
+  // Stone war-pick slung behind shoulder
+  c.save(); c.translate(-9.4, -2 + bob(r, 0.45)); c.rotate(-0.48);
+  shaft(c, 0, 14, 0, -15, 1.3, '#4e3524', r.trim);
+  part(c, 'M-9.6 -20.4L-2 -25.4L6.8 -22.6L9.4 -18.6L2.4 -16.4L-4 -14.8Z', '#6a707c', {
+    sh: 1.8, inside: (k) => line(k, 'M-5 -19L0 -22L4 -19', '#f59e0b', 1.2),
+  });
+  c.restore();
+  legs(c, r, { pant: '#33363e', boot: basalt, cuff: granite, gap: 5.2, w: 3.4 });
+  // Plated basalt tasset
+  part(c, 'M-9.6 4L-11 12.2L-4.4 13.6L0.6 11.6L5.6 13.4L11 11.4L9.4 4Z', '#3c404a', {
+    sh: 1.8, inside: (k) => line(k, 'M-4.6 4V13.6M4.8 4V13.4', '#1d2028', 1),
+  });
+  // Fortress basalt cuirass with earth-vein cracks
+  part(c, 'M-10.4 -7.4C-12.4 0 -10.8 6 -9 7.6Q0 10.4 9.2 7.4C11 4 11.8 -1 10 -7.4Q0 -10.8 -10.4 -7.4Z', basalt, {
+    sh: 2.6,
+    inside: (k) => {
+      line(k, 'M-10 -1L0.8 3.2L10.6 -1.2', dark(basalt, 0.6), 1.2);
+      if (r.tier >= 2) line(k, 'M-6 -5L-2.4 -1.6L-3.4 2.4M6.2 -5L3 -1.2L4.2 2', '#f59e0b', 1.1);
+    },
+  });
+  belt(c, 6.4, 9.6, '#2a2d36', r.trim, '#ffb02e');
+  part(c, gemD(0.8, -1.6, 2.5, 3.4), '#f59e0b', { sh: 1, hi: 0.6 });
+  arm(c, -10, -4, -13.2, 2.2, -9.2, 6.6, basalt, { w: 3.2, cuff: granite, hand: '#33363e' });
+  pauldron(c, -11, -5.2, 1.24, granite, r, { spikes: 2 });
+  pauldron(c, 10.2, -5.6, 1.02, granite, r, { flip: -1, spikes: 1 });
+  mantle(c, r, 9.4);
+  // Horned granite helm
+  part(c, 'M-6.4 -23.4C-13.6 -24.4 -16.8 -29.6 -14.6 -35C-12.6 -31 -9.4 -29.4 -4.2 -28.6Z', '#a4aab4', { sh: 1.5, dark: '#484d58' });
+  part(c, 'M7.6 -23.6C13.6 -24.8 16 -29.8 13.8 -35C12 -31.2 9.4 -29.6 5.2 -28.8Z', '#a4aab4', { sh: 1.5, dark: '#484d58' });
+  part(c, 'M-8.4 -10.6L-9.6 -21.6L-5.4 -28.6L1.2 -30L7.6 -28.2L10.6 -21L9.6 -10.6L4.6 -8.4L1.2 -11.4L-2.4 -8.4Z', granite, {
+    sh: 2.2,
+    inside: (k) => {
+      line(k, 'M1.4 -30V-20M-8.4 -20L1.4 -23L10.2 -20', dark(granite, 0.55), 1.1);
+      line(k, 'M1.4 -29V-21', r.trim, 1.8);
+    },
+  });
+  fill(c, 'M-4.4 -18.4L8.6 -18.8L8.4 -14.8L3.4 -14.4L1.4 -12.4L-0.6 -14.4L-4 -14.4Z', '#120c14');
+  for (const ex of [-0.6, 5.2]) {
+    fill(c, `M${ex - 1.6} -17.4L${ex + 1.8} -16.8L${ex + 0.4} -15.4L${ex - 1.4} -15.8Z`, '#ffbf3f');
+    r.glow.push((k) => glow(k, ex, -16.6, 4.4, '#f59e0b', 0.72));
+  }
+  crown(c, r, 1.2, -29.4);
+  // Spiked basalt tower-shield
+  c.save(); c.translate(12, 4.2 + bob(r, 0.4));
+  // Protruding granite/iron thorns around the shield edge
+  for (const [tx, ty, dx, dy] of [[-5.6, -9.6, -4.4, -3.2], [5.8, -9.6, 4.4, -3.2], [6.6, -1.2, 5.2, 0], [6.2, 7, 4.8, 2.2], [0.2, 13.6, 0, 5.2], [-6.2, 7, -4.6, 2.2]]) {
+    part(c, `M${tx - dy * 0.28} ${ty + dx * 0.28}L${tx + dx} ${ty + dy}L${tx + dy * 0.28} ${ty - dx * 0.28}Z`, '#b8bec8', { sh: 0.7, dark: '#484d58' });
+  }
+  part(c, 'M-6.6 -12.2L0.2 -15L6.8 -12.2L7.2 6.8L0.2 14.8L-6.8 6.8Z', r.trim, { sh: 1.9 });
+  part(c, 'M-4.8 -10.4L0.2 -12.8L5 -10.4L5.4 5.8L0.2 12.2L-5 5.8Z', '#464b56', {
+    sh: 1.8,
+    inside: (k) => {
+      fill(k, 'M0.2 -14H8V14H0.2Z', 'rgba(18,14,28,.34)');
+      line(k, 'M-5.2 -4.2L0.2 -7.8L5.4 -4.2M-4.8 4.4L0.2 8.4L5.2 4.4', '#f59e0b', 1.2);
+      line(k, 'M-3.6 -9L-1.4 -4M3.8 -8.6L1.8 -3.6', '#262932', 0.9);
+    },
+  });
+  part(c, gemD(0.2, 0.4, 3.1, 4.2), '#f59e0b', { sh: 1.1, hi: 0.7 });
+  c.restore();
+  r.glow.push((k) => glow(k, 12.2, 4.6, 7 + r.tier * 1.8, '#f59e0b', 0.26 + r.tier * 0.07));
+}
+
+/** Corvus: deep-sea corsair coat, tricorne hat, harpoon bandolier, glowing tidal trident. */
+function corvus(c, r) {
+  const skin = '#d8a682';
+  const coat = '#142d56';
+  const b = r.w * 1.6 + (r.moving ? 5 : 0);
+  // Sweeping deep-sea corsair coat-tail
+  part(c, `M-5 -6C-9 3 -11 10 ${-15 - b} 17.6L${-8 - b * 0.4} 15.6L-2 17.4L1 6L4 -6Z`, coat, {
+    sh: 2,
+    inside: (k) => {
+      fill(k, `M-3 -4L-5 8L${-8 - b * 0.4} 19H4V-4Z`, '#15758a');
+      line(k, `M${-15 - b} 15.4L-8 13.6L-2 15.6`, r.trim, 1.4);
+    },
+  });
+  legs(c, r, { pant: '#1a223a', boot: '#322224', cuff: '#1c5f86', gap: 4, w: 2.4 });
+  part(c, 'M4.4 2L10.4 13.4L5.6 12.2L2.4 15.6L0.4 5.6Z', dark(coat, 0.14), {
+    sh: 1.4, inside: (k) => line(k, 'M10.2 11.4L5.6 10.4L2.6 13.4', r.trim, 1.2),
+  });
+  // Double-breasted corsair torso + glowing harpoon bandolier
+  part(c, 'M-6.4 -7C-7 -1.6 -5.4 1.4 -5.8 5Q0 6.8 6 5C5.6 1.4 7.2 -1.6 6.4 -7Q0 -9.8 -6.4 -7Z', coat, {
+    sh: 1.9,
+    inside: (k) => {
+      fill(k, 'M-2 -9L0.8 -1.4L3.8 -9Z', '#dff4ff');
+      line(k, 'M-2 -8.6L0.8 -1L4 -8.6', r.trim, 1.1);
+      for (const [bx, by] of [[-2.4, -1.6], [3.6, -1.6], [-2.2, 1.8], [3.4, 1.8]]) fill(k, circleD(bx, by, 0.85), GOLD);
+    },
+  });
+  // Harpoon bandolier across chest
+  line(c, 'M-5.8 -6.4L5.6 3.6', '#4a2b1a', 2);
+  for (const [hx, hy] of [[-2.6, -3.6], [0.2, -1.2], [3, 1.2]]) {
+    line(c, `M${hx - 1.4} ${hy + 2}L${hx + 2} ${hy - 2.6}`, '#a8e8ff', 1.3);
+    fill(c, gemD(hx + 2, hy - 2.6, 1.1, 1.4), '#38bdf8');
+  }
+  belt(c, 4.2, 6.2, '#1b6e84', r.trim, '#5fd3ff');
+  arm(c, -6.4, -5, -9.6, 0.2, -5.8, 5, coat, { hand: skin, cuff: r.trim, w: 2.3 });
+  // Glowing tidal trident-harpoon held diagonally
+  c.save(); c.translate(3.8, 2.2 + r.w * 0.55); c.rotate(0.78);
+  shaft(c, 0, 19.4, 0, -14.6, 1.1, '#4c3424', r.trim);
+  // Barbed side tidal prongs
+  part(c, 'M-1.4 -14L-1.4 -20C-4.6 -19.6 -6.6 -22.2 -6.2 -27.4C-9 -24.4 -9.4 -17.6 -4.6 -15.6C-3 -14.8 -2.2 -14.4 -1.4 -14ZM1.4 -14L1.4 -20C4.6 -19.6 6.6 -22.2 6.2 -27.4C9 -24.4 9.4 -17.6 4.6 -15.6C3 -14.8 2.2 -14.4 1.4 -14Z', '#5fd3ff', {
+    sh: 1, dark: '#14629a', light: '#e8fbff',
+  });
+  // Central barbed harpoon spearhead
+  part(c, 'M-1.6 -14L-1.4 -23L-4.4 -22L0 -33.4L4.4 -22L1.4 -23L1.6 -14Z', '#c8f5ff', {
+    sh: 1, dark: '#1d7cb8', light: '#fff',
+  });
+  part(c, gemD(0, -16, 2.4, 2.8), '#38bdf8', { sh: 0.8, hi: 0.5 });
+  c.restore();
+  r.glow.push((k) => glow(k, 17, -11, 9 + r.tier * 2, '#38bdf8', 0.34 + r.tier * 0.07));
+  arm(c, 6.2, -5, 10.2, -1.2, 7.6, -0.6 + r.w * 0.55, coat, { hand: skin, cuff: r.trim, w: 2.3 });
+  // Upturned corsair collar
+  part(c, 'M-8.4 -3.4L-10.2 -12.6L-3.2 -8.6L1 -6.6L4.8 -8.6L10 -12.2L8 -3.6L1 -5Z', coat, {
+    sh: 1.3, inside: (k) => line(k, 'M-9.6 -11.6L-7.2 -4M9.4 -11.2L7 -4', r.trim, 1.3),
+  });
+  if (r.tier >= 3) { pauldron(c, -7.2, -5.2, 0.74, '#1c4d7a', r); pauldron(c, 7, -5.4, 0.64, '#1c4d7a', r, { flip: -1 }); }
+  mantle(c, r, 7.8);
+  face(c, { skin, eye: '#38bdf8', brow: '#142240', mood: 'fierce', blush: false });
+  // Tousled navy hair under tricorne
+  part(c, 'M-6.6 -10.4L-9.4 -13.6C-9.6 -19 -6 -24 1 -24.4C7.6 -24.4 10 -19.6 9.4 -14.6L7.6 -18.4L4 -16.8L1 -19.4L-2.6 -16.6L-4.2 -12.6Z', '#1b2d52', { sh: 1.3 });
+  // Rakish corsair tricorne hat + cyan plume
+  part(c, 'M-15.4 -19.6C-10.4 -24.6 10.6 -25.4 15.6 -20.6C10.6 -18.4 6 -20.2 1 -20.2C-5 -20.2 -10 -17.6 -15.4 -19.6Z', '#112244', {
+    sh: 1.4, inside: (k) => line(k, 'M-14.4 -19.8Q1 -23.6 14.8 -20.6', r.trim, 1.3),
+  });
+  part(c, 'M-9.4 -21.2C-8.6 -27.4 -3.4 -31.6 2 -31.4C7 -31.2 10.2 -26.8 9.6 -21.4Q0.6 -24.6 -9.4 -21.2Z', coat, {
+    sh: 1.6, inside: (k) => fill(k, gemD(2, -25.4, 2, 2.4), '#38bdf8'),
+  });
+  part(c, 'M-6 -24.6C-11.6 -29.4 -17.4 -29.6 -21 -25.6C-16.2 -24.6 -11.4 -23.6 -6.2 -21.6Z', '#5fd3ff', { sh: 1, dark: '#1a6da8' });
+  crown(c, r, 1.8, -31);
+}
+
+/** Ashara: execute assassin with obsidian mask/cowl and twin molten-edged daggers. */
+function ashara(c, r) {
+  const skin = '#d8a27c';
+  const obs = '#241d2a';
+  const s = r.w * 1.9 + (r.moving ? 6 : 0);
+  // Flowing dark-obsidian & crimson assassin shroud ribbons
+  part(c, `M-3 -9C-10 -10 ${-15 - s} -2 ${-22 - s} -4C${-18 - s} 1 ${-12 - s * 0.5} 1 -3 -3Z`, '#8c1c20', { sh: 1.4 });
+  part(c, `M-3 -6C-9 0 ${-13 - s * 0.8} 8 ${-20 - s} 11C${-14 - s} 14 ${-8 - s * 0.5} 10 -2 1Z`, obs, {
+    sh: 1.6, inside: (k) => line(k, `M-4 -4C-10 2 ${-14 - s * 0.7} 8 ${-19 - s} 10.6`, '#ff6a1f', 1.1),
+  });
+  legs(c, r, { pant: '#1a1422', boot: '#2e2434', cuff: '#b3241e', gap: 3.9, w: 2.1 });
+  // Split assassin tabard
+  part(c, 'M-5.4 2L-8.4 12L-3.6 9.6L0.8 14.4L4.4 9.6L8 11.4L5.4 2Z', '#7a191e', {
+    sh: 1.3, inside: (k) => line(k, 'M0.8 3V13', r.trim, 0.9),
+  });
+  // Sleek obsidian cuirass with molten seams
+  part(c, 'M-5.6 -7C-6 -2 -4.6 1 -5.2 4.6Q0 6.4 5.4 4.6C4.8 1 6.2 -2 5.6 -7Q0 -9.4 -5.6 -7Z', obs, {
+    sh: 1.8,
+    inside: (k) => {
+      line(k, 'M-4.6 -5.4L0.8 0.4L5 -5.4', '#c92a22', 1.4);
+      emberCracks(k, 'M-3.6 -1.6L-1 1.6M3.8 -1.4L1.4 1.8', r, 0.65);
+    },
+  });
+  belt(c, 3.8, 5.6, '#18111e', r.trim, '#ff6a1f');
+  // Twin molten-edged obsidian daggers
+  const dagger = (x, y, rot, fl) => {
+    c.save(); c.translate(x, y); c.rotate(rot); c.scale(1, fl);
+    part(c, 'M-3.4 -0.9H2.2V1H-3.4Z', '#3a2228', { sh: 0.4 });
+    part(c, 'M2 -2.2C6.8 -2.8 11.6 -1 15.6 3.6C10.8 2 6.6 1.8 2 1.6Z', '#362c3e', {
+      sh: 0.9, dark: '#181120',
+      inside: (k) => {
+        line(k, 'M3 -1.8C7.4 -2.2 11.4 -0.4 14.6 2.8', '#ff5a1f', 1.9);
+        line(k, 'M3.6 -1.7C7.6 -2 11.4 -0.3 14.2 2.4', '#ffd36b', 0.85);
+      },
+    });
+    part(c, 'M1.4 -3H2.8V3H1.4Z', r.trim, { sh: 0.4 });
+    c.restore();
+  };
+  dagger(-10.6, 4.8 + r.w * 0.65, 2.72, -1);
+  arm(c, -5.6, -5, -9.4, 0, -10.4, 4.8 + r.w * 0.65, obs, { w: 1.95, hand: '#1a1422', cuff: '#b3241e' });
+  dagger(12.2, 1.4 - r.w * 0.75, -0.44, 1);
+  arm(c, 5.6, -5, 9.2, -0.8, 12, 1.6 - r.w * 0.75, obs, { w: 1.95, hand: '#1a1422', cuff: '#b3241e' });
+  r.glow.push((k) => {
+    glow(k, 21.5, -1.5, 8 + r.tier * 1.4, '#ff6a1f', 0.34 + r.tier * 0.06);
+    glow(k, -19.5, 5.6, 7 + r.tier * 1.2, '#ff6a1f', 0.28 + r.tier * 0.05);
+  });
+  if (r.tier >= 2) pauldron(c, -6.8, -5.4, 0.72, '#3c3044', r, { spikes: 1 });
+  if (r.tier >= 3) pauldron(c, 6.6, -5.6, 0.62, '#3c3044', r, { flip: -1 });
+  mantle(c, r, 7.2);
+  face(c, { skin, eye: '#ff7a1f', brow: '#18111e', mood: 'fierce', lash: true, blush: false, mouth: false });
+  // Sculpted obsidian half-mask with molten rune
+  part(c, 'M-5.8 -13.6L0.6 -12.4L8.2 -13.4C8 -9.6 5.4 -6.4 2.2 -5.2C-2 -5.8 -5.4 -9.2 -5.8 -13.6Z', '#2d2436', {
+    sh: 1.2,
+    inside: (k) => line(k, 'M-2.2 -10.4L2.2 -8.2L6.2 -10.4', '#ff7a1f', 1.1),
+  });
+  // Pointed obsidian assassin cowl
+  part(c, 'M-7.6 -10.2C-12 -17.4 -10 -28.4 -0.8 -29.8C6.6 -30.6 11.4 -24.4 10.4 -16.8C8.4 -19 6.6 -21.2 1.8 -21.6C-2.6 -21.8 -4.4 -18.8 -5 -14.6C-5.4 -12.6 -6.2 -11.2 -7.6 -10.2Z', obs, {
+    sh: 1.7,
+    inside: (k) => {
+      line(k, 'M-7.2 -11.6C-6 -17 -4.2 -21.8 1.8 -22.2C6.4 -22.4 8.8 -20 9.8 -17.6', '#c92a22', 1.5);
+      line(k, 'M-8.6 -21C-6.4 -26.2 -1.4 -28.4 4.2 -27.8', r.trim, 0.9);
+    },
+  });
+  r.glow.push((k) => { glow(k, 1.2, -14.2, 3.4, '#ff7a1f', 0.45); glow(k, 6, -14.2, 3.2, '#ff7a1f', 0.45); });
+  crown(c, r, 1.4, -29);
+}
+
+/** Zephyra: evasion frontliner with winged silver-teal pauldrons and gale halberd. */
+function zephyra(c, r) {
+  const skin = '#f0c8aa';
+  const hair = '#ccf5e6';
+  const teal = '#166e64';
+  const silver = '#c4dae0';
+  const b = r.w * 1.6 + (r.moving ? 5 : 0);
+  cape(c, r, teal, { lining: '#d4faf0', spread: 12, len: 16, front: 4 });
+  // Swept silver-mint ponytail
+  part(c, `M-3 -23C-10 -26 ${-15 - b} -22 ${-19 - b} -14C${-20 - b} -9 ${-18 - b} -5 ${-21 - b} -1C${-14 - b} -1 ${-11 - b * 0.5} -8 -9 -14C-7 -18 -5 -19 -3 -19Z`, hair, {
+    sh: 1.5, dark: '#5ebaa2', inside: (k) => line(k, `M-4 -22C-10 -23 ${-14 - b} -18 ${-17 - b} -6`, '#8ce0c8', 0.9),
+  });
+  legs(c, r, { pant: '#1e3e44', boot: silver, cuff: r.trim, gap: 4, w: 2.3 });
+  // Layered vanguard skirt
+  for (const [d, k] of [['M-6.8 3L-10 11.4L-4.8 13L-2.6 4Z', 0.14], ['M6.8 3L9.6 11.4L4.8 13L2.6 4Z', 0.2], ['M-3.2 3L-4 13.8L0.8 15.6L4.8 13.8L3.4 3Z', 0]]) {
+    part(c, d, dark(teal, k), { sh: 1.3 });
+  }
+  line(c, 'M-3.6 12.8L0.8 14.4L4.4 12.8', r.trim, 1);
+  // Silver-teal cuirass
+  part(c, 'M-6.8 -7C-7.4 -2 -5.8 1.2 -6 4.8Q0 6.8 6.2 4.8C6 1.2 7.6 -2 6.8 -7Q0 -9.8 -6.8 -7Z', silver, {
+    sh: 1.9, dark: '#5e8190',
+    inside: (k) => {
+      fill(k, 'M-2.2 -9.4L0.8 -3.4L3.8 -9.4Z', teal);
+      line(k, 'M-6.4 -1.4Q0.8 2.4 6.6 -1.4', '#2eb894', 1.2);
+    },
+  });
+  belt(c, 4.2, 6.2, '#174848', r.trim, '#34d399');
+  arm(c, -6.6, -5, -9.6, 0.2, -5.8, 5, teal, { hand: silver, cuff: silver, w: 2.3 });
+  // Gale halberd held diagonally
+  c.save(); c.translate(4, 2 + r.w * 0.5); c.rotate(0.72);
+  shaft(c, 0, 20, 0, -17.6, 1.05, '#b6ccd4', r.trim);
+  // Fluttering wind pennant below blade
+  part(c, `M-1 -13C-6 -12 ${-10 - r.w * 1.4} -15 ${-15 - r.w * 1.8} -12C-11 -9 -6 -8 -1 -10Z`, '#34d399', { sh: 0.7, dark: '#147a5e' });
+  // Sweeping crescent gale blade
+  part(c, 'M1 -25.4C7.6 -28.6 12.4 -24.6 13.4 -18.8C11.4 -13.6 6.8 -11.4 1 -13.4C3.4 -17 3.4 -21.8 1 -25.4Z', '#e8fff8', {
+    sh: 1.3, dark: '#3aa88c', light: '#fff',
+    inside: (k) => line(k, 'M3.4 -26.8C9 -26.8 12.6 -22.2 12.4 -18.6C10.8 -14 7 -12 2.4 -13', '#34d399', 1.8),
+  });
+  part(c, 'M-1 -21.4L-6.4 -23.4L-4.4 -18.6L-1 -16.8Z', silver, { sh: 0.8, dark: '#5e8190' });
+  part(c, 'M-1.6 -17.6L-1.4 -27L0 -33.6L1.4 -27L1.6 -17.6Z', '#f0fffc', { sh: 0.9, dark: '#5e8190' });
+  part(c, gemD(0, -17, 1.9, 2.4), '#34d399', { sh: 0.6, hi: 0.4 });
+  c.restore();
+  r.glow.push((k) => glow(k, 23, -10, 9 + r.tier * 1.8, '#34d399', 0.28 + r.tier * 0.07));
+  arm(c, 6.6, -5, 10.4, -1.4, 7.6, -1 + r.w * 0.5, teal, { hand: silver, cuff: silver, w: 2.3 });
+  // Winged silver-teal pauldrons on both shoulders
+  const wingPauldron = (wx, wy, fl, sc) => {
+    c.save(); c.translate(wx, wy); c.scale(fl * sc, sc);
+    part(c, 'M0 -1C-6 -6 -12.6 -11 -14.8 -16.6C-11 -14.6 -8 -14.4 -6.6 -15C-6.2 -12 -3.6 -11.6 -2 -10.8C-1 -8 1 -4.4 0 -1Z', '#e4f8f4', {
+      sh: 1.1, dark: '#4fa896', inside: (k) => line(k, 'M-2 -3C-6 -7 -10 -11 -13 -15M-1 -5L-6 -12', '#268e78', 0.8),
+    });
+    part(c, 'M-1 1.4C-6.4 -1.4 -11.4 -4.6 -14.4 -9C-10 -8.4 -6.6 -8.4 -3.6 -7.4L1 -1Z', '#5ad6b2', { sh: 0.9, dark: '#187a62' });
+    c.restore();
+  };
+  wingPauldron(-6.6, -5.6, 1, 1.05);
+  wingPauldron(6.8, -5.8, -1, 0.82);
+  pauldron(c, -7.6, -5.2, 0.88, silver, r);
+  pauldron(c, 7.2, -5.4, 0.72, silver, r, { flip: -1 });
+  mantle(c, r, 7.8);
+  face(c, { skin, eye: '#10b981', brow: '#2a7562', mood: 'fierce', lash: true });
+  // Windswept silver-mint bangs
+  part(c, 'M-6.8 -10.4C-10 -18 -6.6 -26.8 1.2 -26.8C8 -26.6 10.6 -20.6 9.2 -14.4C7.8 -16 7 -18.2 6.2 -20.6C3.6 -18 -0.6 -17.2 -3 -17.4C-3.4 -14.4 -4.6 -12 -6.8 -10.4Z', hair, {
+    sh: 1.4, dark: '#5ebaa2', inside: (k) => line(k, 'M1.4 -26.6C-2.4 -23 -4.6 -18 -5.4 -12', '#8ce0c8', 0.85),
+  });
+  part(c, 'M-7.8 -20.4Q1.2 -24.4 9.2 -20.6L9 -18.6Q1.2 -22.2 -7.4 -18.4Z', silver, { sh: 0.6, dark: '#5e8190' });
+  part(c, gemD(3.4, -21.4, 1.7, 2.2), '#34d399', { sh: 0.6, hi: 0.4 });
+  crown(c, r, 1.4, -26.6);
+}
+
+/** Nyx: prism amplifier in dark astral robes, geometric rainbow-prism halo & scepter. */
+function nyx(c, r) {
+  const skin = '#ead8f2';
+  const robe = '#1c1838';
+  const b = r.w * 1.4 + (r.moving ? 4.5 : 0);
+  // Floating geometric rainbow-prism halo behind head
+  c.save(); c.translate(-0.6, -15.6); c.rotate(r.w * 0.1);
+  const haloPts = [
+    [0, -18.4, '#6fe3ff'], [15.4, -7, '#ff8bf0'], [13, 10, '#ffd86b'],
+    [-13, 10, '#86efac'], [-15.4, -7, '#b79bff'],
+  ];
+  // Outer geometric diamond/polygon ring
+  c.strokeStyle = INK; c.lineWidth = 2.6;
+  c.beginPath(); c.moveTo(0, -18.4); c.lineTo(15.4, -7); c.lineTo(13, 10); c.lineTo(0, 15.6); c.lineTo(-13, 10); c.lineTo(-15.4, -7); c.closePath(); c.stroke();
+  c.strokeStyle = r.tier >= 3 ? GOLD_LT : '#e6d6ff'; c.lineWidth = 1.2; c.stroke();
+  // Prismatic geometric facet shards around halo
+  for (const [hx, hy, col] of haloPts) {
+    part(c, gemD(hx, hy, 2.3, 3.2), col, { sh: 0.6, dark: '#5b34a8', light: '#fff', ink: 0.65 });
+  }
+  c.restore();
+  r.glow.push((k) => {
+    glow(k, -0.6, -18, 16 + r.tier * 1.5, '#e879f9', 0.26 + r.tier * 0.04);
+    glow(k, 8, -14, 11, '#6fe3ff', 0.2);
+  });
+  // Dark astral floor-length robes
+  part(c, `M-5.8 -7C-6.2 -1 -5.4 1.6 -6.8 6C-8.8 11 -10.2 15 ${-12.4 - b * 0.4} 19.6C-6 21.4 6 21.4 ${11.6 - b * 0.2} 19.4C9.4 14 7.8 10 6.4 5.6C5.4 1.4 6.2 -1 5.6 -7Q0 -9.6 -5.8 -7Z`, robe, {
+    sh: 2.3,
+    inside: (k) => {
+      fill(k, 'M-2.2 3L-6 22H7.2L3.2 3Z', '#2d215c');
+      // Prismatic geometric embroidery
+      line(k, 'M-13 17.6Q0 21 13 17.2', r.trim, 1.4);
+      fill(k, gemD(0.6, 11.4, 2.4, 3.8), '#6fe3ff');
+      fill(k, gemD(-4.6, 15.4, 1.5, 2.4), '#ff8bf0');
+      fill(k, gemD(5.6, 15.4, 1.5, 2.4), '#ffd86b');
+      for (const [sx, sy] of [[-7, 10], [6.6, 9], [-2.4, 16.8], [3, 17]]) fill(k, starD(sx, sy, 1.1, 0.25), '#fff6d6');
+    },
+  });
+  // Astral bodice with prism sigil
+  part(c, 'M-5 -7.4Q0.8 -9.4 5.4 -7.4L4.8 3Q0.8 4.4 -4.8 3Z', '#281f54', {
+    sh: 1.5,
+    inside: (k) => {
+      line(k, 'M-4 -6.6L0.8 -1.4L5 -6.6', r.trim, 1);
+      fill(k, gemD(0.8, -2.4, 2.2, 3), '#fff');
+      fill(k, 'M0.8 -5.4L3 -2.4L0.8 0.6Z', '#ff8bf0');
+      fill(k, 'M0.8 -5.4L-1.4 -2.4L0.8 0.6Z', '#6fe3ff');
+    },
+  });
+  belt(c, 3, 5.4, '#140f2c', r.trim, '#ff8bf0');
+  // Prism scepter cradling floating rainbow octahedron
+  c.save(); c.translate(13.4, 0);
+  shaft(c, 0, 19.6, 0, -14, 0.95, '#3b2b68', r.trim);
+  // Geometric diamond cradle
+  part(c, 'M-5.6 -18.4L0 -13.2L5.6 -18.4L3.8 -20L0 -15.6L-3.8 -20Z', r.trim, { sh: 0.7 });
+  c.restore();
+  const oy = -23.6 + r.w * 0.9;
+  part(c, `M13.4 ${oy - 7.4}L18.4 ${oy}L13.4 ${oy + 7.4}L8.4 ${oy}Z`, '#ffffff', {
+    sh: 0, light: '#fff',
+    inside: (k) => {
+      fill(k, `M13.4 ${oy - 7.4}L8.4 ${oy}L13.4 ${oy}Z`, '#6fe3ff');
+      fill(k, `M13.4 ${oy - 7.4}L18.4 ${oy}L13.4 ${oy}Z`, '#ff8bf0');
+      fill(k, `M8.4 ${oy}L13.4 ${oy + 7.4}L13.4 ${oy}Z`, '#86efac');
+      fill(k, `M18.4 ${oy}L13.4 ${oy + 7.4}L13.4 ${oy}Z`, '#ffd86b');
+      line(k, `M13.4 ${oy - 7.4}V${oy + 7.4}M8.4 ${oy}H18.4`, '#ffffff', 0.7);
+    },
+  });
+  r.glow.push((k) => {
+    glow(k, 13.4, oy, 11 + r.tier * 2, '#e879f9', 0.42 + r.tier * 0.06);
+    glow(k, 13.4, oy - 2, 7, '#6fe3ff', 0.4);
+  });
+  // Wide astral sleeves
+  part(c, 'M5 -6.4C8.8 -4.6 11.4 -1.6 13.8 -0.6L13.2 4.4C9.2 6.2 5.4 5 3.8 0Z', '#281f54', {
+    sh: 1.3, inside: (k) => line(k, 'M13.6 -2L12.6 6', r.trim, 1.5),
+  });
+  part(c, circleD(13.2, 1.4, 1.75), skin, { sh: 0.6 });
+  part(c, `M-5 -6.4C-8.4 -3 -10 2 ${-11.2 - b * 0.2} 9.4C-7.8 10 -5.2 6.2 -3.4 1.6Z`, '#281f54', {
+    sh: 1.3, inside: (k) => line(k, 'M-12.4 7.6L-5.2 7.6', r.trim, 1.5),
+  });
+  if (r.tier >= 3) { pauldron(c, -6.4, -5.8, 0.64, '#3d2c78', r); pauldron(c, 6.4, -5.8, 0.58, '#3d2c78', r, { flip: -1 }); }
+  mantle(c, r, 7.2);
+  face(c, { skin, eye: '#e879f9', brow: '#6e48ad', mood: 'calm', lash: true, blush: false });
+  // Deep starlit-violet hair
+  part(c, 'M-6.4 -7.4C-9.8 -14 -9.2 -24.4 -1 -26.8C6.2 -28.2 10.6 -22.6 9.8 -15.4C9.4 -11.4 9.2 -8.4 9.8 -5.8C7.4 -7.6 7.4 -12 7.4 -15.8C6 -17.4 4.8 -19.2 4 -21C1.8 -18.4 -1 -17.4 -3.2 -17C-3.6 -13.2 -4 -9.8 -6.4 -7.4Z', '#2b1c4a', {
+    sh: 1.5, inside: (k) => line(k, 'M2 -26.8C-2 -23.6 -5 -18.6 -5.4 -10M5.4 -25.4C4.6 -23.4 4.4 -21.4 4.4 -20', '#7e5ad6', 0.9),
+  });
+  // Astral diadem with prism diamond
+  line(c, 'M-7 -20.4Q1.2 -23.6 9 -20', r.trim, 1.1);
+  part(c, gemD(3.2, -21.2, 1.7, 2.5), '#ffffff', { sh: 0.6, dark: '#e879f9' });
+  crown(c, r, 1.4, -26.6);
+}
+
+export const HERO_ART = {
+  bram, tessa, nori, mira, pyra, ignis, sora, zeph, kael, cinder, lyra, vex,
+  veyra, kestrel, doran, corvus, ashara, zephyra, nyx,
+};
+

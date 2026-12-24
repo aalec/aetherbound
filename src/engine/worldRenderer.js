@@ -1,16 +1,17 @@
 import { CHAR_BY_ID } from '../data/characters.js';
 import { ELEMENTS } from '../data/elements.js';
 import { MATERIALS } from '../data/items.js';
-import { QUESTS } from '../data/quests.js';
-import { BIOMES, BRONZE_CACHES, CHESTS, ENEMY_SQUADS, MATERIAL_NODES, PROPS, TOWN, WORLD_H, WORLD_W } from '../data/world.js';
-import { GOLD, GOLD_LT, INK, SERIF, TAU, flame, glow, light, makeCanvas, pixelScale, rgba, rng, starD } from './artkit.js';
+import * as QuestsData from '../data/quests.js';
+import * as WorldData from '../data/world.js';
+import { GOLD, GOLD_LT, INK, TAU, flame, glow, light, makeCanvas, pixelScale, rgba, rng, starD } from './artkit.js';
 import { drawCharacterBody } from './sprites.js';
-import { getQuestProgress } from './state.js';
+import * as StateMod from './state.js';
 import {
-  COTTAGES, DECOR, RUNES, TOWN_R, bridgeSprites, campSprite, chestSprite, cottageSprite, fountainSprite, gateTowerSprite,
-  nodeSprite, pillarSprite, put, rockSprite, shadow, sprite, stallSprite, townFrontSprite, townGroundSprite, treeSprites,
+  COTTAGES, DECOR, RUNES, TOWN_R, bridgeSprites, campSprite, cottageSprite, drawChest, drawCrystal,
+  drawTidePool, drawWindSpire, fountainSprite, gateTowerSprite, nodeSprite, pillarSprite, put,
+  rockSprite, shadow, sprite, stallSprite, townFrontSprite, townGroundSprite, treeSprites,
 } from './worldProps.js';
-import { RIVER, biomeIdAt, drawTerrain, isOpenGround, riverShape, surfacePattern, terrainField } from './worldTerrain.js';
+import { biomeIdAt, drawTerrain, drawTerrainMinimap, isOpenGround, riverShape, surfacePattern } from './worldTerrain.js';
 
 const TIER_COLORS = {
   1: '#5fdc8a',
@@ -24,12 +25,37 @@ const PANEL = 'rgba(15, 23, 42, 0.88)';
 const UI_FONT = '-apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif';
 
 const AMBIENT = {
-  meadow: { colors: ['#ffc3d8', '#fff0a8', '#ffffff'], mode: 'petal' },
-  quarry: { colors: ['#ffe9c0', '#e8d2a8'], mode: 'dust' },
-  gale: { colors: ['#e4ffe9', '#b8f0d0'], mode: 'wind' },
-  river: { colors: ['#d5f7ff', '#a8ecff'], mode: 'dust' },
-  ember: { colors: ['#ff7a2a', '#ffc04a'], mode: 'ember' },
-  ruins: { colors: ['#ff9df0', '#8fe6ff', '#ffe9a0'], mode: 'prism' },
+  meadow:  { colors: ['#ffc3d8', '#fff0a8', '#ffffff'], mode: 'petal' },
+  cavern:  { colors: ['#7ef0c4', '#a7f3d0', '#bae6fd'], mode: 'dust' },
+  quarry:  { colors: ['#ffe9c0', '#e8d2a8'], mode: 'dust' },
+  shoals:  { colors: ['#e0f9ff', '#99f6e4', '#ffffff'], mode: 'dust' },
+  river:   { colors: ['#d5f7ff', '#a8ecff'], mode: 'dust' },
+  trench:  { colors: ['#7dd3fc', '#38bdf8', '#a5f3fc'], mode: 'prism' },
+  steppe:  { colors: ['#fde68a', '#fbbf24', '#fed7aa'], mode: 'wind' },
+  ember:   { colors: ['#ff7a2a', '#ffc04a'], mode: 'ember' },
+  caldera: { colors: ['#ff5a1f', '#ffb347', '#fca5a5'], mode: 'ember' },
+  gale:    { colors: ['#e4ffe9', '#b8f0d0'], mode: 'wind' },
+  crags:   { colors: ['#f1f5f9', '#d1fae5', '#e2e8f0'], mode: 'wind' },
+  ruins:   { colors: ['#ff9df0', '#8fe6ff', '#ffe9a0'], mode: 'prism' },
+  prism:   { colors: ['#6fe3ff', '#ff8bf0', '#ffe07a'], mode: 'prism' },
+  sanctum: { colors: ['#fff3c4', '#c7d2fe', '#e0f2fe'], mode: 'prism' },
+};
+
+const BIOME_DECOR_KINDS = {
+  meadow:  ['bush', 'bush', 'stump', 'bush'],
+  cavern:  ['stalagmite', 'stalagmite', 'crystal', 'bush'],
+  quarry:  ['pine', 'pine', 'stump'],
+  shoals:  ['coral', 'coral', 'bush'],
+  river:   ['bush', 'pine', 'bush'],
+  trench:  ['coral', 'crystal', 'coral'],
+  steppe:  ['scrub', 'scrub', 'stump'],
+  ember:   ['dead', 'basalt', 'basalt', 'dead'],
+  caldera: ['basalt', 'dead', 'basalt'],
+  gale:    ['pine', 'pine', 'bush'],
+  crags:   ['pine', 'basalt', 'scrub'],
+  ruins:   ['column', 'crystal', 'column', 'crystal'],
+  prism:   ['crystal', 'column', 'crystal'],
+  sanctum: ['column', 'crystal', 'column'],
 };
 
 function inferEnemyShape(u) {
@@ -42,37 +68,73 @@ function inferEnemyShape(u) {
   return u.row === 'front' ? 'lancer' : 'mystic';
 }
 
-/** Walk-through scenery scattered by biome, kept clear of everything interactive. */
-function buildDecor() {
-  const r = rng(60317);
+function getMapQuests(mapId) {
+  if (typeof QuestsData.getQuestsForMap === 'function') {
+    return QuestsData.getQuestsForMap(mapId) || [];
+  }
+  const all = QuestsData.QUESTS || [];
+  return all.filter((q) => !q.mapId || q.mapId === mapId);
+}
+
+function getMap(mapId) {
+  if (typeof WorldData.getMap === 'function') return WorldData.getMap(mapId);
+  return {
+    id: mapId || 'map_1',
+    name: 'Frontier',
+    theme: 'meadow',
+    width: WorldData.WORLD_W || 1800,
+    height: WorldData.WORLD_H || 1300,
+    town: WorldData.TOWN || { x: 280, y: 610, radius: 110, name: 'Camp' },
+    biomes: WorldData.BIOMES || [{ id: 'meadow', name: 'Frontier', x: 0, y: 0, w: 1800, h: 1300 }],
+    props: WorldData.PROPS || [],
+    enemySquads: WorldData.ENEMY_SQUADS || [],
+    materialNodes: WorldData.MATERIAL_NODES || [],
+    silverCaches: WorldData.SILVER_CACHES || WorldData.BRONZE_CACHES || [],
+    chests: WorldData.CHESTS || [],
+  };
+}
+
+function hashMapId(id = 'map_1') {
+  let h = 60317;
+  for (let i = 0; i < id.length; i++) h = ((h * 33) ^ id.charCodeAt(i)) >>> 0;
+  return h;
+}
+
+/** Walk-through scenery scattered by biome for a given map, kept clear of interactables. */
+function buildDecor(map) {
+  const mapW = map.width || 1800;
+  const mapH = map.height || 1300;
+  const props = map.props || [];
+  const nodes = map.materialNodes || [];
+  const caches = map.silverCaches || [];
+  const chests = map.chests || [];
+  const squads = map.enemySquads || [];
+  const town = map.town;
+  const spawn = map.spawn;
+
+  const r = rng(hashMapId(map.id || 'map_1'));
   const out = [];
   const busy = [
-    ...PROPS.filter(p => p.r).map(p => [p.x, p.y, p.r + 44]),
-    ...MATERIAL_NODES.map(n => [n.x, n.y, 58]),
-    ...BRONZE_CACHES.map(b => [b.x, b.y, 52]),
-    ...CHESTS.map(n => [n.x, n.y, 58]),
-    ...ENEMY_SQUADS.map(n => [n.x, n.y, 128]),
-    [TOWN.x, TOWN.y, TOWN.radius + 46],
-    [706, 814, 60],
+    ...props.filter((p) => p && p.r).map((p) => [p.x, p.y, p.r + 44]),
+    ...nodes.map((n) => [n.x, n.y, 58]),
+    ...caches.map((b) => [b.x, b.y, 52]),
+    ...chests.map((n) => [n.x, n.y, 58]),
+    ...squads.map((n) => [n.x, n.y, 128]),
   ];
-  const kinds = {
-    meadow: ['bush', 'bush', 'stump', 'bush'],
-    quarry: ['pine', 'pine', 'stump'],
-    gale: ['pine', 'pine', 'bush'],
-    river: ['bush', 'pine', 'bush'],
-    ember: ['dead', 'basalt', 'basalt', 'dead'],
-    ruins: ['column', 'crystal', 'column', 'crystal'],
-  };
-  for (let i = 0; i < 1500 && out.length < 150; i++) {
-    const x = 30 + r() * (WORLD_W - 60);
-    const y = 60 + r() * (WORLD_H - 80);
+  if (town && town.radius) busy.push([town.x, town.y, town.radius + 50]);
+  if (spawn) busy.push([spawn.x, spawn.y, 54]);
+
+  const targetCount = Math.min(160, Math.max(70, Math.round((mapW * mapH) / 16000)));
+  for (let i = 0; i < targetCount * 10 && out.length < targetCount; i++) {
+    const x = 32 + r() * (mapW - 64);
+    const y = 60 + r() * (mapH - 86);
     const pick = r();
     const v = r() < 0.5 ? 0 : 1;
-    if (!isOpenGround(x, y, 24)) continue;
+    if (!isOpenGround(x, y, 24, map)) continue;
     if (busy.some(([bx, by, br]) => Math.hypot(x - bx, y - by) < br)) continue;
-    if (out.some(d => Math.hypot(d.x - x, d.y - y) < 62)) continue;
-    const biome = biomeIdAt(x, y);
-    const list = kinds[biome];
+    if (out.some((d) => Math.hypot(d.x - x, d.y - y) < 62)) continue;
+    const biome = biomeIdAt(x, y, map);
+    const list = BIOME_DECOR_KINDS[biome] || BIOME_DECOR_KINDS.meadow;
     const kind = list[(pick * list.length) | 0];
     out.push({ x, y, kind, v: kind === 'bush' ? (biome === 'meadow' ? v : 2) : v });
   }
@@ -88,6 +150,9 @@ export class WorldRenderer {
     this.lastPx = null;
     this.lastPy = null;
 
+    this._activeMapId = null;
+    this._currentMap = null;
+
     // Breadcrumb trail for trailing RPG squad companions
     this.trail = [];
     // Footstep dust puffs
@@ -99,19 +164,59 @@ export class WorldRenderer {
     this._ambientSeeds = this._buildAmbientSeeds();
     this._vignette = null;
     this._minimapArt = null;
+    this._pools = new Map();
   }
 
   _buildAmbientSeeds() {
     const r = rng(42913);
-    return Array.from({ length: 46 }, () => ({ u: r(), v: r(), speed: 0.45 + r() * 0.85, size: 1.4 + r() * 2, phase: r() * TAU }));
+    return Array.from({ length: 46 }, () => ({
+      u: r(), v: r(), speed: 0.45 + r() * 0.85, size: 1.4 + r() * 2, phase: r() * TAU,
+    }));
   }
 
-  getBiomeAt(x, y) {
-    for (let i = BIOMES.length - 1; i >= 0; i--) {
-      const b = BIOMES[i];
+  _resolveMap(state) {
+    const mapId = state?.currentMapId || 'map_1';
+    return getMap(mapId);
+  }
+
+  _syncMap(state, viewW, viewH) {
+    const map = this._resolveMap(state);
+    if (!map) return null;
+    if (this._activeMapId !== map.id || this._currentMap !== map) {
+      this._activeMapId = map.id;
+      this._currentMap = map;
+      this._decor = buildDecor(map);
+      this._minimapArt = null;
+      this._pools = new Map();
+      this.trail = [];
+      this.dustPuffs = [];
+      this.lastPx = null;
+      this.lastPy = null;
+
+      // Snap camera cleanly to player position clamped to new map bounds
+      const mapW = map.width || 1800;
+      const mapH = map.height || 1300;
+      const px = state?.player?.x ?? map.spawn?.x ?? mapW / 2;
+      const py = state?.player?.y ?? map.spawn?.y ?? mapH / 2;
+      this.camX = viewW >= mapW
+        ? (mapW - viewW) / 2
+        : Math.max(0, Math.min(mapW - viewW, px - viewW / 2));
+      this.camY = viewH >= mapH
+        ? (mapH - viewH) / 2
+        : Math.max(0, Math.min(mapH - viewH, py - viewH / 2));
+      this.camInitialized = true;
+    }
+    return map;
+  }
+
+  getBiomeAt(x, y, mapArg = null) {
+    const map = (mapArg && mapArg.biomes) ? mapArg : (this._currentMap || getMap('map_1'));
+    const biomes = map?.biomes || [];
+    for (let i = biomes.length - 1; i >= 0; i--) {
+      const b = biomes[i];
       if (x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h) return b;
     }
-    return BIOMES[0];
+    return biomes[0] || { id: map?.theme || 'meadow', name: map?.name || 'Wilds' };
   }
 
   screenToWorld(sx, sy, viewW, viewH) {
@@ -121,7 +226,22 @@ export class WorldRenderer {
     };
   }
 
-  _updateTrailAndDust(state, dt, moveMeta) {
+  _isEnemyDefeated(state, enemyId) {
+    return !!(state?.defeatedEnemies?.[enemyId] || state?.cooldownEnemies?.[enemyId]);
+  }
+
+  _isNodeCollected(state, nodeId) {
+    return !!(state?.collectedNodes?.[nodeId] || state?.gatheredNodes?.[nodeId]);
+  }
+
+  _isChestGuarded(state, map, ch) {
+    if (!ch || state?.openedChests?.[ch.id]) return false;
+    if (ch.guardedBy && !this._isEnemyDefeated(state, ch.guardedBy)) return true;
+    const squads = map.enemySquads || [];
+    return squads.some((sq) => sq.isGuardian && sq.guardsChest === ch.id && !this._isEnemyDefeated(state, sq.id));
+  }
+
+  _updateTrailAndDust(state, map, dt, moveMeta) {
     const px = state.player.x;
     const py = state.player.y;
     const facing = state.player.facing >= 0 ? 1 : -1;
@@ -140,14 +260,13 @@ export class WorldRenderer {
       if (this.trail.length > 96) this.trail.length = 96;
     }
 
-    // Spawn soft footstep dust puffs while moving
     this.dustCooldown -= dt;
     if (isMoving && this.dustCooldown <= 0) {
       this.dustCooldown = 0.13;
-      const biome = this.getBiomeAt(px, py);
-      const puffCol = biome.id === 'ember' ? 'rgba(251, 146, 60, 0.45)'
-        : biome.id === 'ruins' ? 'rgba(192, 132, 252, 0.38)'
-        : biome.id === 'river' ? 'rgba(186, 230, 253, 0.42)'
+      const biome = this.getBiomeAt(px, py, map);
+      const puffCol = (biome.id === 'ember' || biome.id === 'caldera') ? 'rgba(251, 146, 60, 0.45)'
+        : (biome.id === 'ruins' || biome.id === 'prism' || biome.id === 'sanctum') ? 'rgba(192, 132, 252, 0.38)'
+        : (biome.id === 'river' || biome.id === 'shoals' || biome.id === 'trench') ? 'rgba(186, 230, 253, 0.42)'
         : 'rgba(226, 232, 240, 0.38)';
       this.dustPuffs.push({
         x: px - facing * 5 + (Math.random() - 0.5) * 8,
@@ -201,15 +320,27 @@ export class WorldRenderer {
     const dt = this.lastTime > 0 ? Math.min(0.05, Math.max(0.001, time - this.lastTime)) : 0.016;
     this.lastTime = time;
 
-    const { isMoving, jumped } = this._updateTrailAndDust(state, dt, moveMeta);
+    const map = this._syncMap(state, viewW, viewH);
+    if (!map) return;
 
-    // Keep player strictly centered on screen, clamped cleanly to world bounds
-    const targetCamX = viewW >= WORLD_W
-      ? (WORLD_W - viewW) / 2
-      : Math.max(0, Math.min(WORLD_W - viewW, state.player.x - viewW / 2));
-    const targetCamY = viewH >= WORLD_H
-      ? (WORLD_H - viewH) / 2
-      : Math.max(0, Math.min(WORLD_H - viewH, state.player.y - viewH / 2));
+    const mapW = map.width || 1800;
+    const mapH = map.height || 1300;
+    const props = map.props || [];
+    const nodes = map.materialNodes || [];
+    const silverCaches = map.silverCaches || [];
+    const chests = map.chests || [];
+    const enemySquads = map.enemySquads || [];
+    const town = map.town;
+
+    const { isMoving } = this._updateTrailAndDust(state, map, dt, moveMeta);
+
+    // Strictly centered player camera, clamped cleanly to active map bounds (no velocity look-ahead)
+    const targetCamX = viewW >= mapW
+      ? (mapW - viewW) / 2
+      : Math.max(0, Math.min(mapW - viewW, state.player.x - viewW / 2));
+    const targetCamY = viewH >= mapH
+      ? (mapH - viewH) / 2
+      : Math.max(0, Math.min(mapH - viewH, state.player.y - viewH / 2));
 
     this.camX = targetCamX;
     this.camY = targetCamY;
@@ -218,31 +349,43 @@ export class WorldRenderer {
     const inView = (x, y, pad = 90) =>
       x >= this.camX - pad && x <= this.camX + viewW + pad &&
       y >= this.camY - pad && y <= this.camY + viewH + pad;
-    const mmRect = this._getMinimapRect(viewW, viewH);
+    const mmRect = this._getMinimapRect(viewW, viewH, map);
     this._mm = mmRect;
     const ppu = Math.max(1, Math.min(2, Math.ceil(pixelScale(ctx) * 2) / 2));
 
-    // Outer backdrop (visible only if viewport exceeds world bounds)
-    ctx.fillStyle = '#1a1428';
+    // Outer backdrop (visible only if viewport exceeds map bounds)
+    ctx.fillStyle = '#0f172a';
     ctx.fillRect(0, 0, viewW, viewH);
 
     ctx.save();
     ctx.translate(-Math.round(this.camX), -Math.round(this.camY));
 
-    // 1. Painted ground (cached chunks), then the living water on top of its bed
-    drawTerrain(ctx, this.camX, this.camY, this.camX + viewW, this.camY + viewH, ppu);
-    this._drawRiver(ctx, viewW, viewH, time);
+    // 1. Painted ground (per-map cached chunks), then rivers, pools & bridges
+    drawTerrain(ctx, this.camX, this.camY, viewW, viewH, map, ppu);
+    this._drawRivers(ctx, map, viewW, viewH, time);
+
     const lifted = [];
-    for (const p of PROPS) {
-      if (p.type === 'lava_pool' && inView(p.x, p.y, p.r + 60)) this._drawLavaPool(ctx, p, time);
-      if (p.type === 'bridge' && p.x + p.w > this.camX - 40 && p.x < this.camX + viewW + 40 && p.y + p.h > this.camY - 40 && p.y < this.camY + viewH + 40) {
+    for (const p of props) {
+      if (!p) continue;
+      if (p.type === 'lava_pool' && inView(p.x, p.y, (p.r || 40) + 60)) {
+        this._drawLavaPool(ctx, p, time);
+      } else if (p.type === 'tide_pool' && inView(p.x, p.y, (p.r || 36) + 60)) {
+        drawTidePool(ctx, p.x, p.y, p.r || 36, time, ppu);
+      } else if (
+        p.type === 'bridge' &&
+        p.x + p.w > this.camX - 40 && p.x < this.camX + viewW + 40 &&
+        p.y + p.h > this.camY - 40 && p.y < this.camY + viewH + 40
+      ) {
         lifted.push(this._drawBridge(ctx, p, time, ppu));
       }
     }
 
-    // 2. Hearthhaven's courtyard (its buildings join the Y-sorted layer below)
-    const townVisible = inView(TOWN.x, TOWN.y, TOWN.radius + 150);
-    if (townVisible) this.drawTown(ctx, time);
+    // 2. Base Camp / Town courtyard (buildings join the Y-sorted layer below)
+    const townVisible = !!(town && inView(town.x, town.y, (town.radius || TOWN_R) + 150));
+    if (townVisible) this.drawTown(ctx, town, time);
+
+    // Subtle dashed/pulsing energy tethers connecting Guardians to their Warded Chests
+    this._drawGuardianTethers(ctx, state, map, time, inView);
 
     if (moveTarget) this._drawMoveTarget(ctx, state.player.x, state.player.y, moveTarget, time);
 
@@ -259,57 +402,61 @@ export class WorldRenderer {
 
     // 3. Y-sorted 2.5D layer
     const drawables = [...lifted];
-    if (townVisible) this._pushTown(drawables, ctx, time, ppu);
+    if (townVisible) this._pushTown(drawables, ctx, town, time, ppu, map);
 
-    for (const p of PROPS) {
-      if (p.type !== 'tree' && p.type !== 'rock' && p.type !== 'pillar') continue;
-      if (!inView(p.x, p.y, 110)) continue;
+    for (const p of props) {
+      if (!p) continue;
+      if (p.type !== 'tree' && p.type !== 'rock' && p.type !== 'pillar' && p.type !== 'crystal' && p.type !== 'wind_spire') continue;
+      if (!inView(p.x, p.y, 120)) continue;
       drawables.push({
         y: p.y + (p.type === 'tree' ? 16 : 12),
         draw: () => {
           if (p.type === 'tree') this._drawTree(ctx, p, time, ppu);
           else if (p.type === 'rock') this._drawRock(ctx, p, ppu);
-          else this._drawPillar(ctx, p, time, ppu);
+          else if (p.type === 'pillar') this._drawPillar(ctx, p, time, ppu);
+          else if (p.type === 'crystal') drawCrystal(ctx, p.x, p.y, p.r || 24, time, ppu);
+          else drawWindSpire(ctx, p.x, p.y, p.r || 24, time, ppu);
         },
       });
     }
 
-    if (!this._decor) this._decor = buildDecor();
+    if (!this._decor) this._decor = buildDecor(map);
     for (const d of this._decor) {
       if (!inView(d.x, d.y, 80)) continue;
       drawables.push({ y: d.y, draw: () => this._drawDecor(ctx, d, time, ppu) });
     }
 
-    for (const node of MATERIAL_NODES) {
-      if (state.gatheredNodes[node.id]) continue;
+    for (const node of nodes) {
+      if (this._isNodeCollected(state, node.id)) continue;
       if (!inView(node.x, node.y, 70)) continue;
       drawables.push({ y: node.y + 8, draw: () => this._drawMaterialNode(ctx, node, time, mmRect, ppu) });
     }
 
-    for (const cache of BRONZE_CACHES) {
-      if (state.collectedBronze?.[cache.id]) continue;
+    for (const cache of silverCaches) {
+      if (state.collectedSilver?.[cache.id]) continue;
       if (!inView(cache.x, cache.y, 60)) continue;
-      drawables.push({ y: cache.y + 6, draw: () => this._drawBronzeCache(ctx, cache, time, mmRect, ppu) });
+      drawables.push({ y: cache.y + 6, draw: () => this._drawSilverCache(ctx, cache, time, mmRect, ppu) });
     }
 
-    for (const ch of CHESTS) {
+    for (const ch of chests) {
       if (!inView(ch.x, ch.y, 70)) continue;
-      drawables.push({ y: ch.y + 8, draw: () => this._drawChest(ctx, ch, !!state.openedChests[ch.id], time, mmRect, ppu) });
+      const opened = !!state.openedChests?.[ch.id];
+      const guarded = this._isChestGuarded(state, map, ch);
+      drawables.push({ y: ch.y + 8, draw: () => this._drawChest(ctx, ch, opened, guarded, time, mmRect, ppu) });
     }
 
-    for (const sq of ENEMY_SQUADS) {
+    for (const sq of enemySquads) {
       if (!inView(sq.x, sq.y, 160)) continue;
-      const cooling = !!state.cooldownEnemies[sq.id];
-      drawables.push({ y: sq.y - 30, draw: () => this._drawCamp(ctx, sq, cooling, time, ppu) });
-      drawables.push({ y: sq.y + 12, draw: () => this._drawEnemySquad(ctx, sq, cooling, time, mmRect) });
+      const defeated = this._isEnemyDefeated(state, sq.id);
+      drawables.push({ y: sq.y - 30, draw: () => this._drawCamp(ctx, sq, defeated, time, ppu) });
+      drawables.push({ y: sq.y + 12, draw: () => this._drawEnemySquad(ctx, sq, defeated, time, mmRect) });
     }
 
-    // Crossroads signpost near the western junction
-    if (inView(706, 814, 50)) drawables.push({ y: 824, draw: () => this._drawSignpost(ctx, 706, 814, ppu) });
-
-    // Player + 2 trailing squad companions spaced cleanly behind leader!
-    const allPartyIds = [...state.party.front, ...state.party.back].filter(id => CHAR_BY_ID[id] && state.roster[id]);
-    const leadId = allPartyIds[0] || 'bram';
+    // Player + up to 2 trailing squad companions
+    const frontIds = state.party?.front || [];
+    const backIds = state.party?.back || [];
+    const allPartyIds = [...frontIds, ...backIds].filter((id) => CHAR_BY_ID[id] && state.roster?.[id]);
+    const leadId = allPartyIds[0] || 'lyra';
     const companions = allPartyIds.slice(1, 3);
     const walkPhase = moveMeta.walkPhase !== undefined ? moveMeta.walkPhase : time * 10;
     const faceSign = state.player.facing >= 0 ? 1 : -1;
@@ -336,7 +483,7 @@ export class WorldRenderer {
             side: 'ally',
             element: cDef.element,
             shape: cDef.shape,
-            tier: cInst.tier,
+            tier: cInst.tier || 1,
             slot: idx + 1,
             hitFlash: 0,
           }, 0.72, sample.facing >= 0, time, { moving: isMoving, walkPhase: walkPhase - (idx + 1) * 1.1 });
@@ -345,14 +492,13 @@ export class WorldRenderer {
     });
 
     // Player party leader
-    const leadDef = CHAR_BY_ID[leadId];
-    const leadInst = state.roster[leadId];
+    const leadDef = CHAR_BY_ID[leadId] || { name: 'Hero', element: 'aether', shape: 'aether' };
+    const leadInst = state.roster?.[leadId] || { tier: 1 };
     const px = state.player.x;
     const py = state.player.y;
     drawables.push({
       y: py + 12,
       draw: () => {
-        // Compass ring: a soft pool of light with a pointer in the facing direction
         const pulse = 0.75 + Math.sin(time * 4) * 0.25;
         ctx.strokeStyle = 'rgba(16, 12, 40, 0.4)';
         ctx.lineWidth = 4;
@@ -376,18 +522,24 @@ export class WorldRenderer {
           side: 'ally',
           element: leadDef.element,
           shape: leadDef.shape,
-          tier: leadInst.tier,
+          tier: leadInst.tier || 1,
           slot: 0,
           hitFlash: 0,
         }, 0.94, state.player.facing >= 0, time, { moving: isMoving, walkPhase });
 
-        // Name ribbon, lifted clear of tall helms and Tier 5 crowns
-        const ty = py - (leadInst.tier >= 5 ? 65 : 58);
-        this._plate(ctx, px - 30, ty, 60, 16, 'rgba(56, 189, 248, 0.55)', 5);
-        ctx.fillStyle = '#f1f5f9';
-        ctx.font = `700 9.5px ${UI_FONT}`;
-        ctx.textAlign = 'center';
-        ctx.fillText(leadDef.name, px, ty + 11.4);
+        this._labels.push(() => {
+          ctx.save();
+          ctx.font = `700 9.5px ${UI_FONT}`;
+          const labelW = Math.max(60, Math.ceil(ctx.measureText(leadDef.name).width) + 18);
+          const ty = py - ((leadInst.tier || 1) >= 5 ? 65 : 58);
+          if (!this._overlapsMinimap(px, ty, labelW / 2, 0, 16, mmRect)) {
+            this._plate(ctx, px - labelW / 2, ty, labelW, 16, 'rgba(56, 189, 248, 0.55)', 5);
+            ctx.fillStyle = '#f1f5f9';
+            ctx.textAlign = 'center';
+            ctx.fillText(leadDef.name, px, ty + 11.4);
+          }
+          ctx.restore();
+        });
       },
     });
 
@@ -395,25 +547,25 @@ export class WorldRenderer {
     drawables.sort((a, b) => a.y - b.y);
     for (const d of drawables) d.draw();
 
-    // Name plates always read on top of scenery
+    // Name plates always read cleanly on top of scenery
     for (const label of this._labels) label();
 
-    if (townVisible) this._drawTownMotes(ctx, time);
+    if (townVisible) this._drawTownMotes(ctx, town, time);
     ctx.restore();
 
     // 4. Screen-space atmosphere
-    const activeBiome = this.getBiomeAt(state.player.x, state.player.y);
+    const activeBiome = this.getBiomeAt(state.player.x, state.player.y, map);
     this._drawCloudShadows(ctx, viewW, viewH, time);
     this._drawAmbientParticles(ctx, activeBiome.id, viewW, viewH, time);
     this._drawVignette(ctx, viewW, viewH);
 
-    // 5. Minimap (top-right), quest tracker (top-left), action prompt (bottom centre)
-    this.drawMinimap(ctx, state, viewW, viewH, time);
-    this._drawQuestTracker(ctx, state, viewW, mmRect, time);
+    // 5. Minimap (top-right), Story + Exploration tracker (top-left), action prompt (bottom centre)
+    this.drawMinimap(ctx, state, map, viewW, viewH, time);
+    this._drawQuestTracker(ctx, state, map, viewW, mmRect, time);
     if (nearbyPrompt) this._drawPromptPill(ctx, nearbyPrompt, viewW, viewH, time);
   }
 
-  /** Clean rounded dark-slate pill with a single subtle 1px border. */
+  /** Clean flat dark-slate pill with a single subtle 1px border. */
   _plate(ctx, x, y, w, h, border, r = 6) {
     ctx.fillStyle = PANEL;
     ctx.beginPath();
@@ -424,48 +576,128 @@ export class WorldRenderer {
     ctx.stroke();
   }
 
-  _drawRiver(ctx, viewW, viewH, time) {
-    if (RIVER.x + RIVER.w + 20 < this.camX || RIVER.x - 20 > this.camX + viewW) return;
-    const y0 = Math.max(0, this.camY - 10);
-    const y1 = Math.min(WORLD_H, this.camY + viewH + 10);
-    const shape = riverShape(y0, y1);
-    ctx.save();
-    ctx.clip(shape);
-    const water = surfacePattern(ctx, 'water');
-    for (const [sx, sy, sc, a] of [[7, 34, 0.86, 0.34], [-9, 21, 1.35, 0.24]]) {
-      water.setTransform(new DOMMatrix([sc * 0.8, 0, 0, sc * 1.25, RIVER.x + sx * Math.sin(time * 0.4), (time * sy) % (192 * sc * 1.25)]));
-      ctx.globalAlpha = a;
-      ctx.fillStyle = water;
-      ctx.fillRect(RIVER.x - 20, y0, RIVER.w + 40, y1 - y0);
-    }
-    // Current streaks
-    ctx.globalAlpha = 1;
-    ctx.lineCap = 'round';
-    for (let i = Math.floor((y0 - 60) / 46); i * 46 < y1 + 60; i++) {
-      const s = ((i * 7919) % 97 + 97) % 97 / 97;
-      const x = RIVER.x + 18 + s * (RIVER.w - 36);
-      const y = i * 46 + ((time * 40) % 46);
-      const a = Math.sin(((time * 40) % 46) / 46 * Math.PI);
-      ctx.strokeStyle = `rgba(235, 252, 255, ${0.5 * a})`;
-      ctx.lineWidth = 1.5;
+  /** Subtle dashed/pulsing arcane tether line connecting undefeated Guardians to their Warded Chest. */
+  _drawGuardianTethers(ctx, state, map, time, inView) {
+    const squads = map.enemySquads || [];
+    const chests = map.chests || [];
+    if (!squads.length || !chests.length) return;
+
+    const chestById = new Map(chests.map((c) => [c.id, c]));
+    for (const sq of squads) {
+      if (!sq.isGuardian || !sq.guardsChest) continue;
+      if (this._isEnemyDefeated(state, sq.id)) continue;
+      const ch = chestById.get(sq.guardsChest);
+      if (!ch || state.openedChests?.[ch.id]) continue;
+      if (!inView(sq.x, sq.y, 260) && !inView(ch.x, ch.y, 260)) continue;
+
+      const x1 = sq.x;
+      const y1 = sq.y + 10;
+      const x2 = ch.x;
+      const y2 = ch.y + 4;
+      const pulse = 0.5 + Math.sin(time * 3.2 + sq.x * 0.02) * 0.5;
+
+      ctx.save();
+      ctx.lineCap = 'round';
+      ctx.setLineDash([7, 6]);
+      ctx.lineDashOffset = -time * 22;
+
+      // Subtle dark contrast track
+      ctx.strokeStyle = 'rgba(15, 23, 42, 0.45)';
+      ctx.lineWidth = 4;
       ctx.beginPath();
-      ctx.moveTo(x, y);
-      ctx.quadraticCurveTo(x + 5, y + 9, x - 1, y + 20);
+      ctx.moveTo(x1, y1);
+      ctx.lineTo(x2, y2);
       ctx.stroke();
-      if (i % 2 === 0) {
-        const tw = Math.max(0, Math.sin(time * 3 + i * 2.3));
-        ctx.fillStyle = `rgba(255, 255, 255, ${tw * 0.95})`;
-        ctx.fill(new Path2D(starD(x + 14, y - 8, 1 + tw * 4, 0.2)));
+
+      // Pulsing violet-arcane tether
+      ctx.strokeStyle = `rgba(192, 132, 252, ${0.48 + pulse * 0.32})`;
+      ctx.lineWidth = 2;
+      ctx.stroke();
+
+      // Anchor rings at guardian feet and warded chest
+      ctx.setLineDash([]);
+      ctx.strokeStyle = `rgba(216, 180, 254, ${0.42 + pulse * 0.32})`;
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.ellipse(x2, y2 + 4, 24, 8.5, 0, 0, TAU);
+      ctx.stroke();
+      ctx.restore();
+    }
+  }
+
+  _drawRivers(ctx, map, viewW, viewH, time) {
+    const rivers = (map.props || []).filter((p) => p && p.type === 'river');
+    if (!rivers.length) return;
+    const mapW = map.width || 1800;
+    const mapH = map.height || 1300;
+    const water = surfacePattern(ctx, 'water');
+
+    rivers.forEach((rv, rIdx) => {
+      const horiz = rv.w > rv.h;
+      if (horiz) {
+        if (rv.y + rv.h + 20 < this.camY || rv.y - 20 > this.camY + viewH) return;
+        const x0 = Math.max(rv.x, this.camX - 10);
+        const x1 = Math.min(Math.min(mapW, rv.x + rv.w), this.camX + viewW + 10);
+        if (x1 <= x0) return;
+        const shape = riverShape(x0, x1, 0, rv, rIdx);
+        ctx.save();
+        ctx.clip(shape);
+        for (const [sx, sy, sc, a] of [[34, 7, 0.86, 0.34], [21, -9, 1.35, 0.24]]) {
+          water.setTransform(new DOMMatrix([sc * 1.25, 0, 0, sc * 0.8, (time * sx) % (192 * sc * 1.25), rv.y + sy * Math.sin(time * 0.4)]));
+          ctx.globalAlpha = a;
+          ctx.fillStyle = water;
+          ctx.fillRect(x0, rv.y - 20, x1 - x0, rv.h + 40);
+        }
+        ctx.globalAlpha = 1;
+        for (const [w, a, k] of [[11, 0.2, 0], [6, 0.42, 1.4], [2.6, 0.9, 2.8]]) {
+          ctx.strokeStyle = `rgba(238, 253, 255, ${a})`;
+          ctx.lineWidth = w + Math.sin(time * 1.7 + k) * w * 0.26;
+          if (k > 2) { ctx.setLineDash([26, 7, 11, 9]); ctx.lineDashOffset = -time * 13; }
+          ctx.stroke(shape);
+        }
+        ctx.restore();
+      } else {
+        if (rv.x + rv.w + 20 < this.camX || rv.x - 20 > this.camX + viewW) return;
+        const y0 = Math.max(rv.y, this.camY - 10);
+        const y1 = Math.min(Math.min(mapH, rv.y + rv.h), this.camY + viewH + 10);
+        if (y1 <= y0) return;
+        const shape = riverShape(y0, y1, 0, rv, rIdx);
+        ctx.save();
+        ctx.clip(shape);
+        for (const [sx, sy, sc, a] of [[7, 34, 0.86, 0.34], [-9, 21, 1.35, 0.24]]) {
+          water.setTransform(new DOMMatrix([sc * 0.8, 0, 0, sc * 1.25, rv.x + sx * Math.sin(time * 0.4), (time * sy) % (192 * sc * 1.25)]));
+          ctx.globalAlpha = a;
+          ctx.fillStyle = water;
+          ctx.fillRect(rv.x - 20, y0, rv.w + 40, y1 - y0);
+        }
+        ctx.globalAlpha = 1;
+        ctx.lineCap = 'round';
+        for (let i = Math.floor((y0 - 60) / 46); i * 46 < y1 + 60; i++) {
+          const s = ((i * 7919) % 97 + 97) % 97 / 97;
+          const x = rv.x + 18 + s * Math.max(8, rv.w - 36);
+          const y = i * 46 + ((time * 40) % 46);
+          const a = Math.sin(((time * 40) % 46) / 46 * Math.PI);
+          ctx.strokeStyle = `rgba(235, 252, 255, ${0.5 * a})`;
+          ctx.lineWidth = 1.5;
+          ctx.beginPath();
+          ctx.moveTo(x, y);
+          ctx.quadraticCurveTo(x + 5, y + 9, x - 1, y + 20);
+          ctx.stroke();
+          if (i % 2 === 0) {
+            const tw = Math.max(0, Math.sin(time * 3 + i * 2.3));
+            ctx.fillStyle = `rgba(255, 255, 255, ${tw * 0.95})`;
+            ctx.fill(new Path2D(starD(x + 14, y - 8, 1 + tw * 4, 0.2)));
+          }
+        }
+        for (const [w, a, k] of [[11, 0.2, 0], [6, 0.42, 1.4], [2.6, 0.9, 2.8]]) {
+          ctx.strokeStyle = `rgba(238, 253, 255, ${a})`;
+          ctx.lineWidth = w + Math.sin(time * 1.7 + k) * w * 0.26;
+          if (k > 2) { ctx.setLineDash([26, 7, 11, 9]); ctx.lineDashOffset = -time * 13; }
+          ctx.stroke(shape);
+        }
+        ctx.restore();
       }
-    }
-    // Foam breathing in and out along both banks
-    for (const [w, a, k] of [[11, 0.2, 0], [6, 0.42, 1.4], [2.6, 0.9, 2.8]]) {
-      ctx.strokeStyle = `rgba(238, 253, 255, ${a})`;
-      ctx.lineWidth = w + Math.sin(time * 1.7 + k) * w * 0.26;
-      if (k > 2) { ctx.setLineDash([26, 7, 11, 9]); ctx.lineDashOffset = -time * 13; }
-      ctx.stroke(shape);
-    }
-    ctx.restore();
+    });
   }
 
   _drawBridge(ctx, p, time, ppu) {
@@ -498,6 +730,7 @@ export class WorldRenderer {
   _drawLavaPool(ctx, p, time) {
     if (!this._pools) this._pools = new Map();
     let shape = this._pools.get(p);
+    const pr = p.r || 42;
     if (!shape) {
       const mk = (grow, k) => {
         const q = new Path2D();
@@ -506,7 +739,7 @@ export class WorldRenderer {
         const rad = Array.from({ length: n }, () => 0.9 + r() * 0.17);
         for (let i = 0; i <= n; i++) {
           const a = (i / n) * TAU;
-          const m = (rad[i % n] * p.r + grow);
+          const m = rad[i % n] * pr + grow;
           const x = p.x + Math.cos(a) * m;
           const y = p.y + Math.sin(a) * m * k;
           if (i) q.lineTo(x, y); else q.moveTo(x, y);
@@ -517,7 +750,7 @@ export class WorldRenderer {
       shape = { rim: mk(11, 0.72), lip: mk(5, 0.7), pool: mk(0, 0.68) };
       this._pools.set(p, shape);
     }
-    glow(ctx, p.x, p.y, p.r * 2.1, '#ff4a1a', 0.42 + Math.sin(time * 1.6) * 0.06);
+    glow(ctx, p.x, p.y, pr * 2.1, '#ff4a1a', 0.42 + Math.sin(time * 1.6) * 0.06);
     ctx.lineJoin = 'round';
     ctx.fillStyle = '#2a1a24';
     ctx.fill(shape.rim);
@@ -528,21 +761,20 @@ export class WorldRenderer {
     ctx.fill(shape.lip);
     ctx.save();
     ctx.clip(shape.pool);
-    const g = ctx.createRadialGradient(p.x, p.y, 4, p.x, p.y, p.r);
+    const g = ctx.createRadialGradient(p.x, p.y, 4, p.x, p.y, pr);
     g.addColorStop(0, '#ff9a2e');
     g.addColorStop(0.6, '#ec4f1c');
     g.addColorStop(1, '#9c1f1c');
     ctx.fillStyle = g;
-    ctx.fillRect(p.x - p.r * 1.2, p.y - p.r, p.r * 2.4, p.r * 2);
+    ctx.fillRect(p.x - pr * 1.2, p.y - pr, pr * 2.4, pr * 2);
     const lava = surfacePattern(ctx, 'lava');
     for (const [k, a, dir] of [[0.62, 0.95, 1], [0.95, 0.5, -1]]) {
       lava.setTransform(new DOMMatrix([k, 0, 0, k * 0.68, p.x + dir * time * 5, p.y + time * 3 * dir]));
       ctx.globalAlpha = a;
       ctx.fillStyle = lava;
-      ctx.fillRect(p.x - p.r * 1.2, p.y - p.r, p.r * 2.4, p.r * 2);
+      ctx.fillRect(p.x - pr * 1.2, p.y - pr, pr * 2.4, pr * 2);
     }
     ctx.globalAlpha = 1;
-    // Far-bank shadow gives the pool depth
     ctx.strokeStyle = 'rgba(60, 8, 20, 0.6)';
     ctx.lineWidth = 9;
     ctx.save(); ctx.translate(0, 1.5); ctx.stroke(shape.pool); ctx.restore();
@@ -553,8 +785,8 @@ export class WorldRenderer {
 
     for (let i = 0; i < 4; i++) {
       const t = (time * 0.6 + i * 0.27 + p.x * 0.01) % 1;
-      const bx = p.x + Math.sin(i * 2.4 + p.y) * p.r * 0.6;
-      const by = p.y + Math.cos(i * 1.9 + p.x) * p.r * 0.36;
+      const bx = p.x + Math.sin(i * 2.4 + p.y) * pr * 0.6;
+      const by = p.y + Math.cos(i * 1.9 + p.x) * pr * 0.36;
       if (t < 0.6) {
         const q = 1.5 + t * 8;
         ctx.fillStyle = '#ffc04a';
@@ -588,15 +820,19 @@ export class WorldRenderer {
   }
 
   _drawDecor(ctx, d, time, ppu) {
-    const def = DECOR[d.kind];
-    const s = sprite(`${d.kind}${d.v}`, def.box, ppu, c => def.draw(c, rng(d.v * 7 + 3), d.v), { rimA: 0.5 });
+    const def = DECOR[d.kind] || DECOR.bush;
+    const s = sprite(`${d.kind}${d.v}`, def.box, ppu, (c) => def.draw(c, rng(d.v * 7 + 3), d.v), { rimA: 0.5 });
     shadow(ctx, d.x + 2, d.y + 2, def.sh[0], def.sh[1], 0.28);
     ctx.save();
     ctx.translate(d.x, d.y);
-    if (d.kind === 'pine' || d.kind === 'bush') ctx.transform(1, 0, Math.sin(time * 1.5 + d.x * 0.05) * 0.028, 1, 0, 0);
+    if (d.kind === 'pine' || d.kind === 'bush' || d.kind === 'scrub') {
+      ctx.transform(1, 0, Math.sin(time * 1.5 + d.x * 0.05) * 0.028, 1, 0, 0);
+    }
     put(ctx, s, 0, 0);
     ctx.restore();
-    if (d.kind === 'crystal') glow(ctx, d.x, d.y - 18, 32, d.v ? '#7bd4ff' : '#ff8bea', 0.2 + Math.sin(time * 2 + d.x) * 0.07);
+    if (d.kind === 'crystal') {
+      glow(ctx, d.x, d.y - 18, 32, d.v ? '#7bd4ff' : '#ff8bea', 0.2 + Math.sin(time * 2 + d.x) * 0.07);
+    }
   }
 
   _drawRock(ctx, p, ppu) {
@@ -620,7 +856,6 @@ export class WorldRenderer {
     ctx.stroke(this._runes);
     ctx.restore();
     glow(ctx, p.x, p.y - 28, 30, '#e879f9', 0.28 * pulse);
-    // Hovering keystone
     const fy = p.y - 80 + Math.sin(time * 1.8 + p.y) * 3;
     glow(ctx, p.x, fy, 22, '#ff8bea', 0.55 * pulse);
     const gem = sprite('keystone', [12, 16, 12, 16], ppu, (c) => {
@@ -631,21 +866,6 @@ export class WorldRenderer {
     put(ctx, gem, p.x, fy);
   }
 
-  _drawSignpost(ctx, x, y, ppu) {
-    shadow(ctx, x, y + 10, 13, 4.4);
-    const s = sprite('signpost', [30, 40, 30, 16], ppu, (c) => {
-      const board = (d, k) => { c.fillStyle = k; c.fill(new Path2D(d)); c.strokeStyle = INK; c.lineWidth = 0.9; c.stroke(new Path2D(d)); };
-      board('M-3 11L-2.6 -31L0 -34L2.6 -31L3 11Z', '#7d5233');
-      board('M-6 -28H15L22 -23.6L15 -19H-6Z', '#c78d50');
-      board('M6 -16H-15L-22 -11.6L-15 -7H6Z', '#b27a42');
-      c.strokeStyle = '#5b3820'; c.lineWidth = 1;
-      c.stroke(new Path2D('M-2 -25H13M-2 -22H15M2 -13H-13M2 -10H-15'));
-      c.fillStyle = '#8b8073'; c.beginPath(); c.ellipse(-6, 10, 5, 3.2, 0, 0, TAU); c.ellipse(6, 11, 4, 2.6, 0, 0, TAU); c.fill();
-      c.fillStyle = '#4c8f48'; c.fill(new Path2D('M-11 13L-9 5L-6 11L-3 6L-1 12L3 5L5 12L9 7L10 13Z'));
-    });
-    put(ctx, s, x, y);
-  }
-
   _drawMaterialNode(ctx, node, time, mmRect = null, ppu = 2) {
     const mat = MATERIALS[node.mat];
     if (!mat) return;
@@ -653,7 +873,6 @@ export class WorldRenderer {
     shadow(ctx, node.x, node.y + 11, 21, 6.4, 0.34);
     glow(ctx, node.x, node.y - 4, 40, mat.color, 0.34 * pulse);
     put(ctx, nodeSprite(node.mat, mat.color, ppu), node.x, node.y);
-    // Twinkles rising off the facets
     for (let i = 0; i < 4; i++) {
       const t = (time * 0.5 + i * 0.25 + node.x * 0.013) % 1;
       ctx.fillStyle = `rgba(255, 255, 255, ${Math.sin(t * Math.PI)})`;
@@ -661,38 +880,39 @@ export class WorldRenderer {
     }
 
     this._labels.push(() => {
-    ctx.save();
-    ctx.font = `600 9.5px ${UI_FONT}`;
-    const label = mat.name;
-    const tw = ctx.measureText(label).width + 18;
-    if (!this._overlapsMinimap(node.x, node.y, tw / 2, 19, 35, mmRect)) {
-      this._plate(ctx, node.x - tw / 2, node.y + 19, tw, 16, rgba(mat.color, 0.55), 5);
-      ctx.fillStyle = mat.color;
-      ctx.beginPath();
-      ctx.arc(node.x - tw / 2 + 8, node.y + 27, 2.6, 0, TAU);
-      ctx.fill();
-      ctx.fillStyle = '#f1f5f9';
-      ctx.textAlign = 'left';
-      ctx.fillText(label, node.x - tw / 2 + 14, node.y + 30.3);
-    }
-    ctx.restore();
+      ctx.save();
+      ctx.font = `600 9.5px ${UI_FONT}`;
+      const label = mat.name;
+      const tw = ctx.measureText(label).width + 18;
+      if (!this._overlapsMinimap(node.x, node.y, tw / 2, 19, 35, mmRect)) {
+        this._plate(ctx, node.x - tw / 2, node.y + 19, tw, 16, rgba(mat.color, 0.55), 5);
+        ctx.fillStyle = mat.color;
+        ctx.beginPath();
+        ctx.arc(node.x - tw / 2 + 8, node.y + 27, 2.6, 0, TAU);
+        ctx.fill();
+        ctx.fillStyle = '#f1f5f9';
+        ctx.textAlign = 'left';
+        ctx.fillText(label, node.x - tw / 2 + 14, node.y + 30.3);
+      }
+      ctx.restore();
     });
   }
 
-  _drawBronzeCache(ctx, cache, time, mmRect = null, ppu = 2) {
+  /** Crisp bright-silver coin stack with clean `45S` plate. */
+  _drawSilverCache(ctx, cache, time, mmRect = null, ppu = 2) {
     const pulse = 0.8 + Math.sin(time * 2.6 + cache.x * 0.05) * 0.2;
     shadow(ctx, cache.x, cache.y + 8, 16, 5.2, 0.34);
-    glow(ctx, cache.x, cache.y - 2, 28, '#d98a54', 0.28 * pulse);
-    const coinStack = sprite('bronzeCache', [18, 18, 18, 16], ppu, (c) => {
+    glow(ctx, cache.x, cache.y - 2, 28, '#cbd5e1', 0.28 * pulse);
+    const coinStack = sprite('silverCache', [18, 18, 18, 16], ppu, (c) => {
       const coin = (cx, cy, r) => {
-        c.fillStyle = '#8b4a22';
+        c.fillStyle = '#64748b';
         c.beginPath(); c.ellipse(cx, cy + 2.4, r, r * 0.56, 0, 0, TAU); c.fill();
-        c.fillStyle = '#d98a54';
+        c.fillStyle = '#cbd5e1';
         c.beginPath(); c.ellipse(cx, cy, r, r * 0.56, 0, 0, TAU); c.fill();
         c.strokeStyle = INK; c.lineWidth = 0.9;
         c.beginPath(); c.ellipse(cx, cy, r, r * 0.56, 0, 0, TAU); c.stroke();
-        c.fillStyle = '#f3bc8f';
-        c.beginPath(); c.ellipse(cx - r * 0.24, cy - r * 0.14, r * 0.34, r * 0.16, -0.3, 0, TAU); c.fill();
+        c.fillStyle = '#f8fafc';
+        c.beginPath(); c.ellipse(cx - r * 0.24, cy - r * 0.14, r * 0.36, r * 0.17, -0.3, 0, TAU); c.fill();
       };
       coin(-6, 3, 5.2);
       coin(-6, 0, 5.2);
@@ -707,15 +927,15 @@ export class WorldRenderer {
     this._labels.push(() => {
       ctx.save();
       ctx.font = `600 9.5px ${UI_FONT}`;
-      const label = `${cache.amount}B`;
+      const label = `${cache.amount}S`;
       const tw = ctx.measureText(label).width + 18;
       if (!this._overlapsMinimap(cache.x, cache.y, tw / 2, 16, 32, mmRect)) {
-        this._plate(ctx, cache.x - tw / 2, cache.y + 16, tw, 15, 'rgba(217, 138, 84, 0.55)', 5);
-        ctx.fillStyle = '#d98a54';
+        this._plate(ctx, cache.x - tw / 2, cache.y + 16, tw, 15, 'rgba(203, 213, 225, 0.55)', 5);
+        ctx.fillStyle = '#cbd5e1';
         ctx.beginPath();
         ctx.arc(cache.x - tw / 2 + 8, cache.y + 23.5, 2.5, 0, TAU);
         ctx.fill();
-        ctx.fillStyle = '#f5d0b5';
+        ctx.fillStyle = '#f1f5f9';
         ctx.textAlign = 'left';
         ctx.fillText(label, cache.x - tw / 2 + 14, cache.y + 26.8);
       }
@@ -723,39 +943,43 @@ export class WorldRenderer {
     });
   }
 
-  _drawChest(ctx, ch, opened, time, mmRect = null, ppu = 2) {
-    shadow(ctx, ch.x, ch.y + 11, 21, 6.4, 0.36);
-    if (!opened) glow(ctx, ch.x, ch.y - 6, 40, '#ffc24a', 0.34 + Math.sin(time * 2.4 + ch.x) * 0.1);
-    put(ctx, chestSprite(opened, ppu), ch.x, ch.y);
+  _drawChest(ctx, ch, opened, guarded, time, mmRect = null, ppu = 2) {
+    drawChest(ctx, ch.x, ch.y, opened, guarded, time, ppu);
     if (opened) return;
-    for (let i = 0; i < 3; i++) {
-      const t = Math.max(0, Math.sin(time * 2.6 + ch.x + i * 2.1));
-      ctx.fillStyle = `rgba(255, 246, 200, ${t})`;
-      ctx.fill(new Path2D(starD(ch.x + [-14, 13, 3][i], ch.y + [-18, -14, -25][i], 2 + t * 5, 0.2)));
-    }
+
     this._labels.push(() => {
-    ctx.save();
-    ctx.font = `700 9.5px ${UI_FONT}`;
-    const w = Math.ceil(ctx.measureText('Treasure').width) + 14;
-    if (!this._overlapsMinimap(ch.x, ch.y, w / 2, -48, -33, mmRect)) {
-      this._plate(ctx, ch.x - w / 2, ch.y - 48, w, 15, 'rgba(245, 196, 81, 0.55)', 5);
-      ctx.fillStyle = '#fde68a';
-      ctx.textAlign = 'center';
-      ctx.fillText('Treasure', ch.x, ch.y - 37.3);
-    }
-    ctx.restore();
+      ctx.save();
+      ctx.font = `700 9.5px ${UI_FONT}`;
+      const label = guarded ? 'Warded Chest' : 'Treasure';
+      const w = Math.ceil(ctx.measureText(label).width) + 14;
+      if (!this._overlapsMinimap(ch.x, ch.y, w / 2, -48, -33, mmRect)) {
+        this._plate(
+          ctx,
+          ch.x - w / 2,
+          ch.y - 48,
+          w,
+          15,
+          guarded ? 'rgba(192, 132, 252, 0.65)' : 'rgba(245, 196, 81, 0.55)',
+          5
+        );
+        ctx.fillStyle = guarded ? '#e9d5ff' : '#fde68a';
+        ctx.textAlign = 'center';
+        ctx.fillText(label, ch.x, ch.y - 37.3);
+      }
+      ctx.restore();
     });
   }
 
   _drawCamp(ctx, sq, cooling, time, ppu) {
-    const col = TIER_COLORS[sq.tier] || '#ff5a6a';
+    const isBoss = !!(sq.isBoss || sq.boss);
+    const col = sq.isGuardian ? '#c084fc' : (TIER_COLORS[sq.tier] || '#ff5a6a');
     const cy = sq.y - 26;
     if (cooling) ctx.globalAlpha = 0.55;
-    shadow(ctx, sq.x, cy + 8, sq.boss ? 66 : 62, 9, 0.24);
-    put(ctx, campSprite(sq.biome, col, !!sq.boss, ppu), sq.x, cy);
+    shadow(ctx, sq.x, cy + 8, isBoss ? 66 : 62, 9, 0.24);
+    put(ctx, campSprite(sq.biome, col, isBoss, ppu), sq.x, cy);
     ctx.globalAlpha = 1;
     if (cooling) return;
-    if (sq.boss) {
+    if (isBoss) {
       for (const s of [-1, 1]) {
         const y = cy - 78 + Math.sin(time * 1.7 + s) * 3;
         glow(ctx, sq.x + s * 48, y, 26, col, 0.6);
@@ -791,42 +1015,47 @@ export class WorldRenderer {
       return;
     }
 
+    const isBoss = !!(sq.isBoss || sq.boss);
+    const isElite = !!(sq.isElite || sq.elite);
+    const isGuardian = !!sq.isGuardian;
     const tierCol = TIER_COLORS[sq.tier] || '#f43f5e';
-    const lead = sq.units.find(u => u.isBoss) || sq.units[0];
-    const flankers = sq.units.filter(u => u !== lead).slice(0, 2);
-    const scale = sq.boss ? 1.15 : sq.elite ? 1.02 : 0.88;
+    const ringCol = isBoss ? '#e04ff0' : isGuardian ? '#c084fc' : tierCol;
+    const units = sq.units || [];
+    const lead = units.find((u) => u.isBoss) || units[0];
+    if (!lead) return;
+    const flankers = units.filter((u) => u !== lead).slice(0, 2);
+    const scale = isBoss ? 1.15 : (isElite || isGuardian) ? 1.02 : 0.88;
     const patrolX = Math.sin(time * 1.4 + sq.x * 0.02) * 3.5;
     const patrolY = Math.cos(time * 1.9 + sq.y * 0.02) * 1.8;
 
     const sx = sq.x + patrolX;
     const sy = sq.y + patrolY;
 
-    // Threat sigil: inked ring with rotating barbs in the tier colour
+    // Threat sigil ring on the ground
     const pulse = 0.72 + Math.sin(time * 3.4 + sq.x) * 0.28;
     const ry = sy + 18 * scale;
-    const rx = (sq.boss ? 46 : 33) * scale;
+    const rx = (isBoss ? 46 : isGuardian ? 36 : 33) * scale;
     ctx.save();
     ctx.translate(sx, ry);
     ctx.scale(1, 0.38);
-    glow(ctx, 0, 0, rx * 1.5, sq.boss ? '#e04ff0' : tierCol, 0.4 * pulse);
+    glow(ctx, 0, 0, rx * 1.5, ringCol, 0.4 * pulse);
     ctx.strokeStyle = 'rgba(20, 10, 34, 0.55)';
     ctx.lineWidth = 6;
     ctx.beginPath(); ctx.arc(0, 0, rx, 0, TAU); ctx.stroke();
-    ctx.strokeStyle = tierCol;
+    ctx.strokeStyle = isGuardian ? '#c084fc' : tierCol;
     ctx.lineWidth = 2.6;
     ctx.stroke();
     ctx.rotate(time * 0.5);
-    ctx.fillStyle = sq.boss ? GOLD_LT : tierCol;
+    ctx.fillStyle = (isBoss || isGuardian) ? GOLD_LT : tierCol;
     for (let i = 0; i < 8; i++) {
       ctx.rotate(TAU / 8);
       ctx.beginPath(); ctx.moveTo(rx - 3, -4); ctx.lineTo(rx + 9, 0); ctx.lineTo(rx - 3, 4); ctx.fill();
     }
     ctx.restore();
 
-    // 2 Flanking mini-units slightly behind the leader
     const flankOffsets = [
-      { dx: -(sq.boss ? 44 : 31) * scale, dy: 1 * scale },
-      { dx: (sq.boss ? 44 : 31) * scale, dy: 3 * scale },
+      { dx: -(isBoss ? 44 : 31) * scale, dy: 1 * scale },
+      { dx: (isBoss ? 44 : 31) * scale, dy: 3 * scale },
     ];
     flankers.forEach((fu, i) => {
       const off = flankOffsets[i];
@@ -843,67 +1072,74 @@ export class WorldRenderer {
       }, scale * 0.68, false, time);
     });
 
-    // Squad Leader sprite
     drawCharacterBody(ctx, sx, sy, {
       name: lead.name,
       side: 'enemy',
       element: lead.element,
       shape: inferEnemyShape(lead),
-      tier: sq.tier,
-      isBoss: !!(sq.boss || lead.isBoss),
+      tier: sq.tier || 1,
+      isBoss: !!(isBoss || lead.isBoss),
       slot: 1,
       hitFlash: 0,
     }, scale, false, time);
 
     this._labels.push(() => {
-    // Floating Squad Pill Badge (Name + Tier/Level + Elemental Dots — culled under minimap!)
-    ctx.save();
-    ctx.font = `700 11px ${UI_FONT}`;
-    const titleStr = sq.name;
-    const subStr = sq.boss ? `Boss · T${sq.tier} Lv.${sq.level}` : `T${sq.tier} · Lv.${sq.level}`;
-    const nameW = ctx.measureText(titleStr).width;
-    ctx.font = `600 9.5px ${UI_FONT}`;
-    const dotsCount = sq.units.length;
-    const dotsW = dotsCount * 9;
-    const subW = ctx.measureText(subStr).width;
-    const totalRowW = subW + 8 + dotsW;
-    const badgeW = Math.max(114, Math.min(220, Math.max(nameW, totalRowW) + 22));
-    const badgeH = 36;
-    const bx = sx - badgeW / 2;
-    const by = sy - (sq.boss || lead.isBoss ? 60 : 41) * scale - badgeH - 2;
-
-    if (!this._overlapsMinimap(sx, by, badgeW / 2, 0, badgeH, mmRect)) {
-      this._plate(ctx, bx, by, badgeW, badgeH, sq.boss ? 'rgba(245, 196, 81, 0.7)' : rgba(tierCol, 0.65), 7);
-
-      // Name
+      ctx.save();
       ctx.font = `700 11px ${UI_FONT}`;
-      ctx.fillStyle = sq.boss ? '#fde68a' : '#f8fafc';
-      ctx.textAlign = 'center';
-      ctx.fillText(titleStr, sx, by + 14.5);
-
-      // Tier/Level + Elemental composition dots
+      const titleStr = sq.name;
+      const subStr = isBoss
+        ? `Boss · T${sq.tier} Lv.${sq.level}`
+        : isGuardian
+          ? `GUARDIAN · T${sq.tier} Lv.${sq.level}`
+          : isElite
+            ? `Elite · T${sq.tier} Lv.${sq.level}`
+            : `T${sq.tier} · Lv.${sq.level}`;
+      const nameW = ctx.measureText(titleStr).width;
       ctx.font = `600 9.5px ${UI_FONT}`;
-      const rowStartX = sx - totalRowW / 2;
+      const dotsCount = units.length;
+      const dotsW = dotsCount * 9;
+      const subW = ctx.measureText(subStr).width;
+      const totalRowW = subW + 8 + dotsW;
+      const badgeW = Math.max(118, Math.min(238, Math.max(nameW, totalRowW) + 22));
+      const badgeH = 36;
+      const bx = sx - badgeW / 2;
+      const by = sy - (isBoss || lead.isBoss ? 60 : 41) * scale - badgeH - 2;
 
-      ctx.fillStyle = tierCol;
-      ctx.textAlign = 'left';
-      ctx.fillText(subStr, rowStartX, by + 28.5);
+      if (!this._overlapsMinimap(sx, by, badgeW / 2, 0, badgeH, mmRect)) {
+        const borderCol = isBoss
+          ? 'rgba(245, 196, 81, 0.7)'
+          : isGuardian
+            ? 'rgba(192, 132, 252, 0.72)'
+            : rgba(tierCol, 0.65);
+        this._plate(ctx, bx, by, badgeW, badgeH, borderCol, 7);
 
-      sq.units.forEach((u, ui) => {
-        const elCol = ELEMENTS[u.element]?.color || '#cbd5e1';
-        const dx = rowStartX + subW + 10 + ui * 9;
-        const dy = by + 25.5;
-        ctx.fillStyle = elCol;
-        ctx.beginPath();
-        ctx.arc(dx, dy, 3.1, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.strokeStyle = 'rgba(15, 23, 42, 0.9)';
-        ctx.lineWidth = 0.8;
-        ctx.stroke();
-      });
-    }
+        ctx.font = `700 11px ${UI_FONT}`;
+        ctx.fillStyle = isBoss ? '#fde68a' : isGuardian ? '#f3e8ff' : '#f8fafc';
+        ctx.textAlign = 'center';
+        ctx.fillText(titleStr, sx, by + 14.5);
 
-    ctx.restore();
+        ctx.font = `600 9.5px ${UI_FONT}`;
+        const rowStartX = sx - totalRowW / 2;
+
+        ctx.fillStyle = isGuardian ? '#d8b4fe' : tierCol;
+        ctx.textAlign = 'left';
+        ctx.fillText(subStr, rowStartX, by + 28.5);
+
+        units.forEach((u, ui) => {
+          const elCol = ELEMENTS[u.element]?.color || '#cbd5e1';
+          const dx = rowStartX + subW + 10 + ui * 9;
+          const dy = by + 25.5;
+          ctx.fillStyle = elCol;
+          ctx.beginPath();
+          ctx.arc(dx, dy, 3.1, 0, TAU);
+          ctx.fill();
+          ctx.strokeStyle = 'rgba(15, 23, 42, 0.9)';
+          ctx.lineWidth = 0.8;
+          ctx.stroke();
+        });
+      }
+
+      ctx.restore();
     });
   }
 
@@ -945,23 +1181,35 @@ export class WorldRenderer {
   }
 
   /** Courtyard floor and far rampart. Upright pieces are added by _pushTown(). */
-  drawTown(ctx, time) {
+  drawTown(ctx, town, time) {
+    if (!town) return;
     const ppu = Math.max(1, Math.min(2, Math.ceil(pixelScale(ctx) * 2) / 2));
-    put(ctx, townGroundSprite(ppu), TOWN.x, TOWN.y);
-    // Pools of window and lamp light on the flagstones
+    put(ctx, townGroundSprite(ppu), town.x, town.y);
     const f = 0.9 + Math.sin(time * 3.1) * 0.05;
     for (const c of COTTAGES) {
       ctx.save();
-      ctx.translate(TOWN.x + c.x, TOWN.y + c.y + 8);
+      ctx.translate(town.x + c.x, town.y + c.y + 8);
       ctx.scale(1, 0.42);
       glow(ctx, 0, 0, 52, '#ffb648', 0.42 * f);
       ctx.restore();
     }
-    glow(ctx, TOWN.x - 6, TOWN.y + 4, 70, '#5cc6f2', 0.3);
+    glow(ctx, town.x - 6, town.y + 4, 70, '#5cc6f2', 0.3);
   }
 
-  _pushTown(list, ctx, time, ppu) {
-    const { x, y } = TOWN;
+  _pushTown(list, ctx, town, time, ppu, map = null) {
+    const { x, y } = town;
+    const townLabel = town.name || 'Base Camp';
+    const spawn = map?.spawn;
+    const dx = spawn ? spawn.x - x : 1;
+    const dy = spawn ? spawn.y - y : 0;
+    const northSpawn = !!(spawn && spawn.y < y - 40);
+
+    let gateDir = 'east';
+    if (dx >= Math.abs(dy)) gateDir = 'east';
+    else if (-dx >= Math.abs(dy)) gateDir = 'west';
+    else if (-dy > Math.abs(dx)) gateDir = 'north';
+    else gateDir = 'south';
+
     for (const c of COTTAGES) {
       list.push({
         y: y + c.y,
@@ -981,17 +1229,37 @@ export class WorldRenderer {
     list.push({ y: y + 8, draw: () => { shadow(ctx, x - 108, y + 10, 27, 5); put(ctx, stallSprite(ppu), x - 106, y + 4); } });
     list.push({ y: y + 100, draw: () => put(ctx, townFrontSprite(ppu), x, y) });
     for (const s of [-1, 1]) {
-      const gx = x + TOWN_R - 5;
-      const gy = y + s * 41 + 4;
+      let gx;
+      let gy;
+      let fx;
+      let fy;
+      if (gateDir === 'east') {
+        gx = x + TOWN_R - 5;
+        gy = y + s * 41 + 4;
+        fx = gx + 21;
+        fy = gy - 6 - s * 4;
+      } else if (gateDir === 'west') {
+        gx = x - TOWN_R + 5;
+        gy = y + s * 41 + 4;
+        fx = gx - 21;
+        fy = gy - 6 - s * 4;
+      } else if (gateDir === 'north') {
+        gx = x + s * 28;
+        gy = y - TOWN_R + 10;
+        fx = gx + s * 20;
+        fy = gy - 8;
+      } else {
+        gx = x + s * 28;
+        gy = y + TOWN_R - 6;
+        fx = gx + s * 20;
+        fy = gy + 4;
+      }
       list.push({
         y: gy,
         draw: () => {
           shadow(ctx, gx + 6, gy + 6, 22, 7, 0.34);
           put(ctx, gateTowerSprite(ppu), gx, gy);
           this._drawPennant(ctx, gx, gy - 91, time + s, s < 0 ? '#c9402e' : '#2f7fb8');
-          // Brazier beside the road
-          const fx = gx + 21;
-          const fy = gy - 6 - s * 4;
           glow(ctx, fx, fy - 8, 46 + Math.sin(time * 9 + s) * 3, '#ff9a3c', 0.5);
           ctx.strokeStyle = INK;
           ctx.lineWidth = 2.4;
@@ -1004,19 +1272,21 @@ export class WorldRenderer {
       });
     }
     list.push({
-      y: y + 400, // always above the town
+      y: y + 400,
       draw: () => {
-        const by = y - TOWN_R - 58;
-        ctx.save();
-        ctx.font = `700 12.5px ${UI_FONT}`;
-        const w = Math.ceil(ctx.measureText('Hearthhaven Town').width) + 26;
-        if (!this._overlapsMinimap(x, by, w / 2, 0, 26, this._mm)) {
-          this._plate(ctx, x - w / 2, by, w, 25, 'rgba(245, 196, 81, 0.5)', 7);
-          ctx.fillStyle = '#f8fafc';
-          ctx.textAlign = 'center';
-          ctx.fillText('Hearthhaven Town', x, by + 16.5);
-        }
-        ctx.restore();
+        this._labels.push(() => {
+          const by = northSpawn ? (y + TOWN_R + 22) : (y - TOWN_R - 58);
+          ctx.save();
+          ctx.font = `700 12.5px ${UI_FONT}`;
+          const w = Math.ceil(ctx.measureText(townLabel).width) + 26;
+          if (!this._overlapsMinimap(x, by, w / 2, 0, 26, this._mm)) {
+            this._plate(ctx, x - w / 2, by, w, 25, 'rgba(245, 196, 81, 0.5)', 7);
+            ctx.fillStyle = '#f8fafc';
+            ctx.textAlign = 'center';
+            ctx.fillText(townLabel, x, by + 16.5);
+          }
+          ctx.restore();
+        });
       },
     });
   }
@@ -1068,7 +1338,6 @@ export class WorldRenderer {
   _drawFountain(ctx, x, y, time, ppu) {
     shadow(ctx, x + 2, y + 15, 34, 9, 0.34);
     put(ctx, fountainSprite(ppu), x, y);
-    // Ripples and caustics on the lower pool
     ctx.save();
     ctx.beginPath(); ctx.ellipse(x, y + 2, 25, 8.4, 0, 0, TAU); ctx.clip();
     const water = surfacePattern(ctx, 'water');
@@ -1084,7 +1353,6 @@ export class WorldRenderer {
       ctx.beginPath(); ctx.ellipse(x, y + 3, 6 + t * 21, 2 + t * 7.4, 0, 0, TAU); ctx.stroke();
     }
     ctx.restore();
-    // Falling sheets from the upper bowl
     ctx.lineCap = 'round';
     for (let i = 0; i < 9; i++) {
       const a = (i / 8) * Math.PI;
@@ -1100,7 +1368,6 @@ export class WorldRenderer {
       ctx.stroke();
     }
     ctx.setLineDash([]);
-    // The Aether crystal
     const cy = y - 34 + Math.sin(time * 1.6) * 2.6;
     glow(ctx, x, cy, 54, '#4cc4ff', 0.5 + Math.sin(time * 2.2) * 0.08);
     const gem = sprite('aetherCrystal', [16, 26, 16, 26], ppu, (c) => {
@@ -1121,12 +1388,12 @@ export class WorldRenderer {
     }
   }
 
-  _drawTownMotes(ctx, time) {
+  _drawTownMotes(ctx, town, time) {
     for (let i = 0; i < 14; i++) {
       const a = time * 0.22 + i * 2.4;
       const r = 34 + (i % 4) * 27;
-      const mx = TOWN.x + Math.cos(a) * r;
-      const my = TOWN.y + Math.sin(a * 0.8) * r * 0.7 - ((time * 9 + i * 19) % 40);
+      const mx = town.x + Math.cos(a) * r;
+      const my = town.y + Math.sin(a * 0.8) * r * 0.7 - ((time * 9 + i * 19) % 40);
       const al = 0.4 + Math.sin(time * 2.4 + i * 1.7) * 0.4;
       glow(ctx, mx, my, 7, i % 3 ? '#ffcf5a' : '#8fe2ff', al * 0.7);
       ctx.fillStyle = `rgba(255, 250, 220, ${al})`;
@@ -1161,7 +1428,6 @@ export class WorldRenderer {
 
   _drawAmbientParticles(ctx, biomeId, viewW, viewH, time) {
     const cfg = AMBIENT[biomeId] || AMBIENT.meadow;
-    // World-anchored parallax so motes drift with the camera instead of sticking to the glass
     const wrap = (v, m) => ((v % m) + m) % m;
     ctx.save();
     ctx.lineCap = 'round';
@@ -1185,7 +1451,7 @@ export class WorldRenderer {
           return;
         }
         ctx.globalAlpha = 0.85;
-        this._leaf(ctx, x, y, s.size, time * 4 * s.speed + s.phase, i % 2 ? '#a9d86a' : '#7fc99a');
+        this._leaf(ctx, x, y, s.size, time * 4 * s.speed + s.phase, col);
         return;
       }
       if (cfg.mode === 'petal') {
@@ -1271,9 +1537,11 @@ export class WorldRenderer {
     ctx.drawImage(this._vignette.cv, 0, 0, viewW, viewH);
   }
 
-  _getMinimapRect(viewW, viewH) {
+  _getMinimapRect(viewW, viewH, map = this._currentMap) {
+    const mapW = map?.width || 1800;
+    const mapH = map?.height || 1300;
     const mw = Math.min(152, Math.max(96, viewW * 0.23));
-    const mh = mw * (WORLD_H / WORLD_W);
+    const mh = Math.min(130, Math.max(66, mw * (mapH / mapW)));
     const mx = viewW - mw - 12;
     const my = 12;
     return {
@@ -1299,89 +1567,185 @@ export class WorldRenderer {
     return right >= mmRect.mmLeft && left <= mmRect.mmRight && bottom >= mmRect.mmTop && top <= mmRect.mmBottom;
   }
 
-  _getActiveQuestTarget(state) {
+  _getActiveQuestTarget(state, map) {
     const completed = state.completedQuests || {};
-    for (const q of QUESTS) {
+    const quests = getMapQuests(map.id);
+    const ordered = [
+      ...quests.filter((q) => q.kind === 'story'),
+      ...quests.filter((q) => q.kind !== 'story'),
+    ];
+    for (const q of ordered) {
       if (completed[q.id]) continue;
       if (q.objective?.type === 'defeat_enemy' && q.objective.enemyId) {
-        const sq = ENEMY_SQUADS.find(e => e.id === q.objective.enemyId);
-        if (sq && !state.cooldownEnemies[sq.id]) return sq;
+        const sq = (map.enemySquads || []).find((e) => e.id === q.objective.enemyId);
+        if (sq && !this._isEnemyDefeated(state, sq.id)) return sq;
+      }
+      if (q.objective?.type === 'open_chest' && q.objective.chestId) {
+        const ch = (map.chests || []).find((c) => c.id === q.objective.chestId);
+        if (ch && !state.openedChests?.[ch.id]) return ch;
       }
     }
     return null;
   }
 
-  _drawQuestTracker(ctx, state, viewW, mmRect, time = 0) {
-    if (!QUESTS.length) return;
+  _computeExploration(state, map) {
+    if (typeof StateMod.getMapExploration === 'function') {
+      const res = StateMod.getMapExploration(state, map.id);
+      if (res && typeof res === 'object') {
+        const done = res.done ?? res.completed ?? res.current ?? 0;
+        const total = res.total ?? 0;
+        return { done, total };
+      }
+    }
+    const squads = map.enemySquads || [];
+    const nodes = map.materialNodes || [];
+    const caches = map.silverCaches || [];
+    const chests = map.chests || [];
+    const total = squads.length + nodes.length + caches.length + chests.length;
+    let done = 0;
+    for (const sq of squads) {
+      if (state.firstClearedEnemies?.[sq.id] || this._isEnemyDefeated(state, sq.id)) done++;
+    }
+    for (const n of nodes) if (this._isNodeCollected(state, n.id)) done++;
+    for (const c of caches) if (state.collectedSilver?.[c.id]) done++;
+    for (const ch of chests) if (state.openedChests?.[ch.id]) done++;
+    return { done, total };
+  }
+
+  _drawQuestTracker(ctx, state, map, viewW, mmRect, time = 0) {
+    const quests = getMapQuests(map.id);
+    const getProg = typeof StateMod.getQuestProgress === 'function'
+      ? (q) => StateMod.getQuestProgress(state, q)
+      : (q) => ({ completed: !!state.completedQuests?.[q.id], ready: false, current: 0, target: 1 });
+
     let claimableQuest = null;
-    let firstIncomplete = null;
-    let firstProg = null;
+    let nextStory = null;
+    let nextStoryProg = null;
+    let nextOptional = null;
+    let nextOptionalProg = null;
 
-    for (const q of QUESTS) {
-      const prog = getQuestProgress(state, q);
+    for (const q of quests) {
+      const prog = getProg(q);
       if (prog.completed) continue;
-      if (prog.ready && !claimableQuest) {
-        claimableQuest = q;
-      }
-      if (!firstIncomplete) {
-        firstIncomplete = q;
-        firstProg = prog;
+      if (prog.ready && !claimableQuest) claimableQuest = q;
+      if (q.kind === 'story' && !nextStory) {
+        nextStory = q;
+        nextStoryProg = prog;
+      } else if (!nextOptional) {
+        nextOptional = q;
+        nextOptionalProg = prog;
       }
     }
 
-    if (!claimableQuest && !firstIncomplete) return;
-
+    const activeQuest = nextStory || nextOptional;
+    const activeProg = nextStory ? nextStoryProg : nextOptionalProg;
     const isClaimable = !!claimableQuest;
-    let text = '';
+
+    let primaryText = '';
     if (isClaimable) {
-      text = 'Quest ready to claim in Town';
+      primaryText = 'Quest ready to claim in Camp';
+    } else if (activeQuest) {
+      const cleanTitle = (activeQuest.title || 'Story Quest').replace(/\s*\[[^\]]+\]\s*/g, '').trim();
+      const targetSq = activeQuest.objective?.type === 'defeat_enemy' && activeQuest.objective.enemyId
+        ? (map.enemySquads || []).find((e) => e.id === activeQuest.objective.enemyId)
+        : null;
+      const lvSuffix = targetSq?.level ? ` · Lv.${targetSq.level}` : '';
+      const progStr = `${activeProg.current}/${activeProg.target}`;
+      primaryText = targetSq?.level && activeProg.target <= 1
+        ? `${cleanTitle}${lvSuffix}`
+        : `${cleanTitle}${lvSuffix} (${progStr})`;
     } else {
-      const q = firstIncomplete;
-      const cleanTitle = q.title.replace(/\s*\[[^\]]+\]\s*/g, '').trim();
-      const progStr = `${firstProg.current}/${firstProg.target}`;
-      text = `${cleanTitle} (${progStr})`;
+      primaryText = `${map.name || 'Map'} · Story Complete`;
     }
+
+    const exp = this._computeExploration(state, map);
+    const expFull = exp.total > 0 && exp.done >= exp.total;
+    const secondaryText = exp.total > 0
+      ? `${map.name || 'Region'} · Explored ${exp.done}/${exp.total}`
+      : (map.name || 'Region');
 
     ctx.save();
     const compact = viewW < 500;
-    ctx.font = compact ? `600 11px ${UI_FONT}` : `600 12px ${UI_FONT}`;
-    const maxAvailW = Math.max(120, Math.min(280, (mmRect ? mmRect.mmLeft : viewW - 120) - 22));
+    const maxAvailW = Math.max(136, Math.min(316, (mmRect ? mmRect.mmLeft : viewW - 120) - 22));
     const padX = compact ? 10 : 12;
     const dotSpace = 12;
-    let displayText = text;
-    if (ctx.measureText(displayText).width + padX * 2 + dotSpace > maxAvailW) {
-      while (displayText.length > 8 && ctx.measureText(`${displayText}…`).width + padX * 2 + dotSpace > maxAvailW) {
-        displayText = displayText.slice(0, -1);
+
+    const clipText = (str, font, avail) => {
+      ctx.font = font;
+      let s = str;
+      if (ctx.measureText(s).width > avail) {
+        while (s.length > 8 && ctx.measureText(`${s}…`).width > avail) s = s.slice(0, -1);
+        s = `${s.trim()}…`;
       }
-      displayText = `${displayText.trim()}…`;
+      return { text: s, width: ctx.measureText(s).width };
+    };
+
+    const primaryFont = compact ? `600 11px ${UI_FONT}` : `600 12px ${UI_FONT}`;
+    const secondaryFont = compact ? `500 10px ${UI_FONT}` : `500 10.5px ${UI_FONT}`;
+    const tipFont = `500 10px ${UI_FONT}`;
+    const p1 = clipText(primaryText, primaryFont, maxAvailW - padX * 2 - dotSpace);
+    const p2 = clipText(secondaryText, secondaryFont, maxAvailW - padX * 2 - dotSpace);
+
+    let p3 = null;
+    if ((map.index || 1) <= 4 && map.teachingTip && !compact && maxAvailW >= 220) {
+      const sentences = String(map.teachingTip).split(/(?<=[.!?])\s+/).filter(Boolean);
+      let shortTip = sentences[0] || String(map.teachingTip);
+      if (shortTip.length < 28 && sentences[1]) shortTip = `${shortTip} ${sentences[1]}`;
+      p3 = clipText(`Tip: ${shortTip}`, tipFont, maxAvailW - padX * 2 - dotSpace);
     }
-    const pillW = Math.min(maxAvailW, Math.ceil(ctx.measureText(displayText).width) + padX * 2 + dotSpace);
-    const pillH = compact ? 24 : 26;
+
+    const contentW = Math.max(p1.width, p2.width, p3 ? p3.width : 0);
+    const pillW = Math.min(maxAvailW, Math.ceil(contentW) + padX * 2 + dotSpace);
+    const pillH = compact ? 38 : (p3 ? 56 : 42);
     const px = 12;
     const py = 12;
 
-    this._plate(ctx, px, py, pillW, pillH, isClaimable ? 'rgba(250, 204, 21, 0.65)' : 'rgba(148, 163, 184, 0.35)', 7);
+    this._plate(
+      ctx,
+      px,
+      py,
+      pillW,
+      pillH,
+      isClaimable ? 'rgba(250, 204, 21, 0.65)' : expFull ? 'rgba(52, 211, 153, 0.5)' : 'rgba(148, 163, 184, 0.35)',
+      7
+    );
 
-    // Clean status indicator dot
-    ctx.fillStyle = isClaimable ? '#facc15' : '#38bdf8';
+    // Status dot aligned with top line
+    ctx.fillStyle = isClaimable ? '#facc15' : activeQuest ? '#38bdf8' : '#34d399';
     ctx.beginPath();
-    ctx.arc(px + padX + 3, py + pillH / 2, 3, 0, TAU);
+    ctx.arc(px + padX + 3, py + (compact ? 12.5 : 14), 3, 0, TAU);
     ctx.fill();
 
+    // Primary line: Story Quest
+    ctx.font = primaryFont;
     ctx.fillStyle = isClaimable ? '#fde68a' : '#f1f5f9';
     ctx.textAlign = 'left';
-    ctx.fillText(displayText, px + padX + dotSpace, py + pillH / 2 + 4);
+    ctx.fillText(p1.text, px + padX + dotSpace, py + (compact ? 16 : 17.5));
+
+    // Secondary line: Compact Exploration Progress
+    ctx.font = secondaryFont;
+    ctx.fillStyle = expFull ? '#6ee7b7' : '#94a3b8';
+    ctx.fillText(p2.text, px + padX + dotSpace, py + (compact ? 30 : 33));
+
+    // Optional 1-line early-map tip (Maps 1–4)
+    if (p3) {
+      ctx.font = tipFont;
+      ctx.fillStyle = '#7dd3fc';
+      ctx.fillText(p3.text, px + padX + dotSpace, py + 47);
+    }
     ctx.restore();
   }
 
-  drawMinimap(ctx, state, viewW, viewH, time = 0) {
-    const { mx, my, mw, mh } = this._getMinimapRect(viewW, viewH);
-    const sx = mw / WORLD_W;
-    const sy = mh / WORLD_H;
+  drawMinimap(ctx, state, map, viewW, viewH, time = 0) {
+    const mapW = map.width || 1800;
+    const mapH = map.height || 1300;
+    const { mx, my, mw, mh } = this._getMinimapRect(viewW, viewH, map);
+    const sx = mw / mapW;
+    const sy = mh / mapH;
 
     ctx.save();
 
-    // Clean dark-slate minimap frame with subtle 1px border
+    // Clean dark-slate minimap frame with single 1px border
     ctx.fillStyle = PANEL;
     ctx.beginPath();
     ctx.roundRect(mx - 4, my - 4, mw + 8, mh + 8, 8);
@@ -1390,46 +1754,53 @@ export class WorldRenderer {
     ctx.lineWidth = 1;
     ctx.stroke();
 
-    // Clipped map area
     ctx.save();
     ctx.beginPath();
     ctx.roundRect(mx, my, mw, mh, 6);
     ctx.clip();
 
-    ctx.drawImage(this._getMinimapArt(), mx, my, mw, mh);
+    ctx.drawImage(this._getMinimapArt(map), mx, my, mw, mh);
 
-    // Uncollected Bronze cache dots
-    for (const b of BRONZE_CACHES) {
-      if (state.collectedBronze?.[b.id]) continue;
-      ctx.fillStyle = '#d98a54';
+    // Uncollected Silver cache dots
+    for (const sc of (map.silverCaches || [])) {
+      if (state.collectedSilver?.[sc.id]) continue;
+      ctx.fillStyle = '#e2e8f0';
       ctx.beginPath();
-      ctx.arc(mx + b.x * sx, my + b.y * sy, 1.8, 0, Math.PI * 2);
+      ctx.arc(mx + sc.x * sx, my + sc.y * sy, 1.8, 0, TAU);
       ctx.fill();
     }
 
-    // Unopened Chest gold dots
-    for (const ch of CHESTS) {
-      if (state.openedChests[ch.id]) continue;
+    // Unopened Chest dots (gold, with violet rim if warded)
+    for (const ch of (map.chests || [])) {
+      if (state.openedChests?.[ch.id]) continue;
+      const guarded = this._isChestGuarded(state, map, ch);
       ctx.fillStyle = '#facc15';
       ctx.beginPath();
-      ctx.arc(mx + ch.x * sx, my + ch.y * sy, 2, 0, Math.PI * 2);
+      ctx.arc(mx + ch.x * sx, my + ch.y * sy, 2.1, 0, TAU);
+      ctx.fill();
+      if (guarded) {
+        ctx.strokeStyle = '#c084fc';
+        ctx.lineWidth = 1.1;
+        ctx.stroke();
+      }
+    }
+
+    // Town / Camp beacon
+    if (map.town) {
+      const tx = mx + map.town.x * sx;
+      const ty = my + map.town.y * sy;
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.7)';
+      ctx.beginPath();
+      ctx.arc(tx, ty, 5, 0, TAU);
+      ctx.fill();
+      ctx.fillStyle = '#38bdf8';
+      ctx.beginPath();
+      ctx.arc(tx, ty, 3.6, 0, TAU);
       ctx.fill();
     }
 
-    // Glowing Town beacon
-    const tx = mx + TOWN.x * sx;
-    const ty = my + TOWN.y * sy;
-    ctx.fillStyle = 'rgba(15, 23, 42, 0.7)';
-    ctx.beginPath();
-    ctx.arc(tx, ty, 5, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = '#38bdf8';
-    ctx.beginPath();
-    ctx.arc(tx, ty, 3.6, 0, Math.PI * 2);
-    ctx.fill();
-
-    // Active quest target pulsing golden beacon
-    const questTarget = this._getActiveQuestTarget(state);
+    // Active quest target pulsing beacon
+    const questTarget = this._getActiveQuestTarget(state, map);
     if (questTarget) {
       const qx = mx + questTarget.x * sx;
       const qy = my + questTarget.y * sy;
@@ -1437,16 +1808,17 @@ export class WorldRenderer {
       ctx.strokeStyle = `rgba(250, 204, 21, ${(1 - qp) * 0.95})`;
       ctx.lineWidth = 1.6;
       ctx.beginPath();
-      ctx.arc(qx, qy, 3 + qp * 9, 0, Math.PI * 2);
+      ctx.arc(qx, qy, 3 + qp * 9, 0, TAU);
       ctx.stroke();
     }
 
-    // Enemy dots & pulsing Boss diamonds
-    for (const sq of ENEMY_SQUADS) {
-      if (state.cooldownEnemies[sq.id]) continue;
+    // Enemy dots, Guardian purple/gold markers & pulsing Boss diamonds
+    for (const sq of (map.enemySquads || [])) {
+      if (this._isEnemyDefeated(state, sq.id)) continue;
       const ex = mx + sq.x * sx;
       const ey = my + sq.y * sy;
-      if (sq.boss) {
+      const isBoss = !!(sq.isBoss || sq.boss);
+      if (isBoss) {
         const s = 3.8 + Math.sin(time * 4.5) * 0.7;
         ctx.fillStyle = '#e879f9';
         ctx.beginPath();
@@ -1459,10 +1831,18 @@ export class WorldRenderer {
         ctx.strokeStyle = '#facc15';
         ctx.lineWidth = 1;
         ctx.stroke();
+      } else if (sq.isGuardian) {
+        ctx.fillStyle = '#c084fc';
+        ctx.beginPath();
+        ctx.arc(ex, ey, 3.0, 0, TAU);
+        ctx.fill();
+        ctx.strokeStyle = '#facc15';
+        ctx.lineWidth = 1.25;
+        ctx.stroke();
       } else {
         ctx.fillStyle = '#ff5a6a';
         ctx.beginPath();
-        ctx.arc(ex, ey, 2.3, 0, Math.PI * 2);
+        ctx.arc(ex, ey, 2.3, 0, TAU);
         ctx.strokeStyle = INK;
         ctx.lineWidth = 1.4;
         ctx.stroke();
@@ -1476,8 +1856,8 @@ export class WorldRenderer {
     ctx.strokeRect(
       mx + Math.max(0, this.camX) * sx,
       my + Math.max(0, this.camY) * sy,
-      Math.min(WORLD_W, viewW) * sx,
-      Math.min(WORLD_H, viewH) * sy
+      Math.min(mapW, viewW) * sx,
+      Math.min(mapH, viewH) * sy
     );
 
     // Crisp white directional player arrow
@@ -1503,30 +1883,15 @@ export class WorldRenderer {
     ctx.restore();
   }
 
-  /** The terrain painting itself, shrunk, with roads, river and bridges drawn in. */
-  _getMinimapArt() {
-    if (this._minimapArt) return this._minimapArt;
+  _getMinimapArt(map) {
+    if (this._minimapArt && this._minimapArt.mapId === map.id) return this._minimapArt.cv;
+    const mapW = map.width || 1800;
+    const mapH = map.height || 1300;
     const k = 0.2;
-    const cv = makeCanvas(WORLD_W * k, WORLD_H * k);
+    const cv = makeCanvas(mapW * k, mapH * k);
     const c = cv.getContext('2d');
-    c.imageSmoothingQuality = 'high';
-    const f = terrainField().canvas;
-    c.drawImage(f, 0, 0, f.width * 5 * k, f.height * 5 * k);
-    c.scale(k, k);
-    c.fillStyle = '#d9b681';
-    for (const p of PROPS) if (p.type === 'road') c.fillRect(p.x - 4, p.y - 4, p.w + 8, p.h + 8);
-    c.fillStyle = '#3fa4dc';
-    c.fillRect(RIVER.x - 6, 0, RIVER.w + 12, WORLD_H);
-    c.fillStyle = '#a8713f';
-    for (const p of PROPS) if (p.type === 'bridge') c.fillRect(p.x, p.y, p.w, p.h);
-    c.fillStyle = '#ff6a2a';
-    for (const p of PROPS) if (p.type === 'lava_pool') { c.beginPath(); c.arc(p.x, p.y, p.r, 0, TAU); c.fill(); }
-    c.fillStyle = '#d6c19b';
-    c.beginPath(); c.arc(TOWN.x, TOWN.y, TOWN.radius, 0, TAU); c.fill();
-    c.strokeStyle = '#5e544c';
-    c.lineWidth = 22;
-    c.stroke();
-    this._minimapArt = cv;
+    drawTerrainMinimap(c, cv.width, cv.height, map);
+    this._minimapArt = { mapId: map.id, cv };
     return cv;
   }
 

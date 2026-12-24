@@ -3,7 +3,7 @@ import { ELEMENTS } from './data/elements.js';
 import { MATERIALS } from './data/items.js';
 import { QUESTS } from './data/quests.js';
 import { SKILLS } from './data/skills.js';
-import { BRONZE_CACHES, CHESTS, ENEMY_SQUADS, MATERIAL_NODES, PROPS, TOWN, WORLD_H, WORLD_W } from './data/world.js';
+import { getMap } from './data/world.js';
 import { BattleEngine } from './engine/battle.js';
 import { BattleRenderer } from './engine/battleRenderer.js';
 import { sfx } from './engine/sfx.js';
@@ -11,9 +11,15 @@ import { renderCharacterAvatarDataUrl } from './engine/sprites.js';
 import {
   addEquipmentToInventory,
   computeGlobalBonuses,
+  getActivePartyIds,
+  getHighestUnlockedMapIndex,
+  getMapExploration,
+  getPartyAvgLevel,
   getQuestProgress,
+  isMapStoryComplete,
   loadState,
   saveState,
+  travelToMap,
 } from './engine/state.js';
 import { WorldRenderer } from './engine/worldRenderer.js';
 import { ModalManager } from './ui/modals.js';
@@ -94,6 +100,7 @@ let animTime = 0;
 let toastTimer = 0;
 
 const encounterCooldowns = {}; // squadId -> seconds remaining
+const wardToastCooldowns = {}; // chestId -> seconds remaining
 let lastEncounterPreviewSquad = null;
 
 // === AVATAR CACHE ===
@@ -138,38 +145,67 @@ function clearAllKeys() {
   for (const k of Object.keys(keys)) keys[k] = false;
 }
 
-// === WORLD COLLISION & PATHING HELPERS ===
+// === PER-MAP COLLISION & PATHING HELPERS ===
 const PLAYER_RADIUS = 13;
-const RIVER = PROPS.find(p => p.type === 'river');
-const BRIDGES = PROPS.filter(p => p.type === 'bridge');
-const SOLID_CIRCLES = PROPS
-  .filter(p => p.type === 'rock' || p.type === 'tree' || p.type === 'pillar' || p.type === 'lava_pool')
-  .map(p => ({
-    x: p.x,
-    y: p.y,
-    type: p.type,
-    r: p.r * (p.type === 'lava_pool' ? 0.85 : 0.72),
-  }));
+let cachedMapMetaId = null;
+let cachedMapMeta = null;
+
+function getActiveMapMeta() {
+  const map = getMap(state.currentMapId);
+  if (cachedMapMeta && cachedMapMetaId === map.id) return cachedMapMeta;
+  const props = map.props || [];
+  const river = props.find(p => p.type === 'river') || null;
+  const bridges = props.filter(p => p.type === 'bridge');
+  const solidCircles = props
+    .filter(p =>
+      p.type === 'rock' ||
+      p.type === 'tree' ||
+      p.type === 'pillar' ||
+      p.type === 'lava_pool' ||
+      p.type === 'crystal' ||
+      p.type === 'wind_spire'
+    )
+    .map(p => ({
+      x: p.x,
+      y: p.y,
+      type: p.type,
+      r: (p.r || 24) * (p.type === 'lava_pool' ? 0.85 : (p.type === 'crystal' || p.type === 'wind_spire') ? 0.68 : 0.72),
+    }));
+
+  cachedMapMetaId = map.id;
+  cachedMapMeta = {
+    map,
+    width: map.width || 1800,
+    height: map.height || 1300,
+    town: map.town,
+    spawn: map.spawn || { x: map.town.x + 140, y: map.town.y },
+    river,
+    bridges,
+    solidCircles,
+  };
+  return cachedMapMeta;
+}
 
 function dist(ax, ay, bx, by) {
   return Math.hypot(ax - bx, ay - by);
 }
 
-function isOnBridge(x, y, yPad = 8) {
-  return BRIDGES.some(b => x >= b.x - 6 && x <= b.x + b.w + 6 && y >= b.y + yPad && y <= b.y + b.h - yPad);
+function isOnBridge(meta, x, y, yPad = 8) {
+  return meta.bridges.some(b => x >= b.x - 6 && x <= b.x + b.w + 6 && y >= b.y + yPad && y <= b.y + b.h - yPad);
 }
 
-function isBlockedByBoundsOrRiver(x, y) {
-  if (x < 24 || x > WORLD_W - 24 || y < 24 || y > WORLD_H - 24) return true;
-  if (RIVER && x >= RIVER.x - 10 && x <= RIVER.x + RIVER.w + 10) {
-    if (!isOnBridge(x, y, 8)) return true;
+function isBlockedByBoundsOrRiver(meta, x, y) {
+  if (x < 24 || x > meta.width - 24 || y < 24 || y > meta.height - 24) return true;
+  const r = meta.river;
+  if (r && x >= r.x - 10 && x <= r.x + r.w + 10) {
+    if (!isOnBridge(meta, x, y, 8)) return true;
   }
   return false;
 }
 
-function canStandAt(x, y) {
-  if (isBlockedByBoundsOrRiver(x, y)) return false;
-  for (const c of SOLID_CIRCLES) {
+function canStandAt(meta, x, y) {
+  if (isBlockedByBoundsOrRiver(meta, x, y)) return false;
+  for (const c of meta.solidCircles) {
     const minD = c.r + PLAYER_RADIUS;
     const dx = x - c.x;
     const dy = y - c.y;
@@ -182,22 +218,23 @@ function canStandAt(x, y) {
  * Resolves player movement with riverbank sliding + smooth circular obstacle sliding.
  */
 function resolveWorldMove(prevX, prevY, nextX, nextY) {
+  const meta = getActiveMapMeta();
   let x = prevX;
   let y = prevY;
 
-  const clampedX = Math.max(24, Math.min(WORLD_W - 24, nextX));
-  if (!isBlockedByBoundsOrRiver(clampedX, y)) {
+  const clampedX = Math.max(24, Math.min(meta.width - 24, nextX));
+  if (!isBlockedByBoundsOrRiver(meta, clampedX, y)) {
     x = clampedX;
   }
 
-  const clampedY = Math.max(24, Math.min(WORLD_H - 24, nextY));
-  if (!isBlockedByBoundsOrRiver(x, clampedY)) {
+  const clampedY = Math.max(24, Math.min(meta.height - 24, nextY));
+  if (!isBlockedByBoundsOrRiver(meta, x, clampedY)) {
     y = clampedY;
   }
 
   // Smooth circular obstacle sliding via iterative normal push-out
   for (let iter = 0; iter < 2; iter++) {
-    for (const c of SOLID_CIRCLES) {
+    for (const c of meta.solidCircles) {
       const dx = x - c.x;
       const dy = y - c.y;
       const minD = c.r + PLAYER_RADIUS;
@@ -213,24 +250,24 @@ function resolveWorldMove(prevX, prevY, nextX, nextY) {
     }
   }
 
-  x = Math.max(24, Math.min(WORLD_W - 24, x));
-  y = Math.max(24, Math.min(WORLD_H - 24, y));
+  x = Math.max(24, Math.min(meta.width - 24, x));
+  y = Math.max(24, Math.min(meta.height - 24, y));
 
-  if (isBlockedByBoundsOrRiver(x, y)) {
+  if (isBlockedByBoundsOrRiver(meta, x, y)) {
     return { x: prevX, y: prevY };
   }
   return { x, y };
 }
 
 /**
- * Builds a clean waypoint path, routing across the nearest wooden bridge when tapping across the river.
+ * Builds a clean waypoint path, routing across the nearest bridge when tapping across a river.
  */
 function buildMovePath(fromX, fromY, rawToX, rawToY) {
-  let tx = Math.max(24, Math.min(WORLD_W - 24, rawToX));
-  let ty = Math.max(24, Math.min(WORLD_H - 24, rawToY));
+  const meta = getActiveMapMeta();
+  let tx = Math.max(24, Math.min(meta.width - 24, rawToX));
+  let ty = Math.max(24, Math.min(meta.height - 24, rawToY));
 
-  // If tapped inside a solid circular obstacle, nudge destination just outside its edge
-  for (const c of SOLID_CIRCLES) {
+  for (const c of meta.solidCircles) {
     const dx = tx - c.x;
     const dy = ty - c.y;
     const minD = c.r + PLAYER_RADIUS + 4;
@@ -238,21 +275,22 @@ function buildMovePath(fromX, fromY, rawToX, rawToY) {
     if (d < minD) {
       const ux = d > 0.001 ? dx / d : (fromX >= c.x ? 1 : -1);
       const uy = d > 0.001 ? dy / d : (fromY >= c.y ? 1 : -1);
-      tx = Math.max(24, Math.min(WORLD_W - 24, c.x + ux * minD));
-      ty = Math.max(24, Math.min(WORLD_H - 24, c.y + uy * minD));
+      tx = Math.max(24, Math.min(meta.width - 24, c.x + ux * minD));
+      ty = Math.max(24, Math.min(meta.height - 24, c.y + uy * minD));
     }
   }
 
-  if (!RIVER || BRIDGES.length === 0) {
+  const river = meta.river;
+  const bridges = meta.bridges;
+  if (!river || bridges.length === 0) {
     return [{ x: tx, y: ty }];
   }
 
-  const riverMinX = RIVER.x - 10;
-  const riverMaxX = RIVER.x + RIVER.w + 10;
-  const riverMidX = RIVER.x + RIVER.w * 0.5;
+  const riverMinX = river.x - 10;
+  const riverMaxX = river.x + river.w + 10;
+  const riverMidX = river.x + river.w * 0.5;
 
-  // If tapped in unbridged water, snap target to the nearer riverbank
-  if (tx >= riverMinX && tx <= riverMaxX && !isOnBridge(tx, ty, 10)) {
+  if (tx >= riverMinX && tx <= riverMaxX && !isOnBridge(meta, tx, ty, 10)) {
     tx = tx < riverMidX ? riverMinX - 10 : riverMaxX + 10;
   }
 
@@ -261,14 +299,12 @@ function buildMovePath(fromX, fromY, rawToX, rawToY) {
   const toLeft = tx < riverMinX;
   const toRight = tx > riverMaxX;
 
-  // Crossing from one bank to the opposite bank
   if ((fromLeft && toRight) || (fromRight && toLeft)) {
-    // Check if straight line already passes cleanly through a bridge
     const dx = tx - fromX;
     if (Math.abs(dx) > 1) {
       const yAtLeft = fromY + (ty - fromY) * ((riverMinX - fromX) / dx);
       const yAtRight = fromY + (ty - fromY) * ((riverMaxX - fromX) / dx);
-      const clearStraight = BRIDGES.some(
+      const clearStraight = bridges.some(
         b => yAtLeft >= b.y + 14 && yAtLeft <= b.y + b.h - 14 && yAtRight >= b.y + 14 && yAtRight <= b.y + b.h - 14
       );
       if (clearStraight) {
@@ -276,10 +312,9 @@ function buildMovePath(fromX, fromY, rawToX, rawToY) {
       }
     }
 
-    // Pick best wooden bridge minimizing total travel distance
-    let bestBridge = BRIDGES[0];
+    let bestBridge = bridges[0];
     let bestScore = Infinity;
-    for (const b of BRIDGES) {
+    for (const b of bridges) {
       const by = b.y + b.h * 0.5;
       const entryX = fromLeft ? b.x - 14 : b.x + b.w + 14;
       const exitX = fromLeft ? b.x + b.w + 14 : b.x - 14;
@@ -302,9 +337,8 @@ function buildMovePath(fromX, fromY, rawToX, rawToY) {
     return path;
   }
 
-  // Currently standing on a bridge and tapping onto either bank -> exit bridge smoothly first
   if (!fromLeft && !fromRight && (toLeft || toRight)) {
-    const curBridge = BRIDGES.find(b => fromY >= b.y && fromY <= b.y + b.h);
+    const curBridge = bridges.find(b => fromY >= b.y && fromY <= b.y + b.h);
     if (curBridge) {
       const by = curBridge.y + curBridge.h * 0.5;
       const exitX = toLeft ? curBridge.x - 14 : curBridge.x + curBridge.w + 14;
@@ -329,18 +363,19 @@ function setSmartMoveDestination(wx, wy) {
  */
 function nudgePlayerAwayFromSquad(sq, minDist = 48) {
   if (!sq) return;
+  const meta = getActiveMapMeta();
   const dx = state.player.x - sq.x;
   const dy = state.player.y - sq.y;
   const d = Math.hypot(dx, dy);
   if (d >= minDist) return;
 
-  const baseAngle = d > 0.01 ? Math.atan2(dy, dx) : Math.PI; // default nudge toward Hearthhaven (left)
+  const baseAngle = d > 0.01 ? Math.atan2(dy, dx) : Math.PI;
   const offsets = [0, 0.5, -0.5, 1.0, -1.0, 1.6, -1.6, Math.PI];
   for (const off of offsets) {
     const a = baseAngle + off;
-    const nx = Math.max(24, Math.min(WORLD_W - 24, sq.x + Math.cos(a) * minDist));
-    const ny = Math.max(24, Math.min(WORLD_H - 24, sq.y + Math.sin(a) * minDist));
-    if (canStandAt(nx, ny)) {
+    const nx = Math.max(24, Math.min(meta.width - 24, sq.x + Math.cos(a) * minDist));
+    const ny = Math.max(24, Math.min(meta.height - 24, sq.y + Math.sin(a) * minDist));
+    if (canStandAt(meta, nx, ny)) {
       state.player.x = nx;
       state.player.y = ny;
       return;
@@ -363,6 +398,62 @@ function openEncounterForSquad(sq, fromBump = false) {
   });
 }
 
+function handleTravelMap(mapId) {
+  const res = travelToMap(state, mapId);
+  if (!res.ok) {
+    showToast(res.reason || 'Cannot travel to this map yet.', '#f59e0b');
+    return false;
+  }
+  clearMovementState();
+  clearAllKeys();
+  cachedMapMetaId = null;
+  cachedMapMeta = null;
+  nearbyAction = null;
+  lastNearbyKey = '';
+  lastBiomeId = '';
+  lastEncounterPreviewSquad = null;
+  for (const k of Object.keys(encounterCooldowns)) delete encounterCooldowns[k];
+  for (const k of Object.keys(wardToastCooldowns)) delete wardToastCooldowns[k];
+  worldRenderer.camInitialized = false;
+  modals.close();
+  showToast(`Traveled to M${res.map.index} · ${res.map.name}!`, '#38bdf8');
+  renderTopBar();
+  renderWorldControls();
+  return true;
+}
+
+function handleReplaceState(newState) {
+  if (!newState || typeof newState !== 'object') return;
+  if (summaryTimeoutId) {
+    clearTimeout(summaryTimeoutId);
+    summaryTimeoutId = null;
+  }
+  state = newState;
+  saveState(state);
+  clearMovementState();
+  clearAllKeys();
+  cachedMapMetaId = null;
+  cachedMapMeta = null;
+  nearbyAction = null;
+  lastNearbyKey = '';
+  lastBiomeId = '';
+  lastEncounterPreviewSquad = null;
+  for (const k of Object.keys(encounterCooldowns)) delete encounterCooldowns[k];
+  for (const k of Object.keys(wardToastCooldowns)) delete wardToastCooldowns[k];
+  if (mode === 'battle') {
+    mode = 'world';
+    battle = null;
+    battleRenderer.hoveredUid = null;
+    battleRenderer.previewUid = null;
+    battleHud.classList.add('hidden');
+    worldControls.classList.remove('hidden');
+  }
+  worldRenderer._activeMapId = null;
+  worldRenderer.camInitialized = false;
+  renderTopBar();
+  renderWorldControls();
+}
+
 const modals = new ModalManager(
   modalRoot,
   () => state,
@@ -376,7 +467,11 @@ const modals = new ModalManager(
     renderTopBar();
     renderWorldControls();
   },
-  showToast
+  showToast,
+  {
+    onTravelMap: handleTravelMap,
+    onReplaceState: handleReplaceState,
+  }
 );
 
 function toggleAutoBattle() {
@@ -459,8 +554,10 @@ function startBattle(squadDef) {
       if (mode !== 'battle' || battle !== currentBattle) return;
       modals.openBattleSummary(summary, () => {
         if (!summary.won) {
-          state.player.x = TOWN.gateX + 45;
-          state.player.y = TOWN.gateY;
+          const meta = getActiveMapMeta();
+          state.player.x = meta.spawn.x;
+          state.player.y = meta.spawn.y;
+          state.player.facing = meta.spawn.x > meta.town.x ? -1 : 1;
           saveState(state);
         }
         mode = 'world';
@@ -487,38 +584,70 @@ function startBattle(squadDef) {
 }
 
 function openTownWithFastTravel() {
+  const meta = getActiveMapMeta();
   const readyQ = countReadyQuests();
-  if (dist(state.player.x, state.player.y, TOWN.x, TOWN.y) > TOWN.radius + 90) {
-    state.player.x = TOWN.gateX + 40;
-    state.player.y = TOWN.gateY;
+  if (dist(state.player.x, state.player.y, meta.town.x, meta.town.y) > meta.town.radius + 90) {
+    state.player.x = meta.spawn.x;
+    state.player.y = meta.spawn.y;
+    state.player.facing = meta.spawn.x > meta.town.x ? -1 : 1;
     clearMovementState();
     saveState(state);
-    showToast('Fast-traveled to Hearthhaven Town!', '#38bdf8');
+    showToast(`Fast-traveled to ${meta.town.name}!`, '#38bdf8');
     renderTopBar();
   }
   modals.openTown(readyQ > 0 ? 'quests' : 'inn');
 }
 
-// === TOP BAR & WORLD CONTROLS ===
+// === BADGE COUNTS, TOP BAR & WORLD CONTROLS ===
+
+function countUnclaimedExplorations() {
+  let n = 0;
+  for (const mapId of state.unlockedMaps || ['map_1']) {
+    const exp = getMapExploration(state, mapId);
+    if (exp.complete && !exp.claimed) n += 1;
+  }
+  return n;
+}
+
+function countReadyBounties() {
+  return (state.bounties || []).filter(b => (b.progress || 0) >= b.target).length;
+}
+
 function countReadyQuests() {
-  return QUESTS.filter(q => getQuestProgress(state, q).ready).length;
+  const readyStoryOrSide = QUESTS.filter(q => getQuestProgress(state, q).ready).length;
+  return readyStoryOrSide + countReadyBounties() + countUnclaimedExplorations();
+}
+
+function countAtlasAlerts() {
+  const map = getMap(state.currentMapId);
+  const unclaimed = countUnclaimedExplorations();
+  const highestIdx = getHighestUnlockedMapIndex(state);
+  const nextReadyToVisit = isMapStoryComplete(state, map.id) && highestIdx > map.index ? 1 : 0;
+  return unclaimed + nextReadyToVisit;
+}
+
+function checkExplorationCompletionToast(map) {
+  const exp = getMapExploration(state, map.id);
+  if (exp.complete && !exp.claimed) {
+    showToast(`100% ${map.name} Explored! Claim your bonus in the Atlas!`, '#facc15');
+  }
 }
 
 function renderTopBar() {
-  const biome = worldRenderer.getBiomeAt(state.player.x, state.player.y);
+  const map = getMap(state.currentMapId);
+  const biome = worldRenderer.getBiomeAt(state.player.x, state.player.y, map);
   lastBiomeId = biome.id;
   const readyQ = countReadyQuests();
+  const atlasAlerts = countAtlasAlerts();
   const g = computeGlobalBonuses(state);
-  const activeParty = [...state.party.front, ...state.party.back];
-  const avgLv = Math.round(activeParty.reduce((s, id) => s + state.roster[id].level, 0) / Math.max(1, activeParty.length));
+  const avgLv = getPartyAvgLevel(state);
   const battleActive = mode === 'battle' && battle && battle.phase !== 'victory' && battle.phase !== 'defeat';
 
   hudTop.innerHTML = `
     <div class="top-left">
       <span class="brand">Aetherbound</span>
-      <span class="zone-pill">${mode === 'battle' ? (battle?.squadDef.name || 'Battle') : biome.name}</span>
-      <span class="wallet-pill" title="Non-transferable currencies · Bronze: Map &amp; Battles · Silver: Battles · Gold: Quests &amp; Bosses">
-        <span class="cur-val cur-bronze"><span class="cur-dot"></span>${state.bronze || 0}B</span>
+      <span class="zone-pill">${mode === 'battle' ? (battle?.squadDef.name || 'Battle') : `M${map.index} · ${map.name}`}</span>
+      <span class="wallet-pill" title="Silver: Battles, Caches &amp; Gear · Gold: Quests, Bounties, Guardians &amp; Bosses">
         <span class="cur-val cur-silver"><span class="cur-dot"></span>${state.silver || 0}S</span>
         <span class="cur-val cur-gold"><span class="cur-dot"></span>${state.gold || 0}G</span>
       </span>
@@ -527,14 +656,15 @@ function renderTopBar() {
     <div class="top-right">
       ${mode === 'world' ? `
         <button class="nav-btn" id="btnSquad" title="Squad &amp; Builds (P)">Squad</button>
-        <button class="nav-btn ${readyQ > 0 ? 'is-active' : ''}" id="btnTown" title="Town &amp; Quests (T)">Town${readyQ > 0 ? ` (${readyQ})` : ''}</button>
-        <button class="nav-btn" id="btnGlobals" title="Global Bonuses (G)">Globals (${g.sources.length})</button>
+        <button class="nav-btn ${readyQ > 0 ? 'is-active' : ''}" id="btnTown" title="Town, Quests &amp; Bounties (T)">Town${readyQ > 0 ? ` (${readyQ})` : ''}</button>
+        <button class="nav-btn ${atlasAlerts > 0 ? 'is-active' : ''}" id="btnAtlas" title="World Atlas (M)">Atlas${atlasAlerts > 0 ? ` (${atlasAlerts})` : ''}</button>
+        <button class="nav-btn" id="btnGlobals" title="Global Bonuses &amp; Resonance (G)">Globals (${g.sources.length})</button>
       ` : `
         <button class="nav-btn ${autoBattle ? 'is-active' : ''}" id="btnAuto" title="Auto-Battle (A)" ${battleActive ? '' : 'disabled'}>Auto</button>
         <button class="nav-btn ${battleSpeed > 1 ? 'is-active' : ''}" id="btnSpeed" title="Battle Speed (S)">${battleSpeed}×</button>
         <button class="nav-btn" id="btnRetreat" ${battleActive ? '' : 'disabled'}>Retreat</button>
       `}
-      <button class="nav-btn" id="btnGuide" title="Guide (?)">?</button>
+      <button class="nav-btn" id="btnGuide" title="Guide &amp; Save (?)">?</button>
       <button class="nav-btn" id="btnMute" title="${sfx.muted ? 'Unmute Audio' : 'Mute Audio'}" aria-label="${sfx.muted ? 'Unmute Audio' : 'Mute Audio'}">${sfx.muted
         ? '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="display:block"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="22" y1="9" x2="16" y2="15"/><line x1="16" y1="9" x2="22" y2="15"/></svg>'
         : '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="display:block"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>'}</button>
@@ -547,6 +677,7 @@ function renderTopBar() {
   };
   bind('btnSquad', () => modals.openSquad());
   bind('btnTown', () => openTownWithFastTravel());
+  bind('btnAtlas', () => modals.openAtlas());
   bind('btnGlobals', () => modals.openGlobals());
   bind('btnAuto', () => toggleAutoBattle());
   bind('btnSpeed', () => toggleBattleSpeed());
@@ -561,6 +692,7 @@ function renderTopBar() {
       clearTimeout(summaryTimeoutId);
       summaryTimeoutId = null;
     }
+    const meta = getActiveMapMeta();
     mode = 'world';
     battle = null;
     battleRenderer.hoveredUid = null;
@@ -570,24 +702,26 @@ function renderTopBar() {
     lastAutoTurnKey = '';
     lastSmartSelectTurnKey = '';
     clearMovementState();
-    state.player.x = TOWN.gateX + 45;
-    state.player.y = TOWN.gateY;
+    state.player.x = meta.spawn.x;
+    state.player.y = meta.spawn.y;
+    state.player.facing = meta.spawn.x > meta.town.x ? -1 : 1;
     battleHud.classList.add('hidden');
     worldControls.classList.remove('hidden');
-    showToast('Retreated to Hearthhaven Town.', '#f59e0b');
+    showToast(`Retreated to ${meta.town.name}.`, '#f59e0b');
     renderTopBar();
     renderWorldControls();
   });
 }
 
 function renderWorldControls() {
-  const activeIds = [...state.party.front, ...state.party.back];
+  const activeIds = getActivePartyIds(state);
   worldControls.innerHTML = `
     <div class="world-strip">
       <div class="squad-mini-row">
         ${activeIds.map(id => {
           const def = CHAR_BY_ID[id];
           const inst = state.roster[id];
+          if (!def || !inst) return '';
           const el = ELEMENTS[def.element] || ELEMENTS.aether;
           const isFront = state.party.front.includes(id);
           const hpRatio = Math.max(0, Math.min(1, inst.hpPct ?? 1));
@@ -617,7 +751,7 @@ function renderWorldControls() {
       <div class="world-action-slot">
         ${nearbyAction
           ? `<button class="btn-primary" id="btnContextAction">${nearbyAction.label}</button>`
-          : `<span class="xs muted">Tap map or use WASD to explore · P Squad · T Town · G Globals</span>`}
+          : `<span class="xs muted">Tap map or WASD · P Squad · T Town · M Atlas · G Globals</span>`}
       </div>
     </div>
   `;
@@ -778,7 +912,7 @@ function renderBattleHud() {
             : `<span class="avatar-thumb avatar-sm" style="display:inline-flex;align-items:center;justify-content:center;background:${actorEl.bg};border-color:${actorEl.color};color:${actorEl.color};font-weight:800;font-size:12px">${actor.name[0]}</span>`}
           <strong>${actor.name}</strong>
           <span class="el-badge" style="background:${actorEl.bg};color:${actorEl.color};border-color:${actorEl.color}55">${actorEl.name}</span>
-          <span class="xs muted">${actor.side === 'ally' ? `Lv.${actor.level} · T${actor.tier} · ${actor.row === 'front' ? 'Front' : 'Back'}` : (actor.isBoss ? 'Boss' : 'Enemy')}</span>
+          <span class="xs muted">${actor.side === 'ally' ? `Lv.${actor.level} · T${actor.tier} · ${actor.row === 'front' ? 'Front' : 'Back'}` : (actor.isBoss ? 'Boss' : actor.isGuardian ? 'Guardian' : 'Enemy')}</span>
         ` : ''}
       </div>
       <div class="bhud-right">
@@ -810,7 +944,6 @@ function renderBattleHud() {
         sfx.tap();
         return;
       }
-      // Clicking an already-selected Self/AoE skill card casts immediately
       if (battle.selectedSkillId === sid && isAutoCastSkill(sk)) {
         executeManualSkill(sid, curActor);
       } else {
@@ -841,10 +974,18 @@ function renderBattleHud() {
 // === WORLD UPDATE ===
 let lastNearbyKey = '';
 function updateWorld(dt) {
-  // Tick per-squad encounter cooldowns
+  const meta = getActiveMapMeta();
+  const map = meta.map;
+  const town = meta.town;
+
+  // Tick encounter & ward toast cooldowns
   for (const id of Object.keys(encounterCooldowns)) {
     encounterCooldowns[id] -= dt;
     if (encounterCooldowns[id] <= 0) delete encounterCooldowns[id];
+  }
+  for (const id of Object.keys(wardToastCooldowns)) {
+    wardToastCooldowns[id] -= dt;
+    if (wardToastCooldowns[id] <= 0) delete wardToastCooldowns[id];
   }
 
   if (modals.isOpen()) {
@@ -879,7 +1020,6 @@ function updateWorld(dt) {
     targetVx = (inputX / len) * speed;
     targetVy = (inputY / len) * speed;
   } else if (isPointerDragging && dragMoved) {
-    // Live click/touch-and-drag steering
     moveTarget = null;
     moveQueue = [];
     pendingWorldInteract = null;
@@ -926,7 +1066,6 @@ function updateWorld(dt) {
     }
   }
 
-  // Smooth exponential acceleration & deceleration
   const hasTargetVel = targetVx !== 0 || targetVy !== 0;
   const smoothRate = hasTargetVel ? 16 : 18;
   const alpha = 1 - Math.exp(-smoothRate * dt);
@@ -951,7 +1090,6 @@ function updateWorld(dt) {
   const movedDist = Math.hypot(state.player.x - prevX, state.player.y - prevY);
   const actualSpeed = dt > 0 ? movedDist / dt : 0;
 
-  // Stuck detection while auto-walking
   if (isAutoWalking && moveTarget) {
     if (movedDist < speed * dt * 0.16) {
       blockedTimer += dt;
@@ -968,7 +1106,6 @@ function updateWorld(dt) {
     blockedTimer = 0;
   }
 
-  // Walk cycle phase & subtle footsteps
   const isMoving = actualSpeed > 16;
   if (isMoving) {
     walkPhase += dt * (actualSpeed / 22);
@@ -981,49 +1118,66 @@ function updateWorld(dt) {
     stepAccum = 0.22;
   }
 
-  // Update biome label in top bar smoothly when crossing zones
-  const curBiome = worldRenderer.getBiomeAt(state.player.x, state.player.y);
+  const curBiome = worldRenderer.getBiomeAt(state.player.x, state.player.y, map);
   if (curBiome.id !== lastBiomeId) {
     renderTopBar();
   }
 
-  // Auto-gather Material Nodes immediately on contact
-  for (const node of MATERIAL_NODES) {
-    if (state.gatheredNodes[node.id]) continue;
+  // Permanent one-time Material Nodes
+  for (const node of map.materialNodes || []) {
+    if (state.collectedNodes?.[node.id]) continue;
     if (dist(state.player.x, state.player.y, node.x, node.y) < 38) {
       const qty = Math.max(1, Math.round(node.qty * (1 + (g.dropPct || 0))));
-      state.gatheredNodes[node.id] = true;
+      if (!state.collectedNodes) state.collectedNodes = {};
+      state.collectedNodes[node.id] = true;
       state.materials[node.mat] = (state.materials[node.mat] || 0) + qty;
-      state.totalNodesGathered = (state.totalNodesGathered || 0) + 1;
+      if (!state.stats) state.stats = { battlesWon: 0, reactionsTriggered: 0, nodesGathered: 0, flawlessWins: 0, bossesDefeated: 0 };
+      state.stats.nodesGathered = (state.stats.nodesGathered || 0) + 1;
       saveState(state);
       sfx.pickup();
-      showToast(`Gathered +${qty} ${MATERIALS[node.mat].name}!`, MATERIALS[node.mat].color);
+      const matDef = MATERIALS[node.mat];
+      showToast(`Gathered +${qty} ${matDef?.name || node.mat}!`, matDef?.color || '#38bdf8');
+      checkExplorationCompletionToast(map);
       renderTopBar();
       renderWorldControls();
     }
   }
 
-  // Auto-collect Bronze Coin Caches immediately on contact
-  for (const cache of BRONZE_CACHES) {
-    if (state.collectedBronze?.[cache.id]) continue;
+  // Permanent one-time Silver Caches
+  for (const cache of map.silverCaches || []) {
+    if (state.collectedSilver?.[cache.id]) continue;
     if (dist(state.player.x, state.player.y, cache.x, cache.y) < 36) {
       const amt = Math.max(1, Math.round(cache.amount * (1 + (g.dropPct || 0))));
-      if (!state.collectedBronze) state.collectedBronze = {};
-      state.collectedBronze[cache.id] = true;
-      state.bronze = (state.bronze || 0) + amt;
+      if (!state.collectedSilver) state.collectedSilver = {};
+      state.collectedSilver[cache.id] = true;
+      state.silver = (state.silver || 0) + amt;
       saveState(state);
       sfx.pickup();
-      showToast(`Collected +${amt} Bronze!`, '#d98a54');
+      showToast(`Collected +${amt} Silver!`, '#cbd5e1');
+      checkExplorationCompletionToast(map);
       renderTopBar();
     }
   }
 
-  // Auto-open Treasure Chests immediately on contact
-  for (const ch of CHESTS) {
-    if (state.openedChests[ch.id]) continue;
+  // Permanent one-time Treasure Chests (respecting Guardian wards via firstClearedEnemies!)
+  for (const ch of map.chests || []) {
+    if (state.openedChests?.[ch.id]) continue;
     if (dist(state.player.x, state.player.y, ch.x, ch.y) < 42) {
+      if (ch.guardedBy && !state.firstClearedEnemies?.[ch.guardedBy]) {
+        if (!(wardToastCooldowns[ch.id] > 0)) {
+          wardToastCooldowns[ch.id] = 2.6;
+          const guardSq = (map.enemySquads || []).find(s => s.id === ch.guardedBy);
+          sfx.tap();
+          showToast(
+            `Warded by ${guardSq?.name || 'the Guardian'} — defeat the Guardian to unlock this chest!`,
+            '#c084fc'
+          );
+        }
+        continue;
+      }
+
+      if (!state.openedChests) state.openedChests = {};
       state.openedChests[ch.id] = true;
-      if (ch.bronze) state.bronze = (state.bronze || 0) + ch.bronze;
       if (ch.silver) state.silver = (state.silver || 0) + ch.silver;
       if (ch.gold) state.gold = (state.gold || 0) + ch.gold;
       if (ch.equip) addEquipmentToInventory(state, ch.equip);
@@ -1036,15 +1190,16 @@ function updateWorld(dt) {
       saveState(state);
       sfx.rankUp();
       showToast(`${ch.label}: ${ch.desc}`, '#facc15');
+      checkExplorationCompletionToast(map);
       renderTopBar();
       renderWorldControls();
     }
   }
 
-  // Trigger pending tap-to-walk destination interaction on arrival
+  // Pending tap-to-walk destination interaction on arrival
   if (pendingWorldInteract) {
     if (pendingWorldInteract.type === 'town') {
-      if (dist(state.player.x, state.player.y, TOWN.x, TOWN.y) < TOWN.radius + 45) {
+      if (dist(state.player.x, state.player.y, town.x, town.y) < town.radius + 45) {
         clearMovementState();
         sfx.tap();
         modals.openTown(countReadyQuests() > 0 ? 'quests' : 'inn');
@@ -1052,7 +1207,7 @@ function updateWorld(dt) {
       }
     } else if (pendingWorldInteract.type === 'enemy') {
       const sq = pendingWorldInteract.ref;
-      if (!sq || state.cooldownEnemies[sq.id]) {
+      if (!sq || state.defeatedEnemies?.[sq.id]) {
         pendingWorldInteract = null;
       } else if (dist(state.player.x, state.player.y, sq.x, sq.y) < 76) {
         pendingWorldInteract = null;
@@ -1062,13 +1217,13 @@ function updateWorld(dt) {
     }
   }
 
-  // Check proximity to Town or visible Enemy Squads
+  // Check proximity to Town or active Enemy Squads
   let found = null;
-  if (dist(state.player.x, state.player.y, TOWN.x, TOWN.y) < TOWN.radius + 28) {
-    found = { type: 'town', ref: TOWN, label: 'Enter Hearthhaven Town [Space]' };
+  if (dist(state.player.x, state.player.y, town.x, town.y) < town.radius + 28) {
+    found = { type: 'town', ref: town, label: `Enter ${town.name} [Space]` };
   } else {
-    for (const sq of ENEMY_SQUADS) {
-      if (state.cooldownEnemies[sq.id]) continue;
+    for (const sq of map.enemySquads || []) {
+      if (state.defeatedEnemies?.[sq.id]) continue;
       const d = dist(state.player.x, state.player.y, sq.x, sq.y);
       if (d < 36 && !(encounterCooldowns[sq.id] > 0)) {
         openEncounterForSquad(sq, true);
@@ -1107,24 +1262,27 @@ function handleCanvasTap(e) {
   const { cx, cy, w, h } = getCanvasLocalCoords(e);
 
   if (mode === 'world') {
+    const meta = getActiveMapMeta();
+    const map = meta.map;
+    const town = meta.town;
     const wp = worldRenderer.screenToWorld(cx, cy, w, h);
 
-    // Tap on Town: open immediately if nearby, otherwise walk straight to gate and enter
-    if (dist(wp.x, wp.y, TOWN.x, TOWN.y) < TOWN.radius + 16) {
-      if (dist(state.player.x, state.player.y, TOWN.x, TOWN.y) < TOWN.radius + 95) {
+    // Tap on Town
+    if (dist(wp.x, wp.y, town.x, town.y) < town.radius + 16) {
+      if (dist(state.player.x, state.player.y, town.x, town.y) < town.radius + 95) {
         sfx.tap();
         clearMovementState();
         modals.openTown(countReadyQuests() > 0 ? 'quests' : 'inn');
         return;
       }
       pendingWorldInteract = { type: 'town' };
-      setSmartMoveDestination(TOWN.gateX + 24, TOWN.gateY);
+      setSmartMoveDestination(meta.spawn.x, meta.spawn.y);
       return;
     }
 
-    // Tap on an enemy squad: open immediately if nearby, otherwise walk directly to engage
-    for (const sq of ENEMY_SQUADS) {
-      if (state.cooldownEnemies[sq.id]) continue;
+    // Tap on an active enemy squad
+    for (const sq of map.enemySquads || []) {
+      if (state.defeatedEnemies?.[sq.id]) continue;
       if (dist(wp.x, wp.y, sq.x, sq.y) < 52) {
         if (dist(state.player.x, state.player.y, sq.x, sq.y) < 140) {
           sfx.tap();
@@ -1137,28 +1295,28 @@ function handleCanvasTap(e) {
       }
     }
 
-    // Tap on an ungathered material node or unopened chest: walk straight onto it for 0-click pickup
+    // Tap on an uncollected node, silver cache, or unopened chest: snap straight onto it
     let destX = wp.x;
     let destY = wp.y;
     pendingWorldInteract = null;
-    for (const node of MATERIAL_NODES) {
-      if (state.gatheredNodes[node.id]) continue;
+    for (const node of map.materialNodes || []) {
+      if (state.collectedNodes?.[node.id]) continue;
       if (dist(wp.x, wp.y, node.x, node.y) < 38) {
         destX = node.x;
         destY = node.y;
         break;
       }
     }
-    for (const cache of BRONZE_CACHES) {
-      if (state.collectedBronze?.[cache.id]) continue;
+    for (const cache of map.silverCaches || []) {
+      if (state.collectedSilver?.[cache.id]) continue;
       if (dist(wp.x, wp.y, cache.x, cache.y) < 36) {
         destX = cache.x;
         destY = cache.y;
         break;
       }
     }
-    for (const ch of CHESTS) {
-      if (state.openedChests[ch.id]) continue;
+    for (const ch of map.chests || []) {
+      if (state.openedChests?.[ch.id]) continue;
       if (dist(wp.x, wp.y, ch.x, ch.y) < 42) {
         destX = ch.x;
         destY = ch.y;
@@ -1166,7 +1324,6 @@ function handleCanvasTap(e) {
       }
     }
 
-    // Begin press-and-drag steering & redirect smart tap-to-move smoothly with zero velocity reset
     isPointerDragging = true;
     activePointerId = e.pointerId;
     dragStartScreenX = cx;
@@ -1190,7 +1347,6 @@ function handleCanvasTap(e) {
       return;
     }
 
-    // Single-tap immediate casting on BOTH desktop and touch/mobile!
     const uid = battleRenderer.hitTest(cx, cy);
     if (!uid) return;
 
@@ -1280,7 +1436,6 @@ window.addEventListener('keydown', (e) => {
 
   if (modals.isOpen()) return;
 
-  // Global guide shortcut (?)
   if (e.key === '?') {
     e.preventDefault();
     sfx.tap();
@@ -1302,6 +1457,12 @@ window.addEventListener('keydown', (e) => {
       openTownWithFastTravel();
       return;
     }
+    if (low === 'm') {
+      e.preventDefault();
+      sfx.tap();
+      modals.openAtlas();
+      return;
+    }
     if (low === 'g') {
       e.preventDefault();
       sfx.tap();
@@ -1317,7 +1478,6 @@ window.addEventListener('keydown', (e) => {
   } else if (mode === 'battle' && battle) {
     const low = e.key.toLowerCase();
 
-    // Auto-Battle (A) & Speed Toggle (S) work anytime during an active battle
     if (low === 'a') {
       e.preventDefault();
       sfx.tap();
@@ -1335,7 +1495,6 @@ window.addEventListener('keydown', (e) => {
     const actor = battle.activeUnit;
     if (!actor || actor.side !== 'ally') return;
 
-    // 1-4 skill shortcuts; pressing same number again casts AoE/self immediately!
     const idx = Number(e.key) - 1;
     if (e.key >= '1' && e.key <= '4' && idx >= 0 && idx < actor.skills.length) {
       e.preventDefault();
@@ -1354,7 +1513,6 @@ window.addEventListener('keydown', (e) => {
       return;
     }
 
-    // Space / Enter / E casts AoE/self skill or triggers fallback Focus Surge
     if (e.key === ' ' || e.key === 'Enter' || low === 'e') {
       const affordable = actor.skills.filter(sid => canActorUseSkill(actor, sid));
       if (affordable.length === 0) {
@@ -1407,7 +1565,9 @@ function frame(now) {
   if (mode === 'world') {
     const moveMeta = updateWorld(dt);
     const displayTarget = moveQueue.length ? moveQueue[moveQueue.length - 1] : moveTarget;
-    worldRenderer.render(ctx, state, cw, ch, animTime, displayTarget, nearbyAction?.label || null, moveMeta);
+    const hasContextBtn = !!(!worldControls.classList.contains('hidden') && document.getElementById('btnContextAction'));
+    const canvasPrompt = (modals.isOpen() || hasContextBtn) ? null : (nearbyAction?.label || null);
+    worldRenderer.render(ctx, state, cw, ch, animTime, displayTarget, canvasPrompt, moveMeta);
   } else if (mode === 'battle' && battle) {
     battle.speedMult = battleSpeed;
     battle.update(dt);

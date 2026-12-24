@@ -51,17 +51,17 @@ function classifyEnemy(unit) {
     };
   }
   if (/juggernaut/.test(n)) return { kind: 'golem', isMagma: true, hasHorns: true };
-  if (/reaver/.test(n)) return { kind: 'knight' };
-  if (/assassin/.test(n)) return { kind: 'spirit', isWraith: true };
-  if (/fox|hound|wolf|stalker|beast/.test(n)) {
+  if (/reaver|corsair|raider|duelist|vanguard/.test(n)) return { kind: 'knight' };
+  if (/assassin|shade|phantom|wraith/.test(n)) return { kind: 'spirit', isWraith: true };
+  if (/fox|hound|wolf|stalker|beast|crawler|crab|serpent|drake|hydra|leviathan|beetle|boar/.test(n)) {
     return {
       kind: 'beast',
       isFox: n.includes('fox'),
-      isHound: n.includes('hound') || n.includes('wolf'),
+      isHound: n.includes('hound') || n.includes('wolf') || n.includes('stalker'),
       isPrism: n.includes('prism') || unit.element === 'prism',
     };
   }
-  if (/imp|sprite|harpy|harrier|skywing|wisp|scout/.test(n)) {
+  if (/imp|sprite|harpy|harrier|skywing|wisp|scout|gale|zephyr/.test(n)) {
     return {
       kind: 'spirit',
       isBird: /harrier|skywing|harpy/.test(n),
@@ -70,21 +70,21 @@ function classifyEnemy(unit) {
       isDust: n.includes('dust'),
     };
   }
-  if (/golem|colossus|hulk|wall|craghorn|bruiser|titan|bulwark|bastion|guard|sentinel/.test(n)) {
+  if (/golem|colossus|hulk|wall|craghorn|bruiser|titan|bulwark|bastion|guard|sentinel|guardian|fortress/.test(n)) {
     return {
       kind: 'golem',
       hasMoss: n.includes('moss'),
-      hasHorns: n.includes('craghorn') || n.includes('titan') || n.includes('bulwark'),
-      isMonolith: n.includes('obsidian') || n.includes('aether') || n.includes('wall') || n.includes('bastion') || n.includes('sentinel'),
+      hasHorns: n.includes('craghorn') || n.includes('titan') || n.includes('bulwark') || n.includes('guardian'),
+      isMonolith: n.includes('obsidian') || n.includes('aether') || n.includes('wall') || n.includes('bastion') || n.includes('sentinel') || n.includes('fortress'),
     };
   }
-  if (/knight|lancer/.test(n)) {
+  if (/knight|lancer|blade|striker/.test(n)) {
     return {
       kind: 'knight',
       isLancer: n.includes('lancer'),
     };
   }
-  if (/weaver|acolyte|mender|adept|caller|herald|slinger|priest|oracle|scribe|chanter|arcanist|sage|archon|sovereign|warden/.test(n)) {
+  if (/weaver|acolyte|mender|adept|caller|herald|slinger|priest|oracle|scribe|chanter|arcanist|sage|archon|sovereign|warden|binder|mystic/.test(n)) {
     return {
       kind: 'archon',
       isGrand: /archon|sovereign|oracle|sage|warden/.test(n),
@@ -101,9 +101,10 @@ function classifyEnemy(unit) {
 
 function resolveHeroKey(unit) {
   if (unit.charId && HERO_ART[unit.charId]) return unit.charId;
+  if (unit.id && HERO_ART[unit.id]) return unit.id;
   const key = (unit.name || '').toLowerCase().trim();
   if (HERO_ART[key]) return key;
-  return SHAPE_DEFAULT_HERO[unit.shape] || 'nori';
+  return SHAPE_DEFAULT_HERO[unit.shape] || 'lyra';
 }
 
 // ---------------------------------------------------------------------------
@@ -545,6 +546,13 @@ const HERO_FRAME = {
   pyra: { cx: 0, cy: -17, span: 37 },
   zeph: { cy: -16.5, span: 36 },
   nori: { cx: 2, cy: -17, span: 37 },
+  veyra: { cx: 1.8, cy: -17.5, span: 38 },
+  kestrel: { cx: 1.2, cy: -16.8, span: 36 },
+  doran: { cx: 1.4, cy: -17.5, span: 40 },
+  corvus: { cx: 1.6, cy: -18, span: 39 },
+  ashara: { cx: 1.2, cy: -16.8, span: 36 },
+  zephyra: { cx: 1.4, cy: -16.5, span: 37 },
+  nyx: { cx: 1.2, cy: -17.5, span: 39 },
 };
 
 export function renderCharacterAvatarCanvas(charDef, tier = 1, size = 48, opts = {}) {
@@ -666,3 +674,8 @@ export function renderCharacterAvatarDataUrl(charDef, tier = 1, size = 64, opts 
   avatarDataUrlCache.set(meta.key, url);
   return url;
 }
+
+export const HERO_IDS = Object.keys(HERO_ART);
+export const drawCharacterSprite = drawCharacterBody;
+export const renderAvatar = renderCharacterAvatarCanvas;
+
