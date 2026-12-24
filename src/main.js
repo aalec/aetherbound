@@ -3,7 +3,7 @@ import { ELEMENTS } from './data/elements.js';
 import { MATERIALS } from './data/items.js';
 import { QUESTS } from './data/quests.js';
 import { SKILLS } from './data/skills.js';
-import { CHESTS, ENEMY_SQUADS, MATERIAL_NODES, PROPS, TOWN, WORLD_H, WORLD_W } from './data/world.js';
+import { BRONZE_CACHES, CHESTS, ENEMY_SQUADS, MATERIAL_NODES, PROPS, TOWN, WORLD_H, WORLD_W } from './data/world.js';
 import { BattleEngine } from './engine/battle.js';
 import { BattleRenderer } from './engine/battleRenderer.js';
 import { sfx } from './engine/sfx.js';
@@ -517,7 +517,11 @@ function renderTopBar() {
     <div class="top-left">
       <span class="brand">Aetherbound</span>
       <span class="zone-pill">${mode === 'battle' ? (battle?.squadDef.name || 'Battle') : biome.name}</span>
-      <span class="gold-pill">${state.gold}g</span>
+      <span class="wallet-pill" title="Non-transferable currencies · Bronze: Map &amp; Battles · Silver: Battles · Gold: Quests &amp; Bosses">
+        <span class="cur-val cur-bronze"><span class="cur-dot"></span>${state.bronze || 0}B</span>
+        <span class="cur-val cur-silver"><span class="cur-dot"></span>${state.silver || 0}S</span>
+        <span class="cur-val cur-gold"><span class="cur-dot"></span>${state.gold || 0}G</span>
+      </span>
       <span class="lv-pill">Lv.${avgLv}</span>
     </div>
     <div class="top-right">
@@ -999,12 +1003,29 @@ function updateWorld(dt) {
     }
   }
 
+  // Auto-collect Bronze Coin Caches immediately on contact
+  for (const cache of BRONZE_CACHES) {
+    if (state.collectedBronze?.[cache.id]) continue;
+    if (dist(state.player.x, state.player.y, cache.x, cache.y) < 36) {
+      const amt = Math.max(1, Math.round(cache.amount * (1 + (g.dropPct || 0))));
+      if (!state.collectedBronze) state.collectedBronze = {};
+      state.collectedBronze[cache.id] = true;
+      state.bronze = (state.bronze || 0) + amt;
+      saveState(state);
+      sfx.pickup();
+      showToast(`Collected +${amt} Bronze!`, '#d98a54');
+      renderTopBar();
+    }
+  }
+
   // Auto-open Treasure Chests immediately on contact
   for (const ch of CHESTS) {
     if (state.openedChests[ch.id]) continue;
     if (dist(state.player.x, state.player.y, ch.x, ch.y) < 42) {
       state.openedChests[ch.id] = true;
-      if (ch.gold) state.gold += ch.gold;
+      if (ch.bronze) state.bronze = (state.bronze || 0) + ch.bronze;
+      if (ch.silver) state.silver = (state.silver || 0) + ch.silver;
+      if (ch.gold) state.gold = (state.gold || 0) + ch.gold;
       if (ch.equip) addEquipmentToInventory(state, ch.equip);
       if (ch.tome && !state.ownedTomes.includes(ch.tome)) state.ownedTomes.push(ch.tome);
       if (ch.mats) {
@@ -1125,6 +1146,14 @@ function handleCanvasTap(e) {
       if (dist(wp.x, wp.y, node.x, node.y) < 38) {
         destX = node.x;
         destY = node.y;
+        break;
+      }
+    }
+    for (const cache of BRONZE_CACHES) {
+      if (state.collectedBronze?.[cache.id]) continue;
+      if (dist(wp.x, wp.y, cache.x, cache.y) < 36) {
+        destX = cache.x;
+        destY = cache.y;
         break;
       }
     }

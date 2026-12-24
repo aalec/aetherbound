@@ -6,10 +6,10 @@
  */
 
 export const TIER_REQUIREMENTS = {
-  2: { minLevel: 6,  elemMats: 5,  aether: 0,  prism: 0, apex: 0, gold: 120,  label: 'Early Awakening' },
-  3: { minLevel: 14, elemMats: 8,  aether: 4,  prism: 0, apex: 0, gold: 320,  label: 'Story Climax Tier' },
-  4: { minLevel: 22, elemMats: 12, aether: 6,  prism: 4, apex: 0, gold: 680,  label: 'Late-Game Mastery' },
-  5: { minLevel: 32, elemMats: 16, aether: 10, prism: 8, apex: 3, gold: 1350, label: 'Apex Dedication' },
+  2: { minLevel: 6,  elemMats: 6,  aether: 0,  prism: 0, apex: 0, cost: { bronze: 140, silver: 70,  gold: 25  }, label: 'Early Awakening' },
+  3: { minLevel: 14, elemMats: 10, aether: 5,  prism: 0, apex: 0, cost: { bronze: 300, silver: 200, gold: 65  }, label: 'Story Climax Tier' },
+  4: { minLevel: 22, elemMats: 14, aether: 8,  prism: 5, apex: 0, cost: { bronze: 560, silver: 420, gold: 130 }, label: 'Late-Game Mastery' },
+  5: { minLevel: 32, elemMats: 18, aether: 12, prism: 9, apex: 4, cost: { bronze: 950, silver: 780, gold: 240 }, label: 'Apex Dedication' },
 };
 
 export const ELEMENT_PRIMARY_MAT = {
@@ -197,7 +197,7 @@ export const CHARACTERS = [
     },
     startingSkills: ['stone_bash', 'earthen_aegis', 'quake_slam'],
     learnset: { 5: 'bulwark_stance', 9: 'crag_breaker' },
-    globalLabel: '+12% Gold & Material Drops per Rank-Up',
+    globalLabel: '+12% Bronze, Silver & Material Drops per Rank-Up',
     globalPerRank: { dropPct: 0.12 },
   },
   {
@@ -280,7 +280,7 @@ export function getTierUpgradeCost(charId, targetTier) {
   if (req.apex > 0) mats.apex_sigil = (mats.apex_sigil || 0) + req.apex;
   return {
     minLevel: req.minLevel,
-    gold: req.gold,
+    cost: { ...(req.cost || {}) },
     mats,
     label: req.label,
   };

@@ -76,7 +76,8 @@ export const ENEMY_SQUADS = [
     y: 860,
     tier: 1,
     level: 2,
-    gold: 65,
+    bronze: 30,
+    silver: 18,
     mats: { gale_plume: 2, stone_core: 2 },
     units: [
       { name: 'Moss Golem', element: 'earth', row: 'front', hp: 90, atk: 27, def: 12, spd: 19, skills: ['stone_bash', 'bulwark_stance'] },
@@ -93,7 +94,8 @@ export const ENEMY_SQUADS = [
     y: 1070,
     tier: 1,
     level: 4,
-    gold: 85,
+    bronze: 42,
+    silver: 26,
     mats: { tide_pearl: 2, ember_shard: 2 },
     units: [
       { name: 'Pebble Guard', element: 'earth', row: 'front', hp: 118, atk: 32, def: 14, spd: 21, skills: ['stone_bash'] },
@@ -112,7 +114,8 @@ export const ENEMY_SQUADS = [
     y: 260,
     tier: 1,
     level: 5,
-    gold: 115,
+    bronze: 55,
+    silver: 35,
     mats: { stone_core: 3, gale_plume: 2 },
     units: [
       { name: 'Craghorn', element: 'earth', row: 'front', hp: 145, atk: 40, def: 18, spd: 23, skills: ['stone_bash', 'bulwark_stance', 'quake_slam'] },
@@ -132,7 +135,8 @@ export const ENEMY_SQUADS = [
     y: 1460,
     tier: 2,
     level: 8,
-    gold: 165,
+    bronze: 75,
+    silver: 55,
     mats: { gale_plume: 4, aether_dust: 1 },
     units: [
       { name: 'Tempest Knight', element: 'wind', row: 'front', hp: 241, atk: 92, def: 27, spd: 48, skills: ['gale_slash', 'zephyr_veil'] },
@@ -152,7 +156,8 @@ export const ENEMY_SQUADS = [
     y: 1380,
     tier: 2,
     level: 9,
-    gold: 185,
+    bronze: 85,
+    silver: 65,
     mats: { ember_shard: 4, aether_dust: 1 },
     units: [
       { name: 'Basalt Hulk', element: 'earth', row: 'front', hp: 319, atk: 83, def: 35, spd: 32, skills: ['stone_bash', 'quake_slam'] },
@@ -173,7 +178,9 @@ export const ENEMY_SQUADS = [
     tier: 2,
     level: 11,
     elite: true,
-    gold: 260,
+    bronze: 110,
+    silver: 95,
+    gold: 30,
     mats: { tide_pearl: 5, aether_dust: 2 },
     units: [
       { name: 'Tide Colossus', element: 'water', row: 'front', hp: 583, atk: 120, def: 47, spd: 44, isBoss: true, skills: ['tide_lance', 'tidal_surge', 'riptide_pull'] },
@@ -193,7 +200,8 @@ export const ENEMY_SQUADS = [
     y: 780,
     tier: 3,
     level: 13,
-    gold: 340,
+    bronze: 135,
+    silver: 120,
     mats: { aether_dust: 4, prism_core: 1, stone_core: 4, tide_pearl: 3 },
     units: [
       { name: 'Obsidian Wall', element: 'earth', row: 'front', hp: 518, atk: 137, def: 53, spd: 43, skills: ['stone_bash', 'earthen_aegis', 'quake_slam'] },
@@ -214,7 +222,9 @@ export const ENEMY_SQUADS = [
     tier: 3,
     level: 15,
     boss: true,
-    gold: 540,
+    bronze: 180,
+    silver: 165,
+    gold: 65,
     mats: { aether_dust: 5, prism_core: 3 },
     units: [
       { name: 'Sovereign Bulwark', element: 'earth', row: 'front', hp: 611, atk: 200, def: 63, spd: 53, skills: ['stone_bash', 'bulwark_stance', 'earthen_aegis'] },
@@ -234,7 +244,8 @@ export const ENEMY_SQUADS = [
     y: 320,
     tier: 4,
     level: 19,
-    gold: 560,
+    bronze: 210,
+    silver: 200,
     mats: { aether_dust: 5, prism_core: 3, stone_core: 4, tide_pearl: 4 },
     units: [
       { name: 'Granite Golem', element: 'earth', row: 'front', hp: 823, atk: 209, def: 77, spd: 58, skills: ['crag_breaker', 'bulwark_stance', 'quake_slam'] },
@@ -255,7 +266,9 @@ export const ENEMY_SQUADS = [
     tier: 4,
     level: 23,
     boss: true,
-    gold: 880,
+    bronze: 280,
+    silver: 275,
+    gold: 110,
     mats: { prism_core: 5, apex_sigil: 2, aether_dust: 6 },
     units: [
       { name: 'Monolith Warden', element: 'earth', row: 'front', hp: 1961, atk: 457, def: 120, spd: 78, isBoss: true, skills: ['crag_breaker', 'quake_slam', 'earthen_aegis'] },
@@ -275,7 +288,8 @@ export const ENEMY_SQUADS = [
     y: 1460,
     tier: 5,
     level: 28,
-    gold: 1050,
+    bronze: 340,
+    silver: 340,
     mats: { prism_core: 5, apex_sigil: 2, ember_shard: 6, gale_plume: 5 },
     units: [
       { name: 'Magma Juggernaut', element: 'earth', row: 'front', hp: 1484, atk: 422, def: 129, spd: 84, skills: ['crag_breaker', 'quake_slam'] },
@@ -296,7 +310,9 @@ export const ENEMY_SQUADS = [
     tier: 5,
     level: 33,
     boss: true,
-    gold: 1600,
+    bronze: 460,
+    silver: 460,
+    gold: 180,
     mats: { apex_sigil: 4, prism_core: 7, aether_dust: 8 },
     units: [
       { name: 'Titan of Earth', element: 'earth', row: 'front', hp: 1968, atk: 636, def: 151, spd: 106, skills: ['crag_breaker', 'bulwark_stance', 'quake_slam'] },
@@ -326,12 +342,28 @@ export const MATERIAL_NODES = [
   { id: 'n14', x: 1740, y: 190, mat: 'prism_core', qty: 2 },
 ];
 
-// One-time Treasure Chests rewarding gear, tomes, gold & materials
+// Collectible Bronze coin caches found across the open world (respawn on Town Rest)
+export const BRONZE_CACHES = [
+  { id: 'b1',  x: 610,  y: 960,  amount: 22 },
+  { id: 'b2',  x: 870,  y: 580,  amount: 25 },
+  { id: 'b3',  x: 1020, y: 740,  amount: 28 },
+  { id: 'b4',  x: 310,  y: 320,  amount: 32 },
+  { id: 'b5',  x: 1020, y: 190,  amount: 36 },
+  { id: 'b6',  x: 430,  y: 1280, amount: 38 },
+  { id: 'b7',  x: 960,  y: 1470, amount: 42 },
+  { id: 'b8',  x: 1290, y: 470,  amount: 45 },
+  { id: 'b9',  x: 1360, y: 1120, amount: 50 },
+  { id: 'b10', x: 1640, y: 1240, amount: 55 },
+  { id: 'b11', x: 1820, y: 560,  amount: 65 },
+  { id: 'b12', x: 2180, y: 700,  amount: 75 },
+];
+
+// One-time Treasure Chests rewarding gear, tomes, Bronze & materials
 export const CHESTS = [
-  { id: 'c1', x: 260, y: 740,  label: 'Meadow Cache', gold: 80, equip: 'iron_blade', desc: 'Found Iron Edge (+12 ATK) & 80g!' },
-  { id: 'c2', x: 430, y: 160,  label: 'Quarry Lockbox', gold: 100, equip: 'stone_plate', desc: 'Found Granite Plate (+55 HP, +16 DEF) & 100g!' },
-  { id: 'c3', x: 240, y: 1550, label: 'Ridge Chest', gold: 110, tome: 'zephyr_veil', desc: 'Found Zephyr Veil Tome & 110g!' },
-  { id: 'c4', x: 1410, y: 510, label: 'Basin Reliquary', gold: 140, equip: 'tide_censer', desc: 'Found Tide Censer (+25% Heal) & 140g!' },
-  { id: 'c5', x: 1940, y: 1220,label: 'Basalt Vault', gold: 220, equip: 'catalyst_ring', desc: 'Found Catalyst Band (+22% Reaction Dmg) & 220g!' },
-  { id: 'c6', x: 2240, y: 980, label: 'Prism Coffer', gold: 320, mats: { prism_core: 2, aether_dust: 3 }, desc: 'Found 2 Prism Cores, 3 Aether Dust & 320g!' },
+  { id: 'c1', x: 260, y: 740,  label: 'Meadow Cache', bronze: 65, equip: 'iron_blade', desc: 'Found Iron Edge (+12 ATK) & 65 Bronze!' },
+  { id: 'c2', x: 430, y: 160,  label: 'Quarry Lockbox', bronze: 90, equip: 'stone_plate', desc: 'Found Granite Plate (+55 HP, +16 DEF) & 90 Bronze!' },
+  { id: 'c3', x: 240, y: 1550, label: 'Ridge Chest', bronze: 100, tome: 'zephyr_veil', desc: 'Found Zephyr Veil Tome & 100 Bronze!' },
+  { id: 'c4', x: 1410, y: 510, label: 'Basin Reliquary', bronze: 130, equip: 'tide_censer', desc: 'Found Tide Censer (+25% Heal) & 130 Bronze!' },
+  { id: 'c5', x: 1940, y: 1220,label: 'Basalt Vault', bronze: 180, equip: 'catalyst_ring', desc: 'Found Catalyst Band (+22% Reaction Dmg) & 180 Bronze!' },
+  { id: 'c6', x: 2240, y: 980, label: 'Prism Coffer', bronze: 240, mats: { prism_core: 2, aether_dust: 3 }, desc: 'Found 2 Prism Cores, 3 Aether Dust & 240 Bronze!' },
 ];

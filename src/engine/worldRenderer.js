@@ -2,7 +2,7 @@ import { CHAR_BY_ID } from '../data/characters.js';
 import { ELEMENTS } from '../data/elements.js';
 import { MATERIALS } from '../data/items.js';
 import { QUESTS } from '../data/quests.js';
-import { BIOMES, CHESTS, ENEMY_SQUADS, MATERIAL_NODES, PROPS, TOWN, WORLD_H, WORLD_W } from '../data/world.js';
+import { BIOMES, BRONZE_CACHES, CHESTS, ENEMY_SQUADS, MATERIAL_NODES, PROPS, TOWN, WORLD_H, WORLD_W } from '../data/world.js';
 import { GOLD, GOLD_LT, INK, SERIF, TAU, flame, glow, light, makeCanvas, pixelScale, rgba, rng, starD } from './artkit.js';
 import { drawCharacterBody } from './sprites.js';
 import { getQuestProgress } from './state.js';
@@ -49,6 +49,7 @@ function buildDecor() {
   const busy = [
     ...PROPS.filter(p => p.r).map(p => [p.x, p.y, p.r + 44]),
     ...MATERIAL_NODES.map(n => [n.x, n.y, 58]),
+    ...BRONZE_CACHES.map(b => [b.x, b.y, 52]),
     ...CHESTS.map(n => [n.x, n.y, 58]),
     ...ENEMY_SQUADS.map(n => [n.x, n.y, 128]),
     [TOWN.x, TOWN.y, TOWN.radius + 46],
@@ -283,6 +284,12 @@ export class WorldRenderer {
       if (state.gatheredNodes[node.id]) continue;
       if (!inView(node.x, node.y, 70)) continue;
       drawables.push({ y: node.y + 8, draw: () => this._drawMaterialNode(ctx, node, time, mmRect, ppu) });
+    }
+
+    for (const cache of BRONZE_CACHES) {
+      if (state.collectedBronze?.[cache.id]) continue;
+      if (!inView(cache.x, cache.y, 60)) continue;
+      drawables.push({ y: cache.y + 6, draw: () => this._drawBronzeCache(ctx, cache, time, mmRect, ppu) });
     }
 
     for (const ch of CHESTS) {
@@ -669,6 +676,50 @@ export class WorldRenderer {
       ctx.fillText(label, node.x - tw / 2 + 14, node.y + 30.3);
     }
     ctx.restore();
+    });
+  }
+
+  _drawBronzeCache(ctx, cache, time, mmRect = null, ppu = 2) {
+    const pulse = 0.8 + Math.sin(time * 2.6 + cache.x * 0.05) * 0.2;
+    shadow(ctx, cache.x, cache.y + 8, 16, 5.2, 0.34);
+    glow(ctx, cache.x, cache.y - 2, 28, '#d98a54', 0.28 * pulse);
+    const coinStack = sprite('bronzeCache', [18, 18, 18, 16], ppu, (c) => {
+      const coin = (cx, cy, r) => {
+        c.fillStyle = '#8b4a22';
+        c.beginPath(); c.ellipse(cx, cy + 2.4, r, r * 0.56, 0, 0, TAU); c.fill();
+        c.fillStyle = '#d98a54';
+        c.beginPath(); c.ellipse(cx, cy, r, r * 0.56, 0, 0, TAU); c.fill();
+        c.strokeStyle = INK; c.lineWidth = 0.9;
+        c.beginPath(); c.ellipse(cx, cy, r, r * 0.56, 0, 0, TAU); c.stroke();
+        c.fillStyle = '#f3bc8f';
+        c.beginPath(); c.ellipse(cx - r * 0.24, cy - r * 0.14, r * 0.34, r * 0.16, -0.3, 0, TAU); c.fill();
+      };
+      coin(-6, 3, 5.2);
+      coin(-6, 0, 5.2);
+      coin(5, 4, 5.0);
+      coin(5, 1, 5.0);
+      coin(0, 1, 5.5);
+      coin(0, -2.2, 5.5);
+      coin(0, -5.4, 5.5);
+    });
+    put(ctx, coinStack, cache.x, cache.y);
+
+    this._labels.push(() => {
+      ctx.save();
+      ctx.font = `600 9.5px ${UI_FONT}`;
+      const label = `${cache.amount}B`;
+      const tw = ctx.measureText(label).width + 18;
+      if (!this._overlapsMinimap(cache.x, cache.y, tw / 2, 16, 32, mmRect)) {
+        this._plate(ctx, cache.x - tw / 2, cache.y + 16, tw, 15, 'rgba(217, 138, 84, 0.55)', 5);
+        ctx.fillStyle = '#d98a54';
+        ctx.beginPath();
+        ctx.arc(cache.x - tw / 2 + 8, cache.y + 23.5, 2.5, 0, TAU);
+        ctx.fill();
+        ctx.fillStyle = '#f5d0b5';
+        ctx.textAlign = 'left';
+        ctx.fillText(label, cache.x - tw / 2 + 14, cache.y + 26.8);
+      }
+      ctx.restore();
     });
   }
 
@@ -1346,6 +1397,15 @@ export class WorldRenderer {
     ctx.clip();
 
     ctx.drawImage(this._getMinimapArt(), mx, my, mw, mh);
+
+    // Uncollected Bronze cache dots
+    for (const b of BRONZE_CACHES) {
+      if (state.collectedBronze?.[b.id]) continue;
+      ctx.fillStyle = '#d98a54';
+      ctx.beginPath();
+      ctx.arc(mx + b.x * sx, my + b.y * sy, 1.8, 0, Math.PI * 2);
+      ctx.fill();
+    }
 
     // Unopened Chest gold dots
     for (const ch of CHESTS) {

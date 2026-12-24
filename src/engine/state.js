@@ -10,6 +10,14 @@ export function xpNeededForLevel(level) {
   return Math.round(55 + level * 32 + level * level * 4.5);
 }
 
+export const CURRENCY_ORDER = ['bronze', 'silver', 'gold'];
+
+export const CURRENCIES = {
+  bronze: { id: 'bronze', name: 'Bronze', short: 'B', color: '#d98a54', source: 'Map & Battles' },
+  silver: { id: 'silver', name: 'Silver', short: 'S', color: '#cbd5e1', source: 'Battles' },
+  gold:   { id: 'gold',   name: 'Gold',   short: 'G', color: '#eab308', source: 'Quests & Bosses' },
+};
+
 export function createInitialState() {
   const roster = {};
   for (const ch of CHARACTERS) {
@@ -35,12 +43,15 @@ export function createInitialState() {
       back: ['pyra', 'sora', 'nori'],
     },
     roster,
-    gold: 140,
+    // Three strictly non-transferable currencies
+    bronze: 40,
+    silver: 0,
+    gold: 0,
     materials: {
-      stone_core: 2,
-      tide_pearl: 2,
-      ember_shard: 2,
-      gale_plume: 2,
+      stone_core: 1,
+      tide_pearl: 1,
+      ember_shard: 1,
+      gale_plume: 1,
       aether_dust: 0,
       prism_core: 0,
       apex_sigil: 0,
@@ -51,6 +62,7 @@ export function createInitialState() {
     defeatedEnemies: {}, // enemyId -> defeat count
     cooldownEnemies: {}, // enemyId -> true until town rest (optional respawn)
     gatheredNodes: {},   // nodeId -> true until town rest
+    collectedBronze: {}, // bronzeCacheId -> true until town rest
     openedChests: {},    // chestId -> true permanently
     totalNodesGathered: 0,
     completedQuests: {}, // questId -> true
@@ -66,11 +78,23 @@ export function loadState() {
     if (!raw) return createInitialState();
     const parsed = JSON.parse(raw);
     const fresh = createInitialState();
+    // Migrate legacy single-gold saves into the 3-currency wallet cleanly
+    let migratedCurrencies = {};
+    if (parsed.bronze === undefined && parsed.silver === undefined) {
+      const legacyGold = Math.max(0, Number(parsed.gold) || 0);
+      migratedCurrencies = {
+        bronze: Math.max(40, Math.min(220, Math.round(legacyGold * 0.6))),
+        silver: Math.min(120, Math.round(legacyGold * 0.35)),
+        gold: Math.min(80, Math.round(legacyGold * 0.2)),
+      };
+    }
     // Ensure any newly added characters/materials exist cleanly
     const merged = {
       ...fresh,
       ...parsed,
+      ...migratedCurrencies,
       materials: { ...fresh.materials, ...(parsed.materials || {}) },
+      collectedBronze: { ...(parsed.collectedBronze || {}) },
       roster: { ...fresh.roster },
     };
     for (const ch of CHARACTERS) {
@@ -160,9 +184,46 @@ export function computeGlobalBonuses(state) {
   return totals;
 }
 
-export function getShopPrice(state, basePrice) {
+export function getShopCost(state, baseCost) {
   const g = computeGlobalBonuses(state);
-  return Math.max(5, Math.round(basePrice * (1 - g.shopDiscountPct)));
+  const mult = 1 - g.shopDiscountPct;
+  const out = {};
+  for (const key of CURRENCY_ORDER) {
+    const val = baseCost?.[key] || 0;
+    if (val > 0) {
+      out[key] = Math.max(5, Math.round(val * mult));
+    }
+  }
+  return out;
+}
+
+export function canAfford(state, cost) {
+  if (!cost) return true;
+  for (const key of CURRENCY_ORDER) {
+    const need = cost[key] || 0;
+    if (need > 0 && (state[key] || 0) < need) return false;
+  }
+  return true;
+}
+
+export function missingCostReason(state, cost) {
+  if (!cost) return '';
+  const missing = [];
+  for (const key of CURRENCY_ORDER) {
+    const need = cost[key] || 0;
+    if (need > 0 && (state[key] || 0) < need) {
+      missing.push(`${need} ${CURRENCIES[key].name}`);
+    }
+  }
+  return missing.length ? `Needs ${missing.join(', ')}` : '';
+}
+
+export function spendCost(state, cost) {
+  if (!cost) return;
+  for (const key of CURRENCY_ORDER) {
+    const need = cost[key] || 0;
+    if (need > 0) state[key] = Math.max(0, (state[key] || 0) - need);
+  }
 }
 
 /**
@@ -279,27 +340,27 @@ export function canRankUp(state, charId) {
     return { ok: false, reason: 'Already at Max Tier 5' };
   }
   const targetTier = inst.tier + 1;
-  const cost = getTierUpgradeCost(charId, targetTier);
-  if (!cost) return { ok: false, reason: 'Max Tier' };
-  if (inst.level < cost.minLevel) {
-    return { ok: false, cost, targetTier, reason: `Needs Lv.${cost.minLevel} (currently Lv.${inst.level})` };
+  const req = getTierUpgradeCost(charId, targetTier);
+  if (!req) return { ok: false, reason: 'Max Tier' };
+  if (inst.level < req.minLevel) {
+    return { ok: false, cost: req, targetTier, reason: `Needs Lv.${req.minLevel} (currently Lv.${inst.level})` };
   }
-  if (state.gold < cost.gold) {
-    return { ok: false, cost, targetTier, reason: `Needs ${cost.gold}g` };
+  if (!canAfford(state, req.cost)) {
+    return { ok: false, cost: req, targetTier, reason: missingCostReason(state, req.cost) };
   }
-  for (const [matId, qty] of Object.entries(cost.mats)) {
+  for (const [matId, qty] of Object.entries(req.mats)) {
     if ((state.materials[matId] || 0) < qty) {
-      return { ok: false, cost, targetTier, reason: `Needs ${qty} ${MATERIALS[matId]?.name || matId}` };
+      return { ok: false, cost: req, targetTier, reason: `Needs ${qty} ${MATERIALS[matId]?.name || matId}` };
     }
   }
-  return { ok: true, cost, targetTier };
+  return { ok: true, cost: req, targetTier };
 }
 
 export function performRankUp(state, charId) {
   const check = canRankUp(state, charId);
   if (!check.ok) return check;
   const inst = state.roster[charId];
-  state.gold -= check.cost.gold;
+  spendCost(state, check.cost.cost);
   for (const [matId, qty] of Object.entries(check.cost.mats)) {
     state.materials[matId] -= qty;
   }
@@ -361,7 +422,9 @@ export function claimQuest(state, questId) {
 
   state.completedQuests[quest.id] = true;
   const r = quest.rewards;
-  if (r.gold) state.gold += r.gold;
+  if (r.bronze) state.bronze = (state.bronze || 0) + r.bronze;
+  if (r.silver) state.silver = (state.silver || 0) + r.silver;
+  if (r.gold) state.gold = (state.gold || 0) + r.gold;
   if (r.mats) {
     for (const [m, q] of Object.entries(r.mats)) {
       state.materials[m] = (state.materials[m] || 0) + q;
@@ -401,6 +464,7 @@ export function restAtTown(state) {
     inst.hpPct = 1.0;
   }
   state.gatheredNodes = {};
+  state.collectedBronze = {};
   state.cooldownEnemies = {};
   saveState(state);
 }
@@ -433,23 +497,23 @@ export function isMaterialUnlockedInShop(state, matId) {
 export function buyEquipment(state, equipId) {
   const eq = EQUIPMENT[equipId];
   if (!eq) return { ok: false, reason: 'Invalid item' };
-  const price = getShopPrice(state, eq.price);
-  if (state.gold < price) return { ok: false, reason: 'Not enough Gold' };
-  state.gold -= price;
+  const cost = getShopCost(state, eq.cost);
+  if (!canAfford(state, cost)) return { ok: false, reason: missingCostReason(state, cost) };
+  spendCost(state, cost);
   addEquipmentToInventory(state, equipId);
   saveState(state);
-  return { ok: true, price };
+  return { ok: true, cost };
 }
 
 export function buyTome(state, skillId) {
   const base = TOME_PRICES[skillId];
   if (!base || state.ownedTomes.includes(skillId)) return { ok: false, reason: 'Already owned' };
-  const price = getShopPrice(state, base);
-  if (state.gold < price) return { ok: false, reason: 'Not enough Gold' };
-  state.gold -= price;
+  const cost = getShopCost(state, base);
+  if (!canAfford(state, cost)) return { ok: false, reason: missingCostReason(state, cost) };
+  spendCost(state, cost);
   state.ownedTomes.push(skillId);
   saveState(state);
-  return { ok: true, price };
+  return { ok: true, cost };
 }
 
 export function buyMaterial(state, matId) {
@@ -457,22 +521,22 @@ export function buyMaterial(state, matId) {
   if (!mat) return { ok: false, reason: 'Invalid material' };
   const lock = isMaterialUnlockedInShop(state, matId);
   if (!lock.unlocked) return { ok: false, reason: lock.reason };
-  const price = getShopPrice(state, mat.price);
-  if (state.gold < price) return { ok: false, reason: 'Not enough Gold' };
-  state.gold -= price;
+  const cost = getShopCost(state, mat.cost);
+  if (!canAfford(state, cost)) return { ok: false, reason: missingCostReason(state, cost) };
+  spendCost(state, cost);
   state.materials[matId] = (state.materials[matId] || 0) + 1;
   saveState(state);
-  return { ok: true, price };
+  return { ok: true, cost };
 }
 
 export function buyTownUpgrade(state, upgradeId) {
   const upg = TOWN_UPGRADES.find(u => u.id === upgradeId);
   if (!upg || state.townUpgrades.includes(upgradeId)) return { ok: false, reason: 'Already built' };
   if (upg.requires && !state.townUpgrades.includes(upg.requires)) return { ok: false, reason: 'Requires previous tier' };
-  const price = getShopPrice(state, upg.price);
-  if (state.gold < price) return { ok: false, reason: 'Not enough Gold' };
-  state.gold -= price;
+  const cost = getShopCost(state, upg.cost);
+  if (!canAfford(state, cost)) return { ok: false, reason: missingCostReason(state, cost) };
+  spendCost(state, cost);
   state.townUpgrades.push(upgradeId);
   saveState(state);
-  return { ok: true, price };
+  return { ok: true, cost };
 }

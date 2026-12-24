@@ -1306,13 +1306,20 @@ export class BattleEngine {
       });
     }
 
+    let bronzeEarned = 0;
+    let silverEarned = 0;
     let goldEarned = 0;
     const matsEarned = {};
     if (won) {
       sfx.victory();
       const dropMult = 1 + (this.globals.dropPct || 0);
-      goldEarned = Math.round(this.squadDef.gold * dropMult);
-      this.state.gold += goldEarned;
+      bronzeEarned = Math.round((this.squadDef.bronze || 0) * dropMult);
+      silverEarned = Math.round((this.squadDef.silver || 0) * dropMult);
+      // Boss/Elite Gold is a fixed prestige reward (unaffected by farming drop%)
+      goldEarned = Math.round(this.squadDef.gold || 0);
+      if (bronzeEarned > 0) this.state.bronze = (this.state.bronze || 0) + bronzeEarned;
+      if (silverEarned > 0) this.state.silver = (this.state.silver || 0) + silverEarned;
+      if (goldEarned > 0) this.state.gold = (this.state.gold || 0) + goldEarned;
       for (const [matId, qty] of Object.entries(this.squadDef.mats || {})) {
         const finalQty = Math.max(1, Math.round(qty * dropMult));
         this.state.materials[matId] = (this.state.materials[matId] || 0) + finalQty;
@@ -1329,6 +1336,8 @@ export class BattleEngine {
     this.summary = {
       won,
       squadName: this.squadDef.name,
+      bronzeEarned,
+      silverEarned,
       goldEarned,
       matsEarned,
       xpReports,
