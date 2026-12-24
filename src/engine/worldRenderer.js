@@ -20,7 +20,8 @@ const TIER_COLORS = {
   5: '#ffd84a',
 };
 
-const PANEL = 'rgba(22, 16, 34, 0.9)';
+const PANEL = 'rgba(15, 23, 42, 0.88)';
+const UI_FONT = '-apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif';
 
 const AMBIENT = {
   meadow: { colors: ['#ffc3d8', '#fff0a8', '#ffffff'], mode: 'petal' },
@@ -201,25 +202,17 @@ export class WorldRenderer {
 
     const { isMoving, jumped } = this._updateTrailAndDust(state, dt, moveMeta);
 
-    // Smooth camera follow with velocity look-ahead & first-frame/teleport snap
-    const lookX = (moveMeta.vx || 0) * 44;
-    const lookY = (moveMeta.vy || 0) * 32;
+    // Keep player strictly centered on screen, clamped cleanly to world bounds
     const targetCamX = viewW >= WORLD_W
       ? (WORLD_W - viewW) / 2
-      : Math.max(0, Math.min(WORLD_W - viewW, state.player.x + lookX - viewW / 2));
+      : Math.max(0, Math.min(WORLD_W - viewW, state.player.x - viewW / 2));
     const targetCamY = viewH >= WORLD_H
       ? (WORLD_H - viewH) / 2
-      : Math.max(0, Math.min(WORLD_H - viewH, state.player.y + lookY - viewH / 2));
+      : Math.max(0, Math.min(WORLD_H - viewH, state.player.y - viewH / 2));
 
-    if (!this.camInitialized || jumped) {
-      this.camX = targetCamX;
-      this.camY = targetCamY;
-      this.camInitialized = true;
-    } else {
-      const smooth = 1 - Math.exp(-7.5 * dt);
-      this.camX += (targetCamX - this.camX) * smooth;
-      this.camY += (targetCamY - this.camY) * smooth;
-    }
+    this.camX = targetCamX;
+    this.camY = targetCamY;
+    this.camInitialized = true;
 
     const inView = (x, y, pad = 90) =>
       x >= this.camX - pad && x <= this.camX + viewW + pad &&
@@ -383,11 +376,11 @@ export class WorldRenderer {
 
         // Name ribbon, lifted clear of tall helms and Tier 5 crowns
         const ty = py - (leadInst.tier >= 5 ? 65 : 58);
-        this._plate(ctx, px - 31, ty, 62, 16, 'rgba(120, 208, 255, 0.85)', 5);
-        ctx.fillStyle = '#eaf8ff';
-        ctx.font = `700 10px ${SERIF}`;
+        this._plate(ctx, px - 30, ty, 60, 16, 'rgba(56, 189, 248, 0.55)', 5);
+        ctx.fillStyle = '#f1f5f9';
+        ctx.font = `700 9.5px ${UI_FONT}`;
         ctx.textAlign = 'center';
-        ctx.fillText(leadDef.name.toUpperCase(), px, ty + 11.6);
+        ctx.fillText(leadDef.name, px, ty + 11.4);
       },
     });
 
@@ -413,19 +406,14 @@ export class WorldRenderer {
     if (nearbyPrompt) this._drawPromptPill(ctx, nearbyPrompt, viewW, viewH, time);
   }
 
-  /** Dark lacquer plate with a metal hairline: the shared label style on the map. */
+  /** Clean rounded dark-slate pill with a single subtle 1px border. */
   _plate(ctx, x, y, w, h, border, r = 6) {
     ctx.fillStyle = PANEL;
     ctx.beginPath();
     ctx.roundRect(x, y, w, h, r);
     ctx.fill();
-    ctx.strokeStyle = border;
-    ctx.lineWidth = 1.1;
-    ctx.stroke();
-    ctx.strokeStyle = 'rgba(255, 240, 205, 0.12)';
-    ctx.lineWidth = 0.8;
-    ctx.beginPath();
-    ctx.roundRect(x + 1.8, y + 1.8, w - 3.6, h - 3.6, Math.max(1, r - 1.6));
+    ctx.strokeStyle = border || 'rgba(148, 163, 184, 0.35)';
+    ctx.lineWidth = 1;
     ctx.stroke();
   }
 
@@ -667,21 +655,18 @@ export class WorldRenderer {
 
     this._labels.push(() => {
     ctx.save();
-    ctx.font = '700 9.5px system-ui, sans-serif';
+    ctx.font = `600 9.5px ${UI_FONT}`;
     const label = mat.name;
-    const tw = ctx.measureText(label).width + 20;
+    const tw = ctx.measureText(label).width + 18;
     if (!this._overlapsMinimap(node.x, node.y, tw / 2, 19, 35, mmRect)) {
-      this._plate(ctx, node.x - tw / 2, node.y + 19, tw, 16, rgba(mat.color, 0.75), 5);
+      this._plate(ctx, node.x - tw / 2, node.y + 19, tw, 16, rgba(mat.color, 0.55), 5);
       ctx.fillStyle = mat.color;
       ctx.beginPath();
-      ctx.moveTo(node.x - tw / 2 + 8, node.y + 23.4);
-      ctx.lineTo(node.x - tw / 2 + 11, node.y + 27);
-      ctx.lineTo(node.x - tw / 2 + 8, node.y + 30.6);
-      ctx.lineTo(node.x - tw / 2 + 5, node.y + 27);
+      ctx.arc(node.x - tw / 2 + 8, node.y + 27, 2.6, 0, TAU);
       ctx.fill();
-      ctx.fillStyle = '#fbf5e6';
+      ctx.fillStyle = '#f1f5f9';
       ctx.textAlign = 'left';
-      ctx.fillText(label, node.x - tw / 2 + 14, node.y + 30.4);
+      ctx.fillText(label, node.x - tw / 2 + 14, node.y + 30.3);
     }
     ctx.restore();
     });
@@ -699,13 +684,13 @@ export class WorldRenderer {
     }
     this._labels.push(() => {
     ctx.save();
-    ctx.font = `700 9.5px ${SERIF}`;
-    const w = Math.ceil(ctx.measureText('TREASURE').width) + 16;
+    ctx.font = `700 9.5px ${UI_FONT}`;
+    const w = Math.ceil(ctx.measureText('Treasure').width) + 14;
     if (!this._overlapsMinimap(ch.x, ch.y, w / 2, -48, -33, mmRect)) {
-      this._plate(ctx, ch.x - w / 2, ch.y - 48, w, 15, 'rgba(240, 185, 65, 0.85)', 5);
-      ctx.fillStyle = GOLD_LT;
+      this._plate(ctx, ch.x - w / 2, ch.y - 48, w, 15, 'rgba(245, 196, 81, 0.55)', 5);
+      ctx.fillStyle = '#fde68a';
       ctx.textAlign = 'center';
-      ctx.fillText('TREASURE', ch.x, ch.y - 37.2);
+      ctx.fillText('Treasure', ch.x, ch.y - 37.3);
     }
     ctx.restore();
     });
@@ -746,11 +731,11 @@ export class WorldRenderer {
   _drawEnemySquad(ctx, sq, cooling, time, mmRect = null) {
     if (cooling) {
       if (!this._overlapsMinimap(sq.x, sq.y, 30, 0, 16, mmRect)) {
-        this._plate(ctx, sq.x - 29, sq.y + 1, 58, 15, 'rgba(180, 172, 196, 0.5)', 5);
-        ctx.fillStyle = '#c9c2d6';
-        ctx.font = `700 9.5px ${SERIF}`;
+        this._plate(ctx, sq.x - 28, sq.y + 1, 56, 15, 'rgba(148, 163, 184, 0.35)', 5);
+        ctx.fillStyle = '#94a3b8';
+        ctx.font = `600 9px ${UI_FONT}`;
         ctx.textAlign = 'center';
-        ctx.fillText('CLEARED', sq.x, sq.y + 12);
+        ctx.fillText('Cleared', sq.x, sq.y + 11.6);
       }
       return;
     }
@@ -822,44 +807,46 @@ export class WorldRenderer {
     this._labels.push(() => {
     // Floating Squad Pill Badge (Name + Tier/Level + Elemental Dots — culled under minimap!)
     ctx.save();
-    ctx.font = `700 11.5px ${SERIF}`;
-    const titleStr = sq.boss ? `★ ${sq.name}` : sq.name;
-    const subStr = `T${sq.tier} · Lv.${sq.level}`;
+    ctx.font = `700 11px ${UI_FONT}`;
+    const titleStr = sq.name;
+    const subStr = sq.boss ? `Boss · T${sq.tier} Lv.${sq.level}` : `T${sq.tier} · Lv.${sq.level}`;
     const nameW = ctx.measureText(titleStr).width;
-    const badgeW = Math.max(118, Math.min(212, nameW + 26));
-    const badgeH = 38;
+    ctx.font = `600 9.5px ${UI_FONT}`;
+    const dotsCount = sq.units.length;
+    const dotsW = dotsCount * 9;
+    const subW = ctx.measureText(subStr).width;
+    const totalRowW = subW + 8 + dotsW;
+    const badgeW = Math.max(114, Math.min(220, Math.max(nameW, totalRowW) + 22));
+    const badgeH = 36;
     const bx = sx - badgeW / 2;
     const by = sy - (sq.boss || lead.isBoss ? 60 : 41) * scale - badgeH - 2;
 
     if (!this._overlapsMinimap(sx, by, badgeW / 2, 0, badgeH, mmRect)) {
-      this._plate(ctx, bx, by, badgeW, badgeH, sq.boss ? GOLD : rgba(tierCol, 0.85), 7);
+      this._plate(ctx, bx, by, badgeW, badgeH, sq.boss ? 'rgba(245, 196, 81, 0.7)' : rgba(tierCol, 0.65), 7);
 
       // Name
-      ctx.fillStyle = sq.boss ? '#ffe9a3' : '#fbf5e6';
+      ctx.font = `700 11px ${UI_FONT}`;
+      ctx.fillStyle = sq.boss ? '#fde68a' : '#f8fafc';
       ctx.textAlign = 'center';
-      ctx.fillText(titleStr, sx, by + 15);
+      ctx.fillText(titleStr, sx, by + 14.5);
 
       // Tier/Level + Elemental composition dots
-      ctx.font = '700 9px system-ui, sans-serif';
-      const dotsCount = sq.units.length;
-      const dotsW = dotsCount * 9;
-      const subW = ctx.measureText(subStr).width;
-      const totalRowW = subW + 8 + dotsW;
+      ctx.font = `600 9.5px ${UI_FONT}`;
       const rowStartX = sx - totalRowW / 2;
 
       ctx.fillStyle = tierCol;
       ctx.textAlign = 'left';
-      ctx.fillText(subStr, rowStartX, by + 29);
+      ctx.fillText(subStr, rowStartX, by + 28.5);
 
       sq.units.forEach((u, ui) => {
         const elCol = ELEMENTS[u.element]?.color || '#cbd5e1';
         const dx = rowStartX + subW + 10 + ui * 9;
-        const dy = by + 26;
+        const dy = by + 25.5;
         ctx.fillStyle = elCol;
         ctx.beginPath();
-        ctx.arc(dx, dy, 3.2, 0, Math.PI * 2);
+        ctx.arc(dx, dy, 3.1, 0, Math.PI * 2);
         ctx.fill();
-        ctx.strokeStyle = 'rgba(22, 16, 34, 0.9)';
+        ctx.strokeStyle = 'rgba(15, 23, 42, 0.9)';
         ctx.lineWidth = 0.8;
         ctx.stroke();
       });
@@ -970,15 +957,13 @@ export class WorldRenderer {
       draw: () => {
         const by = y - TOWN_R - 58;
         ctx.save();
-        ctx.font = `700 14px ${SERIF}`;
-        const w = ctx.measureText('Hearthhaven Town').width + 58;
-        if (!this._overlapsMinimap(x, by, w / 2, 0, 28, this._mm)) {
-          this._plate(ctx, x - w / 2, by, w, 27, GOLD, 8);
-          ctx.fillStyle = GOLD;
-          for (const s of [-1, 1]) ctx.fill(new Path2D(starD(x + s * (w / 2 - 15), by + 13.5, 5.4, 0.34)));
-          ctx.fillStyle = '#fff1c9';
+        ctx.font = `700 12.5px ${UI_FONT}`;
+        const w = Math.ceil(ctx.measureText('Hearthhaven Town').width) + 26;
+        if (!this._overlapsMinimap(x, by, w / 2, 0, 26, this._mm)) {
+          this._plate(ctx, x - w / 2, by, w, 25, 'rgba(245, 196, 81, 0.5)', 7);
+          ctx.fillStyle = '#f8fafc';
           ctx.textAlign = 'center';
-          ctx.fillText('Hearthhaven Town', x, by + 18.4);
+          ctx.fillText('Hearthhaven Town', x, by + 16.5);
         }
         ctx.restore();
       },
@@ -1298,37 +1283,43 @@ export class WorldRenderer {
     const isClaimable = !!claimableQuest;
     let text = '';
     if (isClaimable) {
-      text = '★ Quest Ready to Claim in Town!';
+      text = 'Quest ready to claim in Town';
     } else {
       const q = firstIncomplete;
       const cleanTitle = q.title.replace(/\s*\[[^\]]+\]\s*/g, '').trim();
       const progStr = `${firstProg.current}/${firstProg.target}`;
-      text = `◆ ${cleanTitle} (${progStr})`;
+      text = `${cleanTitle} (${progStr})`;
     }
 
     ctx.save();
     const compact = viewW < 500;
-    ctx.font = compact ? `700 11.5px ${SERIF}` : `700 13px ${SERIF}`;
+    ctx.font = compact ? `600 11px ${UI_FONT}` : `600 12px ${UI_FONT}`;
     const maxAvailW = Math.max(120, Math.min(280, (mmRect ? mmRect.mmLeft : viewW - 120) - 22));
     const padX = compact ? 10 : 12;
+    const dotSpace = 12;
     let displayText = text;
-    if (ctx.measureText(displayText).width + padX * 2 > maxAvailW) {
-      while (displayText.length > 8 && ctx.measureText(`${displayText}…`).width + padX * 2 > maxAvailW) {
+    if (ctx.measureText(displayText).width + padX * 2 + dotSpace > maxAvailW) {
+      while (displayText.length > 8 && ctx.measureText(`${displayText}…`).width + padX * 2 + dotSpace > maxAvailW) {
         displayText = displayText.slice(0, -1);
       }
       displayText = `${displayText.trim()}…`;
     }
-    const pillW = Math.min(maxAvailW, Math.ceil(ctx.measureText(displayText).width) + padX * 2);
+    const pillW = Math.min(maxAvailW, Math.ceil(ctx.measureText(displayText).width) + padX * 2 + dotSpace);
     const pillH = compact ? 24 : 26;
     const px = 12;
     const py = 12;
 
-    const goldPulse = 0.72 + Math.sin(time * 4.2) * 0.28;
-    this._plate(ctx, px, py, pillW, pillH, isClaimable ? `rgba(255, 216, 74, ${0.6 + goldPulse * 0.4})` : 'rgba(201, 160, 90, 0.7)', 7);
+    this._plate(ctx, px, py, pillW, pillH, isClaimable ? 'rgba(250, 204, 21, 0.65)' : 'rgba(148, 163, 184, 0.35)', 7);
 
-    ctx.fillStyle = isClaimable ? '#ffe27a' : '#f6ecd6';
+    // Clean status indicator dot
+    ctx.fillStyle = isClaimable ? '#facc15' : '#38bdf8';
+    ctx.beginPath();
+    ctx.arc(px + padX + 3, py + pillH / 2, 3, 0, TAU);
+    ctx.fill();
+
+    ctx.fillStyle = isClaimable ? '#fde68a' : '#f1f5f9';
     ctx.textAlign = 'left';
-    ctx.fillText(displayText, px + padX, py + pillH / 2 + 4.2);
+    ctx.fillText(displayText, px + padX + dotSpace, py + pillH / 2 + 4);
     ctx.restore();
   }
 
@@ -1339,15 +1330,12 @@ export class WorldRenderer {
 
     ctx.save();
 
-    // Gilded chart frame with corner studs
+    // Clean dark-slate minimap frame with subtle 1px border
     ctx.fillStyle = PANEL;
     ctx.beginPath();
-    ctx.roundRect(mx - 5, my - 5, mw + 10, mh + 10, 8);
+    ctx.roundRect(mx - 4, my - 4, mw + 8, mh + 8, 8);
     ctx.fill();
-    ctx.strokeStyle = '#8a6430';
-    ctx.lineWidth = 2.4;
-    ctx.stroke();
-    ctx.strokeStyle = GOLD;
+    ctx.strokeStyle = 'rgba(148, 163, 184, 0.35)';
     ctx.lineWidth = 1;
     ctx.stroke();
 
@@ -1371,7 +1359,7 @@ export class WorldRenderer {
     // Glowing Town beacon
     const tx = mx + TOWN.x * sx;
     const ty = my + TOWN.y * sy;
-    ctx.fillStyle = 'rgba(20, 12, 34, 0.6)';
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.7)';
     ctx.beginPath();
     ctx.arc(tx, ty, 5, 0, Math.PI * 2);
     ctx.fill();
@@ -1423,7 +1411,7 @@ export class WorldRenderer {
     }
 
     // Camera viewport frame
-    ctx.strokeStyle = 'rgba(255, 244, 214, 0.6)';
+    ctx.strokeStyle = 'rgba(241, 245, 249, 0.55)';
     ctx.lineWidth = 1;
     ctx.strokeRect(
       mx + Math.max(0, this.camX) * sx,
@@ -1452,14 +1440,6 @@ export class WorldRenderer {
     ctx.restore();
 
     ctx.restore();
-    ctx.fillStyle = GOLD_LT;
-    ctx.strokeStyle = INK;
-    ctx.lineWidth = 0.9;
-    for (const [cx, cy] of [[mx - 4, my - 4], [mx + mw + 4, my - 4], [mx - 4, my + mh + 4], [mx + mw + 4, my + mh + 4]]) {
-      const d = new Path2D(starD(cx, cy, 4, 0.55));
-      ctx.fill(d);
-      ctx.stroke(d);
-    }
     ctx.restore();
   }
 
@@ -1492,18 +1472,15 @@ export class WorldRenderer {
 
   _drawPromptPill(ctx, nearbyPrompt, viewW, viewH, time) {
     ctx.save();
-    ctx.font = `700 14px ${SERIF}`;
+    ctx.font = `600 12.5px ${UI_FONT}`;
     const tw = ctx.measureText(nearbyPrompt).width;
-    const bw = Math.min(viewW - 24, tw + 56);
+    const bw = Math.min(viewW - 24, tw + 28);
     const bx = (viewW - bw) / 2;
-    const by = viewH - 48;
-    const pulse = 0.72 + Math.sin(time * 4.5) * 0.28;
-    this._plate(ctx, bx, by, bw, 34, `rgba(240, 185, 65, ${0.4 + pulse * 0.6})`, 9);
-    ctx.fillStyle = GOLD;
-    for (const s of [-1, 1]) ctx.fill(new Path2D(starD(viewW / 2 + s * (bw / 2 - 14), by + 17, 4 + pulse * 1.6, 0.32)));
-    ctx.fillStyle = '#fff4d8';
+    const by = viewH - 44;
+    this._plate(ctx, bx, by, bw, 30, 'rgba(56, 189, 248, 0.55)', 8);
+    ctx.fillStyle = '#f8fafc';
     ctx.textAlign = 'center';
-    ctx.fillText(nearbyPrompt, viewW / 2, by + 21.8, bw - 46);
+    ctx.fillText(nearbyPrompt, viewW / 2, by + 19.2, bw - 20);
     ctx.restore();
   }
 }

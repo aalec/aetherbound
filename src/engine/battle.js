@@ -43,6 +43,7 @@ export class BattleEngine {
     this.banner = null;
     this.summary = null;
     this.busyTimer = 0;
+    this.speedMult = 1;
 
     // Build Ally Units (2 Front + 3 Back)
     this.allies = [];
@@ -502,6 +503,254 @@ export class BattleEngine {
     this.busyTimer = 0.62;
     this.pendingNextTurn = true;
     return true;
+  }
+
+  executeSkill(skillId, targetUnit) {
+    if (this.phase !== 'player_pick' || !this.activeUnit || !skillId) return false;
+    if (!this.canUseSkill(this.activeUnit, skillId)) return false;
+    this.selectedSkillId = skillId;
+    return this.executePlayerAction(targetUnit);
+  }
+
+  /**
+   * Smart tactical decision maker for Auto-Battle.
+   * Returns { skillId, target } or { fallback: true } when no skill is usable.
+   */
+  chooseAutoAction(actor) {
+    if (!actor || actor.hp <= 0) return { fallback: true };
+    const usableSkills = (actor.skills || []).filter(sid => this.canUseSkill(actor, sid) && SKILLS[sid]);
+    if (!usableSkills.length) return { fallback: true };
+
+    const allies = this.living('ally');
+    const enemies = this.living('enemy');
+    if (!enemies.length) return { fallback: true };
+
+    // Helper: deduplicate representative targets for row / AoE skills
+    const candidateTargetsFor = (sid) => {
+      const sk = SKILLS[sid];
+      const valid = this.getValidTargets(actor, sid);
+      if (!valid.length) return [];
+      if (sk.targetType === 'self' || sk.targetType === 'ally_all') return [actor];
+      if (sk.targetType === 'enemy_all') return [valid[0]];
+      if (sk.targetType === 'enemy_row') {
+        const seenRows = new Set();
+        const reps = [];
+        for (const u of valid) {
+          if (!seenRows.has(u.row)) {
+            seenRows.add(u.row);
+            reps.push(u);
+          }
+        }
+        return reps;
+      }
+      return valid;
+    };
+
+    const offensiveIds = usableSkills.filter(sid => (SKILLS[sid].power || 0) > 0);
+
+    // 1. PRIORITY: Interrupt any charging boss immediately!
+    const chargingBoss = enemies.find(e => e.charging);
+    if (chargingBoss && offensiveIds.length) {
+      let bestBreak = null;
+      let bestBreakScore = -Infinity;
+      for (const sid of offensiveIds) {
+        const sk = SKILLS[sid];
+        const stab = sk.element === actor.element ? 1.15 : 1.0;
+        for (const cand of candidateTargetsFor(sid)) {
+          const affected = this.resolveAffectedTargets(actor, sid, cand);
+          if (!affected.includes(chargingBoss)) continue;
+          const elMult = getElementMultiplier(sk.element, chargingBoss.element);
+          const rx = resolveReaction(chargingBoss.prime, sk.element);
+          const canInterrupt = chargingBoss.element === 'prism' ? !!rx : (elMult > 1.0 || !!rx);
+          if (!canInterrupt) continue;
+
+          const score =
+            200 +
+            (rx ? 60 : 0) +
+            elMult * 25 +
+            (sk.power || 1) * stab * 20 +
+            (affected.length - 1) * 12 -
+            (sk.cost || 0) * 6;
+          if (score > bestBreakScore) {
+            bestBreakScore = score;
+            bestBreak = { skillId: sid, target: cand };
+          }
+        }
+      }
+      if (bestBreak) return bestBreak;
+    }
+
+    // 2. PRIORITY: Heal wounded allies (<55% HP single, or 2+ allies <70% HP AoE)
+    const sortedAllies = [...allies].sort((a, b) => (a.hp / Math.max(1, a.maxHp)) - (b.hp / Math.max(1, b.maxHp)));
+    const lowestAlly = sortedAllies[0];
+    const lowestPct = lowestAlly ? lowestAlly.hp / Math.max(1, lowestAlly.maxHp) : 1;
+    const wounded70 = allies.filter(a => a.hp / Math.max(1, a.maxHp) < 0.70).length;
+
+    const aoeHealIds = usableSkills
+      .filter(sid => (SKILLS[sid].healAllScale || 0) > 0)
+      .sort((a, b) => (SKILLS[b].healAllScale || 0) - (SKILLS[a].healAllScale || 0));
+    const singleHealIds = usableSkills
+      .filter(sid => (SKILLS[sid].healScale || 0) > 0)
+      .sort((a, b) => (SKILLS[b].healScale || 0) - (SKILLS[a].healScale || 0));
+
+    if (wounded70 >= 2 && aoeHealIds.length) {
+      const strongAoe = aoeHealIds.find(sid => (SKILLS[sid].healAllScale || 0) >= 0.18);
+      if (strongAoe && (lowestPct >= 0.30 || !singleHealIds.length)) {
+        return { skillId: strongAoe, target: actor };
+      }
+    }
+    if (lowestPct < 0.55) {
+      if (singleHealIds.length && lowestAlly) {
+        return { skillId: singleHealIds[0], target: lowestAlly };
+      }
+      if (aoeHealIds.length) {
+        return { skillId: aoeHealIds[0], target: actor };
+      }
+    }
+
+    // 3. PRIORITY: Helpful Shield / Buff when Focus >= 2 (or free utility when appropriate)
+    const frontAllies = allies.filter(a => a.row === 'front');
+    const vulnerableFront = frontAllies
+      .filter(a => a.hp / Math.max(1, a.maxHp) < 0.65 && a.shield < a.maxHp * 0.12)
+      .sort((a, b) => (a.hp / Math.max(1, a.maxHp)) - (b.hp / Math.max(1, b.maxHp)))[0];
+
+    if (this.focus >= 2) {
+      // Party-wide shield before boss hit or when frontliner is hurting & unshielded
+      const aoeShieldId = usableSkills.find(sid => (SKILLS[sid].shieldAllScale || 0) > 0);
+      if (aoeShieldId) {
+        const unshieldedCount = allies.filter(a => a.shield < a.maxHp * 0.10).length;
+        if ((chargingBoss && unshieldedCount >= 2) || (vulnerableFront && unshieldedCount >= 3)) {
+          return { skillId: aoeShieldId, target: actor };
+        }
+      }
+
+      // Self taunt/shield stance for unshielded frontliner
+      const selfShieldId = usableSkills.find(sid => SKILLS[sid].targetType === 'self' && (SKILLS[sid].shieldScale || 0) > 0);
+      if (selfShieldId && actor.row === 'front' && actor.shield < actor.maxHp * 0.12 && (actor.tauntT <= 0 || actor.hp / Math.max(1, actor.maxHp) < 0.70 || !!chargingBoss)) {
+        return { skillId: selfShieldId, target: actor };
+      }
+
+      // Single-target shield on vulnerable frontliner
+      const singleShieldId = usableSkills.find(sid => SKILLS[sid].targetType === 'ally_single' && (SKILLS[sid].shieldScale || 0) > 0);
+      if (singleShieldId && vulnerableFront) {
+        return { skillId: singleShieldId, target: vulnerableFront };
+      }
+
+      // Team-wide offensive/speed buff when Focus is healthy (>=3) and team isn't already buffed
+      if (this.focus >= 3 && enemies.length >= 2) {
+        const teamBuffId = usableSkills.find(sid => {
+          const sk = SKILLS[sid];
+          if (sk.targetType !== 'ally_all' || !sk.buff) return false;
+          const tKey = `${sk.buff.stat}T`;
+          return allies.filter(a => (a.buffs?.[tKey] || 0) <= 0).length >= Math.min(3, allies.length);
+        });
+        if (teamBuffId) {
+          return { skillId: teamBuffId, target: actor };
+        }
+      }
+    }
+
+    // 4. PRIORITY: Score offensive skills across all valid targets
+    let bestAction = null;
+    let bestScore = -Infinity;
+
+    for (const sid of offensiveIds) {
+      const sk = SKILLS[sid];
+      const stab = sk.element === actor.element ? 1.15 : 1.0;
+      const atkVal = this.effStat(actor, 'atk');
+      const cost = sk.cost || 0;
+
+      for (const cand of candidateTargetsFor(sid)) {
+        const affected = this.resolveAffectedTargets(actor, sid, cand);
+        if (!affected.length) continue;
+
+        let score = 0;
+        let anyReaction = false;
+        let anyKill = false;
+
+        affected.forEach((t, idx) => {
+          const pierceFalloff = sk.targetType === 'enemy_pierce' && idx > 0 ? 0.72 : 1.0;
+          const defVal = this.effStat(t, 'def') * Math.max(0.15, 1 - (sk.ignoreDef || 0));
+          const elMult = getElementMultiplier(sk.element, t.element);
+          const rx = resolveReaction(t.prime, sk.element);
+          const estDmg = atkVal * sk.power * pierceFalloff * stab * (100 / (100 + defVal * 1.35)) * elMult;
+
+          score += estDmg;
+
+          if (rx) {
+            anyReaction = true;
+            score += 72 + estDmg * (rx.bonusMult || 0.3);
+            if (rx.effect === 'refund_focus' || rx.effect === 'row_burn') score += 20;
+          }
+
+          if (elMult > 1.0) score += 42;
+          else if (elMult < 1.0) score -= 18;
+
+          const totalEst = estDmg * (rx ? 1 + (rx.bonusMult || 0.3) : 1);
+          if (totalEst >= t.hp + t.shield) {
+            anyKill = true;
+            score += 58;
+          } else if (t.hp / Math.max(1, t.maxHp) < 0.32) {
+            score += 16;
+          }
+
+          // Priming setup value (extra high on charging Prism boss so next ally can break it)
+          if (!t.prime && sk.primeChance && ELEMENTS[sk.element]?.prime) {
+            score += 14 * sk.primeChance;
+            if (t.charging && t.element === 'prism') score += 48;
+          }
+
+          if (t.isBoss) score += 10;
+          if (sk.pushback) score += 8 * ((t.gauge || 0) / 100);
+        });
+
+        // Multi-target bonus
+        if (affected.length > 1) {
+          score += (affected.length - 1) * 14;
+        }
+
+        // Recoil safety check for non-Prism casters at low HP
+        if (sk.selfRecoilPct > 0 && actor.element !== 'prism' && actor.hp / Math.max(1, actor.maxHp) < 0.38) {
+          score -= 48;
+        }
+
+        // Focus economy: conserve Focus when low (<=1), spend surplus when high (>=4)
+        if (this.focus <= 1) {
+          if (cost === 0) score += 48;
+          else if (!anyReaction && !anyKill) score -= 32;
+        } else if (this.focus === 2) {
+          if (cost === 0) score += 12;
+        } else if (this.focus >= 4 && cost > 0) {
+          score += 16 * cost;
+        }
+
+        if (sk.focusGain > 0 && this.focus < this.maxFocus) {
+          score += 10 * sk.focusGain;
+        }
+
+        if (score > bestScore) {
+          bestScore = score;
+          bestAction = { skillId: sid, target: cand };
+        }
+      }
+    }
+
+    if (bestAction) return bestAction;
+
+    // 5. Fallback when actor only has non-offensive skills ready
+    const freeFocusSupport = usableSkills.find(sid => (SKILLS[sid].focusGain || 0) > 0);
+    const chosenId = freeFocusSupport || usableSkills[0];
+    const valid = this.getValidTargets(actor, chosenId);
+    const sk = SKILLS[chosenId];
+    let target = valid[0] || actor;
+    if (sk.targetType === 'ally_single') {
+      target = (sk.healScale || sk.shieldScale)
+        ? (lowestAlly || valid[0])
+        : ([...allies].sort((a, b) => this.effStat(b, 'atk') - this.effStat(a, 'atk'))[0] || valid[0]);
+    } else if (sk.targetType === 'self' || sk.targetType === 'ally_all') {
+      target = actor;
+    }
+    return { skillId: chosenId, target };
   }
 
   performEnemyAI() {
@@ -1088,25 +1337,26 @@ export class BattleEngine {
   }
 
   update(dt) {
+    const effDt = dt * (this.speedMult || 1);
     // Decay visual animations
-    this.shake = Math.max(0, this.shake - dt * 1.4);
+    this.shake = Math.max(0, this.shake - effDt * 1.4);
     for (const u of this.allUnits) {
-      u.lunge = Math.max(0, u.lunge - dt * 4.2);
-      u.hitFlash = Math.max(0, u.hitFlash - dt * 3.8);
+      u.lunge = Math.max(0, u.lunge - effDt * 4.2);
+      u.hitFlash = Math.max(0, u.hitFlash - effDt * 3.8);
     }
     for (let i = this.fx.length - 1; i >= 0; i--) {
       const f = this.fx[i];
-      f.t += dt;
+      f.t += effDt;
       f.life = Math.max(0, f.dur - f.t);
       if (f.t >= f.dur) this.fx.splice(i, 1);
     }
     if (this.banner) {
-      this.banner.t += dt;
+      this.banner.t += effDt;
       if (this.banner.t >= this.banner.dur) this.banner = null;
     }
 
     if (this.phase === 'animating') {
-      this.busyTimer -= dt;
+      this.busyTimer -= effDt;
       if (this.busyTimer <= 0) {
         if (this.pendingEnemyAction) {
           this.pendingEnemyAction = false;

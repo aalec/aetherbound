@@ -5,9 +5,9 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-  <meta name="theme-color" content="#171026" />
-  <title>Aetherbound — Tactical 5v5 Elemental RPG</title>
-  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230b1020'/%3E%3Cpolygon points='16,4 26,16 16,28 6,16' fill='%2338bdf8' stroke='%23f59e0b' stroke-width='2'/%3E%3C/svg%3E" />
+  <meta name="theme-color" content="#0d1117" />
+  <title>Aetherbound</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23141923'/%3E%3Cpolygon points='16,5 25,16 16,27 7,16' fill='%2338bdf8'/%3E%3C/svg%3E" />
   <link rel="stylesheet" href="./styles.css" />
 </head>
 <body>
@@ -16,7 +16,6 @@
 
     <main class="canvas-wrap">
       <canvas id="gameCanvas"></canvas>
-      <div class="toast hidden" id="toastBox"></div>
     </main>
 
     <section class="bottom-bar" id="worldControls"></section>
@@ -24,6 +23,7 @@
   </div>
 
   <div class="modal-backdrop hidden" id="modalRoot"></div>
+  <div class="toast hidden" id="toastBox" role="status"></div>
 
   <script type="module" src="./src/main.js"></script>
 </body>

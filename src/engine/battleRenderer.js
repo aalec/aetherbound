@@ -7,24 +7,21 @@ import { drawCharacterBody, renderCharacterAvatarCanvas } from './sprites.js';
 
 export { drawCharacterBody };
 
-const PLATE = 'rgba(22, 16, 34, 0.92)';
+const PLATE = 'rgba(15, 23, 42, 0.90)';
+const UI_FONT = '-apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif';
 
 /** Vertical distance from a unit's origin to its feet, before unit scale. */
 const footOf = (layout) => (layout.shortLandscape ? 19 : layout.compact ? 19 : 22);
 
-/** Lacquered plate with a metal edge and a faint bevel: the battle HUD's one surface. */
-function plate(ctx, x, y, w, h, r, border, bw = 1.1) {
+/** Clean dark-slate rounded plate with a crisp border. */
+function plate(ctx, x, y, w, h, r, border, bw = 1) {
   ctx.fillStyle = PLATE;
   ctx.beginPath();
   ctx.roundRect(x, y, w, h, r);
   ctx.fill();
-  ctx.strokeStyle = border;
+  ctx.strokeStyle = border || 'rgba(148, 163, 184, 0.35)';
   ctx.lineWidth = bw;
   ctx.stroke();
-  ctx.fillStyle = 'rgba(255, 238, 205, 0.09)';
-  ctx.beginPath();
-  ctx.roundRect(x + 1.5, y + 1.5, w - 3, Math.max(2, h * 0.34), Math.max(1, r - 1.5));
-  ctx.fill();
 }
 
 function primeColor(prime) {
@@ -416,10 +413,10 @@ export class BattleRenderer {
 
     // Clean row labels tucked neatly near bottom
     const labelY = shortLandscape ? viewH - 5 : Math.min(viewH - 7, botY + 10);
-    ctx.shadowColor = 'rgba(16, 8, 30, 0.9)';
+    ctx.shadowColor = 'rgba(15, 23, 42, 0.9)';
     ctx.shadowBlur = 3;
-    ctx.fillStyle = 'rgba(255, 242, 214, 0.72)';
-    ctx.font = useShortLabels ? `700 9px ${SERIF}` : `700 11px ${SERIF}`;
+    ctx.fillStyle = 'rgba(226, 232, 240, 0.68)';
+    ctx.font = useShortLabels ? `700 8.5px ${UI_FONT}` : `700 10px ${UI_FONT}`;
     ctx.textAlign = 'center';
     ctx.fillText(useShortLabels ? 'BACK' : 'ALLY BACK (3)', slots.labelXs.allyBack, labelY);
     ctx.fillText(useShortLabels ? 'FRONT' : 'ALLY FRONT (2)', slots.labelXs.allyFront, labelY);
@@ -767,16 +764,16 @@ export class BattleRenderer {
       ctx.fillRect(bx + 1, barY - 1, Math.max(2, bw * shRatio - 2), 1);
     }
 
-    // Subtle tier stars dot indicator on top-left corner of plate when Tier > 1
+    // Subtle tier badge on top-left corner of plate when Tier > 1
     if (u.tier > 1) {
       ctx.fillStyle = '#fde047';
-      ctx.font = tight ? '800 7px system-ui, sans-serif' : '800 7.5px system-ui, sans-serif';
+      ctx.font = tight ? `700 7px ${UI_FONT}` : `700 7.5px ${UI_FONT}`;
       ctx.textAlign = 'left';
       ctx.strokeStyle = INK;
-      ctx.lineWidth = 2.6;
+      ctx.lineWidth = 2.4;
       ctx.lineJoin = 'round';
-      ctx.strokeText(`★${u.tier}`, plateX + 2, plateY - 2);
-      ctx.fillText(`★${u.tier}`, plateX + 2, plateY - 2);
+      ctx.strokeText(`T${u.tier}`, plateX + 2, plateY - 2);
+      ctx.fillText(`T${u.tier}`, plateX + 2, plateY - 2);
     }
 
     // === FLOATING TACTICAL CALLOUT BADGES (WEAK / RESIST / REACTION / BREAK!) ===
@@ -786,8 +783,8 @@ export class BattleRenderer {
       let callout = null;
       let col = '#facc15';
 
-      if (u.charging && (mult > 1.0 || rx)) {
-        callout = '⚡ BREAK!';
+      if (u.charging && (u.element === 'prism' ? !!rx : (mult > 1.0 || !!rx))) {
+        callout = 'BREAK!';
         col = '#38bdf8';
       } else if (rx) {
         callout = `${rx.name}!`;
@@ -801,27 +798,24 @@ export class BattleRenderer {
       }
 
       if (callout) {
-        const emphasized = isPreview;
-        ctx.font = emphasized
-          ? (tight ? '900 8px system-ui, sans-serif' : '900 10px system-ui, sans-serif')
-          : (tight ? '800 7px system-ui, sans-serif' : '800 9px system-ui, sans-serif');
-        const tw = ctx.measureText(callout).width + (emphasized ? 14 : 10);
-        const bh = tight ? (emphasized ? 14 : 12.5) : (emphasized ? 17 : 14.5);
-        const bob = emphasized ? Math.sin(time * 8) * 1.5 : 0;
-        const cy = plateY - bh - (shortLandscape ? 3 : 5) + bob;
+        // Keep font, size, and Y position strictly constant on hover so badges never jump
+        ctx.font = tight ? `700 7.5px ${UI_FONT}` : `700 9px ${UI_FONT}`;
+        const tw = ctx.measureText(callout).width + 12;
+        const bh = tight ? 13 : 15;
+        const cy = plateY - bh - (shortLandscape ? 3 : 4);
         const badgeCenterX = plateX + plateW / 2;
 
-        ctx.fillStyle = emphasized ? 'rgba(22, 16, 34, 0.96)' : 'rgba(22, 16, 34, 0.88)';
+        ctx.fillStyle = isPreview ? 'rgba(15, 23, 42, 0.96)' : 'rgba(15, 23, 42, 0.88)';
         ctx.beginPath();
         ctx.roundRect(badgeCenterX - tw / 2, cy, tw, bh, 999);
         ctx.fill();
         ctx.strokeStyle = col;
-        ctx.lineWidth = emphasized ? 1.8 : 1.1;
+        ctx.lineWidth = isPreview ? 1.5 : 1;
         ctx.stroke();
 
         ctx.fillStyle = col;
         ctx.textAlign = 'center';
-        ctx.fillText(callout, badgeCenterX, cy + bh - (tight ? 3.5 : 4.5));
+        ctx.fillText(callout, badgeCenterX, cy + bh - (tight ? 3.5 : 4.2));
       }
     }
 
@@ -955,7 +949,7 @@ export class BattleRenderer {
 
     // Measure active unit's clean full name pill (no mid-word chop!)
     const activeUnit = queue[0];
-    const nameFont = `700 ${shortLandscape ? 10.5 : compact ? 11 : 12.5}px ${SERIF}`;
+    const nameFont = `700 ${shortLandscape ? 10.5 : compact ? 11 : 12}px ${UI_FONT}`;
     ctx.font = nameFont;
     const rawNameW = ctx.measureText(activeUnit.name).width;
     const maxNamePillTextW = compact ? 92 : shortLandscape ? 115 : 140;
@@ -979,19 +973,11 @@ export class BattleRenderer {
     );
     const startX = (W - barW) / 2;
 
-    plate(ctx, startX, barY, barW, barH, shortLandscape ? 8 : 10, 'rgba(201, 160, 90, 0.8)', 1.3);
-    for (const x of [startX, startX + barW]) {
-      const d = new Path2D(starD(x, barY + barH / 2, 5.5, 0.5));
-      ctx.fillStyle = GOLD_LT;
-      ctx.fill(d);
-      ctx.strokeStyle = INK;
-      ctx.lineWidth = 1;
-      ctx.stroke(d);
-    }
+    plate(ctx, startX, barY, barW, barH, shortLandscape ? 8 : 10, 'rgba(148, 163, 184, 0.34)', 1);
 
     if (showHeader) {
-      ctx.fillStyle = '#d9bd8a';
-      ctx.font = `700 9.5px ${SERIF}`;
+      ctx.fillStyle = '#94a3b8';
+      ctx.font = `700 9.5px ${UI_FONT}`;
       ctx.textAlign = 'left';
       ctx.fillText('TURN ORDER', startX + padX, barY + barH / 2 + 3.2);
     }
@@ -1006,31 +992,28 @@ export class BattleRenderer {
       const elColor = ELEMENTS[u.element]?.color || '#cbd5e1';
 
       if (isNow) {
-        const glow = 0.68 + Math.sin(time * 5.2) * 0.32;
-        const activeRingCol = isAlly ? '#34d399' : '#facc15';
+        const activeRingCol = isAlly ? '#38bdf8' : '#f59e0b';
 
-        // Active unit expanded pill (portrait + clean full name!)
-        ctx.fillStyle = isAlly ? 'rgba(16, 42, 62, 0.94)' : 'rgba(54, 18, 30, 0.94)';
+        // Active unit expanded pill (portrait + clean full name)
+        ctx.fillStyle = isAlly ? 'rgba(15, 39, 64, 0.94)' : 'rgba(54, 18, 30, 0.94)';
         ctx.beginPath();
         ctx.roundRect(curX - 1, slotY - 1, activeChipW + 2, avatarSize + 2, avatarRadius + 2);
         ctx.fill();
         ctx.strokeStyle = activeRingCol;
-        ctx.globalAlpha = 0.70 + glow * 0.30;
-        ctx.lineWidth = 2;
+        ctx.lineWidth = 1.6;
         ctx.stroke();
-        ctx.globalAlpha = 1;
 
-        // Mini portrait inside glowing gold/emerald ring
+        // Mini portrait inside clean accent border
         this._drawTimelineAvatar(ctx, u, curX, slotY, avatarSize, avatarRadius);
-        ctx.strokeStyle = `rgba(250, 204, 21, ${glow})`;
-        ctx.lineWidth = 1.8;
+        ctx.strokeStyle = activeRingCol;
+        ctx.lineWidth = 1.4;
         ctx.beginPath();
         ctx.roundRect(curX, slotY, avatarSize, avatarSize, avatarRadius);
         ctx.stroke();
 
         // Active unit clean full name next to portrait
         const txtX = curX + avatarSize + 6;
-        ctx.fillStyle = '#fdf6e4';
+        ctx.fillStyle = '#f8fafc';
         ctx.font = nameFont;
         ctx.textAlign = 'left';
         ctx.fillText(u.name, txtX, barY + barH / 2 + 3.5, nameTextW);
@@ -1056,7 +1039,7 @@ export class BattleRenderer {
         // Upcoming unit mini-portrait chip with cyan (ally) or rose (enemy) border
         this._drawTimelineAvatar(ctx, u, curX, slotY, avatarSize, avatarRadius);
         ctx.strokeStyle = sideBorder;
-        ctx.lineWidth = 1.6;
+        ctx.lineWidth = 1.4;
         ctx.beginPath();
         ctx.roundRect(curX, slotY, avatarSize, avatarSize, avatarRadius);
         ctx.stroke();
@@ -1078,39 +1061,19 @@ export class BattleRenderer {
 
     ctx.save();
     ctx.globalAlpha = alpha;
-    ctx.font = `700 ${tight ? 11.5 : 15}px ${SERIF}`;
+    ctx.font = `700 ${tight ? 11 : 13.5}px ${UI_FONT}`;
     const tw = ctx.measureText(b.text).width;
-    const bw = Math.min(W - 24, tw + 36);
-    const bh = shortLandscape ? 22 : compact ? 26 : 30;
+    const bw = Math.min(W - 24, tw + 28);
+    const bh = shortLandscape ? 22 : compact ? 25 : 28;
     const bx = (W - bw) / 2;
     const by = shortLandscape ? 38 : compact ? 50 : 58;
 
     const col = b.color || '#facc15';
+    plate(ctx, bx, by, bw, bh, 7, col, 1.5);
 
-    // Swallow-tailed ribbon behind an engraved plate
-    const open = Math.min(1, k / 0.1);
-    ctx.translate(W / 2, 0);
-    ctx.scale(0.6 + 0.4 * open, 1);
-    ctx.translate(-W / 2, 0);
-    const tail = Math.min(18, bx - 2);
-    for (const d of [-1, 1]) {
-      const ex = d < 0 ? bx + 8 : bx + bw - 8;
-      ctx.beginPath();
-      ctx.moveTo(ex, by + 5); ctx.lineTo(ex + d * (tail + 8), by + 5); ctx.lineTo(ex + d * (tail + 1), by + 5 + bh / 2);
-      ctx.lineTo(ex + d * (tail + 8), by + 5 + bh); ctx.lineTo(ex, by + 5 + bh);
-      ctx.closePath();
-      ctx.fillStyle = mix(col, '#1c1140', 0.5);
-      ctx.fill();
-      ctx.strokeStyle = INK;
-      ctx.lineWidth = 1.4;
-      ctx.stroke();
-    }
-    plate(ctx, bx, by, bw, bh, 5, col, 2);
-    for (const d of [-1, 1]) fill(ctx, starD(W / 2 + d * (bw / 2 - 11), by + bh / 2, 5, 0.34), col);
-
-    ctx.fillStyle = '#fff6dc';
+    ctx.fillStyle = '#f8fafc';
     ctx.textAlign = 'center';
-    ctx.fillText(b.text, W / 2, by + bh / 2 + 4.4, bw - 36);
+    ctx.fillText(b.text, W / 2, by + bh / 2 + (tight ? 3.8 : 4.5), bw - 22);
     ctx.restore();
   }
 }

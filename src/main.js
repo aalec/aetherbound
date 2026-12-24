@@ -31,6 +31,38 @@ let mode = 'world'; // 'world' | 'battle'
 let battle = null;
 let summaryTimeoutId = null;
 
+// === BATTLE PREFERENCES & AUTO-BATTLE STATE ===
+const PREFS_KEY = 'aetherbound_prefs_v1';
+function loadPrefs() {
+  try {
+    const raw = localStorage.getItem(PREFS_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed && (parsed.battleSpeed === 1 || parsed.battleSpeed === 2)) {
+        return { battleSpeed: parsed.battleSpeed };
+      }
+    }
+  } catch {
+    // Ignore storage errors
+  }
+  return { battleSpeed: 1 };
+}
+
+function savePrefs() {
+  try {
+    localStorage.setItem(PREFS_KEY, JSON.stringify({ battleSpeed }));
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+let autoBattle = false; // Remembered across battles during session
+let battleSpeed = loadPrefs().battleSpeed; // 1 | 2, persisted in localStorage
+let autoTurnDelay = 0;
+let lastAutoTurnKey = '';
+let lastSmartSelectTurnKey = '';
+const lastUsedSkillByChar = {}; // charId -> last manually cast skillId
+
 const worldRenderer = new WorldRenderer();
 const battleRenderer = new BattleRenderer();
 
@@ -38,6 +70,7 @@ const battleRenderer = new BattleRenderer();
 const keys = {};
 let moveTarget = null;
 let moveQueue = [];
+let pendingWorldInteract = null; // { type: 'town' | 'enemy', ref? }
 let curVx = 0;
 let curVy = 0;
 let walkPhase = 0;
@@ -92,6 +125,7 @@ function showToast(msg, color = '#38bdf8') {
 function clearMovementState() {
   moveTarget = null;
   moveQueue = [];
+  pendingWorldInteract = null;
   curVx = 0;
   curVy = 0;
   blockedTimer = 0;
@@ -345,6 +379,58 @@ const modals = new ModalManager(
   showToast
 );
 
+function toggleAutoBattle() {
+  if (mode !== 'battle' || !battle || battle.phase === 'victory' || battle.phase === 'defeat') return;
+  autoBattle = !autoBattle;
+  autoTurnDelay = 0;
+  lastAutoTurnKey = '';
+  renderTopBar();
+  lastBattleHudKey = '';
+  renderBattleHud();
+}
+
+function toggleBattleSpeed() {
+  battleSpeed = battleSpeed === 1 ? 2 : 1;
+  savePrefs();
+  if (battle) battle.speedMult = battleSpeed;
+  renderTopBar();
+}
+
+function applySmartDefaultSkill() {
+  if (!battle || battle.phase !== 'player_pick' || !battle.activeUnit || battle.activeUnit.side !== 'ally') return;
+  const actor = battle.activeUnit;
+  const turnKey = `${battle.turnCount}|${actor.uid}`;
+  if (turnKey === lastSmartSelectTurnKey) return;
+  lastSmartSelectTurnKey = turnKey;
+
+  const remembered = lastUsedSkillByChar[actor.charId];
+  if (remembered && actor.skills.includes(remembered) && canActorUseSkill(actor, remembered)) {
+    battle.selectedSkillId = remembered;
+    return;
+  }
+  const freeBasic = actor.skills.find(sid => (SKILLS[sid]?.cost || 0) === 0 && canActorUseSkill(actor, sid));
+  if (freeBasic) {
+    battle.selectedSkillId = freeBasic;
+    return;
+  }
+  battle.selectedSkillId = actor.skills.find(sid => canActorUseSkill(actor, sid)) || null;
+}
+
+function executeManualSkill(skillId, targetUnit) {
+  if (!battle || battle.phase !== 'player_pick' || !battle.activeUnit) return false;
+  const actor = battle.activeUnit;
+  if (!skillId || !canActorUseSkill(actor, skillId)) return false;
+  const ok = typeof battle.executeSkill === 'function'
+    ? battle.executeSkill(skillId, targetUnit)
+    : battle.executePlayerAction(targetUnit);
+  if (ok) {
+    if (actor.charId) lastUsedSkillByChar[actor.charId] = skillId;
+    lastBattleHudKey = '';
+    renderBattleHud();
+  }
+  return ok;
+}
+
 function startBattle(squadDef) {
   if (summaryTimeoutId) {
     clearTimeout(summaryTimeoutId);
@@ -354,6 +440,9 @@ function startBattle(squadDef) {
   clearMovementState();
   clearAllKeys();
   lastBattleHudKey = '';
+  autoTurnDelay = 0;
+  lastAutoTurnKey = '';
+  lastSmartSelectTurnKey = '';
   battleRenderer.hoveredUid = null;
   battleRenderer.previewUid = null;
 
@@ -379,15 +468,20 @@ function startBattle(squadDef) {
         battleRenderer.hoveredUid = null;
         battleRenderer.previewUid = null;
         lastBattleHudKey = '';
+        autoTurnDelay = 0;
+        lastAutoTurnKey = '';
+        lastSmartSelectTurnKey = '';
         battleHud.classList.add('hidden');
         worldControls.classList.remove('hidden');
         renderTopBar();
         renderWorldControls();
       });
-    }, 450);
+    }, Math.round(450 / battleSpeed));
   });
 
+  currentBattle.speedMult = battleSpeed;
   battle = currentBattle;
+  applySmartDefaultSkill();
   renderTopBar();
   renderBattleHud();
 }
@@ -417,26 +511,26 @@ function renderTopBar() {
   const g = computeGlobalBonuses(state);
   const activeParty = [...state.party.front, ...state.party.back];
   const avgLv = Math.round(activeParty.reduce((s, id) => s + state.roster[id].level, 0) / Math.max(1, activeParty.length));
-  const canRetreat = mode === 'battle' && battle && battle.phase !== 'victory' && battle.phase !== 'defeat';
+  const battleActive = mode === 'battle' && battle && battle.phase !== 'victory' && battle.phase !== 'defeat';
 
   hudTop.innerHTML = `
     <div class="top-left">
-      <span class="brand-title">AETHERBOUND</span>
-      <span class="zone-pill">${mode === 'battle' ? `5v5 · ${battle?.squadDef.name || ''}` : biome.name}</span>
+      <span class="brand">Aetherbound</span>
+      <span class="zone-pill">${mode === 'battle' ? (battle?.squadDef.name || 'Battle') : biome.name}</span>
       <span class="gold-pill">${state.gold}g</span>
-      <span class="muted xs hide-sm">Avg Lv.${avgLv}</span>
+      <span class="lv-pill">Lv.${avgLv}</span>
     </div>
-    <div class="top-actions">
+    <div class="top-right">
       ${mode === 'world' ? `
-        <button class="nav-btn" id="btnSquad" title="Shortcut: P">Squad &amp; Builds</button>
-        <button class="nav-btn ${readyQ > 0 ? 'pulse-btn' : ''}" id="btnTown" title="Shortcut: T">
-          Town / Quests ${readyQ > 0 ? `<span class="notif-dot">${readyQ}</span>` : ''}
-        </button>
-        <button class="nav-btn" id="btnGlobals" title="Shortcut: G">Globals (${g.sources.length})</button>
+        <button class="nav-btn" id="btnSquad" title="Squad &amp; Builds (P)">Squad</button>
+        <button class="nav-btn ${readyQ > 0 ? 'is-active' : ''}" id="btnTown" title="Town &amp; Quests (T)">Town${readyQ > 0 ? ` (${readyQ})` : ''}</button>
+        <button class="nav-btn" id="btnGlobals" title="Global Bonuses (G)">Globals (${g.sources.length})</button>
       ` : `
-        <button class="nav-btn" id="btnRetreat" ${canRetreat ? '' : 'disabled'}>Retreat</button>
+        <button class="nav-btn ${autoBattle ? 'is-active' : ''}" id="btnAuto" title="Auto-Battle (A)" ${battleActive ? '' : 'disabled'}>Auto</button>
+        <button class="nav-btn ${battleSpeed > 1 ? 'is-active' : ''}" id="btnSpeed" title="Battle Speed (S)">${battleSpeed}×</button>
+        <button class="nav-btn" id="btnRetreat" ${battleActive ? '' : 'disabled'}>Retreat</button>
       `}
-      <button class="nav-btn" id="btnGuide" title="Shortcut: ?">?</button>
+      <button class="nav-btn" id="btnGuide" title="Guide (?)">?</button>
       <button class="nav-btn" id="btnMute" title="${sfx.muted ? 'Unmute Audio' : 'Mute Audio'}" aria-label="${sfx.muted ? 'Unmute Audio' : 'Mute Audio'}">${sfx.muted
         ? '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="display:block"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="22" y1="9" x2="16" y2="15"/><line x1="16" y1="9" x2="22" y2="15"/></svg>'
         : '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="display:block"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>'}</button>
@@ -450,6 +544,8 @@ function renderTopBar() {
   bind('btnSquad', () => modals.openSquad());
   bind('btnTown', () => openTownWithFastTravel());
   bind('btnGlobals', () => modals.openGlobals());
+  bind('btnAuto', () => toggleAutoBattle());
+  bind('btnSpeed', () => toggleBattleSpeed());
   bind('btnGuide', () => modals.openGuide());
   bind('btnMute', () => {
     sfx.muted = !sfx.muted;
@@ -466,6 +562,9 @@ function renderTopBar() {
     battleRenderer.hoveredUid = null;
     battleRenderer.previewUid = null;
     lastBattleHudKey = '';
+    autoTurnDelay = 0;
+    lastAutoTurnKey = '';
+    lastSmartSelectTurnKey = '';
     clearMovementState();
     state.player.x = TOWN.gateX + 45;
     state.player.y = TOWN.gateY;
@@ -494,15 +593,15 @@ function renderWorldControls() {
           return `<button class="mini-card" data-open-char="${id}">
             <div style="display:flex;align-items:center;gap:7px;width:100%">
               ${avatarUrl
-                ? `<img src="${avatarUrl}" alt="${def.name}" style="width:32px;height:32px;border-radius:7px;flex-shrink:0;background:#0f172a;border:1.5px solid ${el.color}88;object-fit:contain" />`
-                : `<span style="width:28px;height:28px;border-radius:7px;flex-shrink:0;display:inline-flex;align-items:center;justify-content:center;background:${el.bg};border:1.5px solid ${el.color}88;color:${el.color};font-weight:900;font-size:12px">${def.name[0]}</span>`}
+                ? `<img class="avatar-thumb avatar-sm" src="${avatarUrl}" alt="${def.name}" style="border-color:${el.color}88" />`
+                : `<span class="avatar-thumb avatar-sm" style="display:inline-flex;align-items:center;justify-content:center;background:${el.bg};border-color:${el.color}88;color:${el.color};font-weight:800;font-size:12px">${def.name[0]}</span>`}
               <div style="flex:1;min-width:0;display:flex;flex-direction:column;gap:3px">
-                <div class="row-between">
+                <div style="display:flex;align-items:center;justify-content:space-between;gap:4px">
                   <strong style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:12px">${def.name}</strong>
-                  <span class="tier-mini">T${inst.tier}</span>
+                  <span class="xs muted">T${inst.tier}</span>
                 </div>
                 <div class="mini-hp"><div style="width:${hpPct}%;background:${hpColor}"></div></div>
-                <div class="row-between xs muted" style="font-size:10.5px">
+                <div style="display:flex;align-items:center;justify-content:space-between;font-size:10.5px" class="xs muted">
                   <span>${isFront ? 'Front' : 'Back'} · Lv.${inst.level}</span>
                   <span style="color:${el.color};font-weight:700">${el.name}</span>
                 </div>
@@ -514,7 +613,7 @@ function renderWorldControls() {
       <div class="world-action-slot">
         ${nearbyAction
           ? `<button class="btn-primary" id="btnContextAction">${nearbyAction.label}</button>`
-          : `<span class="xs muted">Tap/drag map or WASD to explore · [P] Squad · [T] Town · [G] Globals · [?] Guide</span>`}
+          : `<span class="xs muted">Tap map or use WASD to explore · P Squad · T Town · G Globals</span>`}
       </div>
     </div>
   `;
@@ -556,7 +655,6 @@ function canActorUseSkill(actor, sid) {
 
 function triggerFallbackFocus() {
   if (!battle || battle.phase !== 'player_pick') return;
-  battleRenderer.previewUid = null;
   if (typeof battle.executeFallbackFocus === 'function') {
     battle.executeFallbackFocus();
   } else {
@@ -575,31 +673,19 @@ function renderBattleHud() {
   const actor = battle.activeUnit;
   const isPlayerTurn = battle.phase === 'player_pick' && actor && actor.side === 'ally';
   const selSk = battle.selectedSkillId ? SKILLS[battle.selectedSkillId] : null;
-  const canUseSelected = isPlayerTurn && canActorUseSkill(actor, battle.selectedSkillId);
-  const validTargets = canUseSelected && selSk ? battle.getValidTargets(actor, battle.selectedSkillId) : [];
-
-  // Validate active mobile preview target
-  let previewTarget = null;
-  if (canUseSelected && selSk && battleRenderer.previewUid) {
-    const candidate = battle.allUnits.find(u => u.uid === battleRenderer.previewUid && u.hp > 0);
-    if (candidate && validTargets.includes(candidate)) {
-      previewTarget = candidate;
-    } else {
-      battleRenderer.previewUid = null;
-    }
-  }
+  const canUseSelected = isPlayerTurn && !autoBattle && canActorUseSkill(actor, battle.selectedSkillId);
 
   const skillsSig = actor?.skills?.join(',') || '';
   const cooldownSig = JSON.stringify(actor?.skillCooldowns || {});
-  const key = `${battle.phase}|${actor?.uid || ''}|${skillsSig}|${cooldownSig}|${battle.selectedSkillId || ''}|${battle.focus}|${battle.turnCount}|${battleRenderer.previewUid || ''}|${battle.log[0] || ''}`;
+  const key = `${battle.phase}|${autoBattle ? 1 : 0}|${actor?.uid || ''}|${skillsSig}|${cooldownSig}|${battle.selectedSkillId || ''}|${battle.focus}|${battle.turnCount}|${battle.log[0] || ''}`;
   if (key === lastBattleHudKey) return;
   lastBattleHudKey = key;
 
   const affordableSkills = isPlayerTurn
     ? actor.skills.filter(sid => canActorUseSkill(actor, sid))
     : [];
-  const hasZeroAffordable = isPlayerTurn && affordableSkills.length === 0;
-  const autoCastable = isPlayerTurn && !hasZeroAffordable && isAutoCastSkill(selSk) && canUseSelected;
+  const hasZeroAffordable = isPlayerTurn && !autoBattle && affordableSkills.length === 0;
+  const autoCastable = isPlayerTurn && !autoBattle && !hasZeroAffordable && isAutoCastSkill(selSk) && canUseSelected;
 
   const actorEl = actor ? (ELEMENTS[actor.element] || ELEMENTS.aether) : ELEMENTS.aether;
   let actorAvatar = '';
@@ -623,51 +709,77 @@ function renderBattleHud() {
     }
   }
 
-  let promptHtml = '';
-  if (hasZeroAffordable) {
-    const hasCdBlock = actor.skills.some(sid => (actor.skillCooldowns?.[sid] || 0) > 0);
-    promptHtml = `<span class="xs" style="color:#facc15">${hasCdBlock ? 'No ready skills!' : 'Out of Focus!'} Use Focus Surge (+1 FOC &amp; Brace) [Space]</span>`;
-  } else if (previewTarget && selSk) {
-    promptHtml = `
-      <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
-        <span class="xs" style="color:#facc15">Tap <strong>${previewTarget.name}</strong> again to cast ${selSk.name}!</span>
-        <button class="btn-primary btn-sm" id="btnConfirmPreview">Confirm ${selSk.name}</button>
-      </div>
-    `;
+  let actionSlotHtml = '';
+  if (autoBattle && battle.phase !== 'victory' && battle.phase !== 'defeat') {
+    actionSlotHtml = `<span class="xs muted">Auto-Battle active</span>`;
+  } else if (hasZeroAffordable) {
+    actionSlotHtml = `<span class="xs muted">No skills ready — Space to Brace</span>`;
   } else if (autoCastable) {
-    promptHtml = `<button class="btn-primary btn-sm" id="btnCastNow">Cast ${selSk.name} Now</button>`;
+    actionSlotHtml = `<button class="btn-primary" id="btnCastNow">Cast ${selSk.name}</button>`;
   } else if (canUseSelected && selSk) {
-    promptHtml = `<span class="xs" style="color:#facc15">Tap a highlighted ${selSk.targetType.startsWith('ally') ? 'ally' : 'enemy'} above to cast ${selSk.name}</span>`;
+    actionSlotHtml = `<span class="xs muted">Tap ${selSk.targetType.startsWith('ally') ? 'an ally' : 'an enemy'} to cast</span>`;
+  } else {
+    actionSlotHtml = `<span class="xs muted">Turn ${battle.turnCount}</span>`;
   }
 
-  const skillCols = isPlayerTurn && !hasZeroAffordable
-    ? Math.max(1, actor.skills.length)
-    : 4;
+  const showSkills = isPlayerTurn && !autoBattle && !hasZeroAffordable;
+  const skillCols = showSkills ? Math.max(1, actor.skills.length) : 4;
+
+  let gridHtml = '';
+  if (showSkills) {
+    gridHtml = actor.skills.map((sid, idx) => {
+      const sk = SKILLS[sid];
+      if (!sk) return '';
+      const cd = actor.skillCooldowns?.[sid] || 0;
+      const canUse = canActorUseSkill(actor, sid);
+      const selected = battle.selectedSkillId === sid && canUse;
+      const el = ELEMENTS[sk.element] || ELEMENTS.aether;
+      const isAffinity = sk.element === actor.element;
+      const costClass = cd > 0 ? 'cost-tag cd-tag' : (sk.cost === 0 ? 'cost-tag free' : 'cost-tag');
+      const costLabel = cd > 0 ? `CD ${cd}t` : (sk.cost === 0 ? '+1 FOC' : `${sk.cost} FOC`);
+      const costStyle = cd > 0 ? '' : ` style="border-color:${el.color}66;color:${el.color}"`;
+      return `
+        <button class="bskill-btn ${selected ? 'selected' : ''}" data-bskill="${sid}" ${canUse ? '' : 'disabled'}>
+          <div class="bskill-head">
+            <span class="bskill-name">${idx + 1}. ${sk.name}</span>
+            <div class="bskill-tags">
+              ${isAffinity ? '<span class="affinity-tag" title="Element Affinity +15%">+15%</span>' : ''}
+              <span class="${costClass}"${costStyle}>${costLabel}</span>
+            </div>
+          </div>
+          <div class="bskill-desc">${sk.desc}</div>
+        </button>
+      `;
+    }).join('');
+  } else if (hasZeroAffordable) {
+    gridHtml = `<div class="bhud-waiting"><button class="btn-primary" id="btnFallbackFocus">Focus Surge (+1 FOC &amp; Brace)</button></div>`;
+  } else if (autoBattle && isPlayerTurn) {
+    gridHtml = `<div class="bhud-waiting">Auto-Battle active — tap Auto to take control</div>`;
+  } else if (battle.phase === 'victory') {
+    gridHtml = `<div class="bhud-waiting">Victory</div>`;
+  } else if (battle.phase === 'defeat') {
+    gridHtml = `<div class="bhud-waiting">Defeat</div>`;
+  } else if (actor && actor.side === 'enemy') {
+    gridHtml = `<div class="bhud-waiting">Enemy turn — ${actor.name}</div>`;
+  } else {
+    gridHtml = `<div class="bhud-waiting">Resolving turn…</div>`;
+  }
 
   battleHud.innerHTML = `
     <div class="bhud-top">
       <div class="bhud-actor">
         ${actor ? `
           ${actorAvatar
-            ? `<img class="avatar-thumb avatar-sm" src="${actorAvatar}" alt="${actor.name}" style="--el-color:${actorEl.color};border-color:${actorEl.color}" />`
-            : `<span class="avatar-thumb avatar-sm avatar-fallback" style="background:${actorEl.bg};border-color:${actorEl.color};color:${actorEl.color}">${actor.name[0]}</span>`}
-          <div style="display:flex;flex-direction:column;gap:2px;min-width:0">
-            <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
-              <strong>${actor.name}</strong>
-              <span class="el-badge" style="background:${actorEl.bg};color:${actorEl.color};border-color:${actorEl.color}55">${actorEl.name}</span>
-              <span class="xs muted">${actor.side === 'ally' ? `Lv.${actor.level} T${actor.tier} (${actor.row.toUpperCase()})` : 'Enemy Turn…'}</span>
-            </div>
-            ${actor.side === 'ally' && actor.passive ? `
-              <div class="xs muted" style="font-size:10.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:520px" title="${actor.passive.name}: ${actor.passive.desc}">
-                <strong style="color:#cbd5e1">${actor.passive.name}:</strong> ${actor.passive.desc}
-              </div>
-            ` : ''}
-          </div>
+            ? `<img class="avatar-thumb avatar-sm" src="${actorAvatar}" alt="${actor.name}" style="border-color:${actorEl.color}" />`
+            : `<span class="avatar-thumb avatar-sm" style="display:inline-flex;align-items:center;justify-content:center;background:${actorEl.bg};border-color:${actorEl.color};color:${actorEl.color};font-weight:800;font-size:12px">${actor.name[0]}</span>`}
+          <strong>${actor.name}</strong>
+          <span class="el-badge" style="background:${actorEl.bg};color:${actorEl.color};border-color:${actorEl.color}55">${actorEl.name}</span>
+          <span class="xs muted">${actor.side === 'ally' ? `Lv.${actor.level} · T${actor.tier} · ${actor.row === 'front' ? 'Front' : 'Back'}` : (actor.isBoss ? 'Boss' : 'Enemy')}</span>
         ` : ''}
       </div>
       <div class="bhud-right">
         <div class="focus-bar">
-          <span class="xs muted">TEAM FOCUS</span>
+          <span class="xs muted">Focus</span>
           ${[0, 1, 2, 3, 4].map(i => `<span class="f-pip ${i < battle.focus ? 'on' : ''}"></span>`).join('')}
           <strong class="xs">${battle.focus}/5</strong>
         </div>
@@ -675,41 +787,18 @@ function renderBattleHud() {
     </div>
 
     <div class="bhud-log-row">
-      <span class="xs muted">${battle.log[0] || ''}</span>
-      ${promptHtml}
+      <span class="bhud-log-text">${battle.log[0] || ''}</span>
+      <div class="bhud-action-slot">${actionSlotHtml}</div>
     </div>
 
     <div class="battle-skill-grid" style="--skill-cols:${skillCols}">
-      ${isPlayerTurn
-        ? hasZeroAffordable
-          ? `<button class="btn-primary" id="btnFallbackFocus" style="grid-column:1 / -1;padding:10px 14px">Focus Surge (+1 FOC &amp; Brace)</button>`
-          : actor.skills.map((sid, idx) => {
-              const sk = SKILLS[sid];
-              if (!sk) return '';
-              const cd = actor.skillCooldowns?.[sid] || 0;
-              const canUse = canActorUseSkill(actor, sid);
-              const selected = battle.selectedSkillId === sid && canUse;
-              const el = ELEMENTS[sk.element] || ELEMENTS.aether;
-              const isAffinity = sk.element === actor.element;
-              return `
-                <button class="bskill-btn ${selected ? 'selected' : ''}" data-bskill="${sid}" ${canUse ? '' : 'disabled'}>
-                  <div class="bskill-head">
-                    <strong class="bskill-title"><span class="hotkey">${idx + 1}</span><span class="bskill-name">${sk.name}</span></strong>
-                    <div class="bskill-tags">
-                      ${isAffinity ? '<span class="affinity-tag" title="Element Affinity +15%">✦+15%</span>' : ''}
-                      <span class="cost-tag${cd > 0 ? ' cd-tag' : ''}"${cd > 0 ? '' : ` style="border-color:${el.color}66;color:${el.color}"`}>${cd > 0 ? `CD ${cd}t` : (sk.cost === 0 ? '+1 FOC' : `${sk.cost} FOC`)}</span>
-                    </div>
-                  </div>
-                  <div class="bskill-desc xs muted">${sk.desc}</div>
-                </button>
-              `;
-            }).join('')
-        : `<div class="waiting-banner xs muted">Resolving turn…</div>`}
+      ${gridHtml}
     </div>
   `;
 
   battleHud.querySelectorAll('[data-bskill]').forEach(btn => {
     btn.onclick = () => {
+      if (autoBattle) return;
       const sid = btn.dataset.bskill;
       const sk = SKILLS[sid];
       const curActor = battle?.activeUnit;
@@ -717,44 +806,31 @@ function renderBattleHud() {
         sfx.tap();
         return;
       }
-      // Second tap on self/ally_all/enemy_all immediately casts!
+      // Clicking an already-selected Self/AoE skill card casts immediately
       if (battle.selectedSkillId === sid && isAutoCastSkill(sk)) {
-        battleRenderer.previewUid = null;
-        battle.executePlayerAction(curActor);
+        executeManualSkill(sid, curActor);
       } else {
-        battleRenderer.previewUid = null;
         battle.selectSkill(sid);
+        lastBattleHudKey = '';
+        renderBattleHud();
       }
-      lastBattleHudKey = '';
-      renderBattleHud();
     };
   });
 
   const btnCastNow = document.getElementById('btnCastNow');
   if (btnCastNow) {
     btnCastNow.onclick = () => {
-      if (!canActorUseSkill(battle?.activeUnit, battle?.selectedSkillId)) return;
-      battleRenderer.previewUid = null;
-      battle.executePlayerAction(battle.activeUnit);
-      lastBattleHudKey = '';
-      renderBattleHud();
-    };
-  }
-
-  const btnConfirmPreview = document.getElementById('btnConfirmPreview');
-  if (btnConfirmPreview && previewTarget) {
-    btnConfirmPreview.onclick = () => {
-      if (!canActorUseSkill(battle?.activeUnit, battle?.selectedSkillId)) return;
-      battleRenderer.previewUid = null;
-      battle.executePlayerAction(previewTarget);
-      lastBattleHudKey = '';
-      renderBattleHud();
+      if (autoBattle) return;
+      executeManualSkill(battle?.selectedSkillId, battle?.activeUnit);
     };
   }
 
   const btnFallbackFocus = document.getElementById('btnFallbackFocus');
   if (btnFallbackFocus) {
-    btnFallbackFocus.onclick = () => triggerFallbackFocus();
+    btnFallbackFocus.onclick = () => {
+      if (autoBattle) return;
+      triggerFallbackFocus();
+    };
   }
 }
 
@@ -792,6 +868,7 @@ function updateWorld(dt) {
   if (inputX !== 0 || inputY !== 0) {
     moveTarget = null;
     moveQueue = [];
+    pendingWorldInteract = null;
     blockedTimer = 0;
     isPointerDragging = false;
     const len = Math.hypot(inputX, inputY);
@@ -801,6 +878,7 @@ function updateWorld(dt) {
     // Live click/touch-and-drag steering
     moveTarget = null;
     moveQueue = [];
+    pendingWorldInteract = null;
     blockedTimer = 0;
     const wp = worldRenderer.screenToWorld(dragScreenX, dragScreenY, lastCanvasW, lastCanvasH);
     const dx = wp.x - state.player.x;
@@ -876,6 +954,7 @@ function updateWorld(dt) {
       if (blockedTimer > 0.25) {
         moveTarget = null;
         moveQueue = [];
+        pendingWorldInteract = null;
         blockedTimer = 0;
       }
     } else {
@@ -904,7 +983,7 @@ function updateWorld(dt) {
     renderTopBar();
   }
 
-  // Auto-gather Material Nodes
+  // Auto-gather Material Nodes immediately on contact
   for (const node of MATERIAL_NODES) {
     if (state.gatheredNodes[node.id]) continue;
     if (dist(state.player.x, state.player.y, node.x, node.y) < 38) {
@@ -920,7 +999,7 @@ function updateWorld(dt) {
     }
   }
 
-  // Auto-open Treasure Chests
+  // Auto-open Treasure Chests immediately on contact
   for (const ch of CHESTS) {
     if (state.openedChests[ch.id]) continue;
     if (dist(state.player.x, state.player.y, ch.x, ch.y) < 42) {
@@ -938,6 +1017,27 @@ function updateWorld(dt) {
       showToast(`${ch.label}: ${ch.desc}`, '#facc15');
       renderTopBar();
       renderWorldControls();
+    }
+  }
+
+  // Trigger pending tap-to-walk destination interaction on arrival
+  if (pendingWorldInteract) {
+    if (pendingWorldInteract.type === 'town') {
+      if (dist(state.player.x, state.player.y, TOWN.x, TOWN.y) < TOWN.radius + 45) {
+        clearMovementState();
+        sfx.tap();
+        modals.openTown(countReadyQuests() > 0 ? 'quests' : 'inn');
+        return { isMoving: false, vx: 0, vy: 0, walkPhase, dt };
+      }
+    } else if (pendingWorldInteract.type === 'enemy') {
+      const sq = pendingWorldInteract.ref;
+      if (!sq || state.cooldownEnemies[sq.id]) {
+        pendingWorldInteract = null;
+      } else if (dist(state.player.x, state.player.y, sq.x, sq.y) < 76) {
+        pendingWorldInteract = null;
+        openEncounterForSquad(sq, false);
+        return { isMoving: false, vx: 0, vy: 0, walkPhase, dt };
+      }
     }
   }
 
@@ -988,24 +1088,56 @@ function handleCanvasTap(e) {
   if (mode === 'world') {
     const wp = worldRenderer.screenToWorld(cx, cy, w, h);
 
-    // Check if player tapped directly on Town while nearby
-    if (dist(wp.x, wp.y, TOWN.x, TOWN.y) < TOWN.radius && dist(state.player.x, state.player.y, TOWN.x, TOWN.y) < TOWN.radius + 110) {
-      sfx.tap();
-      modals.openTown(countReadyQuests() > 0 ? 'quests' : 'inn');
+    // Tap on Town: open immediately if nearby, otherwise walk straight to gate and enter
+    if (dist(wp.x, wp.y, TOWN.x, TOWN.y) < TOWN.radius + 16) {
+      if (dist(state.player.x, state.player.y, TOWN.x, TOWN.y) < TOWN.radius + 95) {
+        sfx.tap();
+        clearMovementState();
+        modals.openTown(countReadyQuests() > 0 ? 'quests' : 'inn');
+        return;
+      }
+      pendingWorldInteract = { type: 'town' };
+      setSmartMoveDestination(TOWN.gateX + 24, TOWN.gateY);
       return;
     }
 
-    // Check if player tapped directly on a visible enemy squad nearby
+    // Tap on an enemy squad: open immediately if nearby, otherwise walk directly to engage
     for (const sq of ENEMY_SQUADS) {
       if (state.cooldownEnemies[sq.id]) continue;
-      if (dist(wp.x, wp.y, sq.x, sq.y) < 50 && dist(state.player.x, state.player.y, sq.x, sq.y) < 160) {
-        sfx.tap();
-        openEncounterForSquad(sq, false);
+      if (dist(wp.x, wp.y, sq.x, sq.y) < 52) {
+        if (dist(state.player.x, state.player.y, sq.x, sq.y) < 140) {
+          sfx.tap();
+          openEncounterForSquad(sq, false);
+          return;
+        }
+        pendingWorldInteract = { type: 'enemy', ref: sq };
+        setSmartMoveDestination(sq.x, sq.y);
         return;
       }
     }
 
-    // Begin press-and-drag steering & queue smart tap-to-move destination
+    // Tap on an ungathered material node or unopened chest: walk straight onto it for 0-click pickup
+    let destX = wp.x;
+    let destY = wp.y;
+    pendingWorldInteract = null;
+    for (const node of MATERIAL_NODES) {
+      if (state.gatheredNodes[node.id]) continue;
+      if (dist(wp.x, wp.y, node.x, node.y) < 38) {
+        destX = node.x;
+        destY = node.y;
+        break;
+      }
+    }
+    for (const ch of CHESTS) {
+      if (state.openedChests[ch.id]) continue;
+      if (dist(wp.x, wp.y, ch.x, ch.y) < 42) {
+        destX = ch.x;
+        destY = ch.y;
+        break;
+      }
+    }
+
+    // Begin press-and-drag steering & redirect smart tap-to-move smoothly with zero velocity reset
     isPointerDragging = true;
     activePointerId = e.pointerId;
     dragStartScreenX = cx;
@@ -1018,63 +1150,29 @@ function handleCanvasTap(e) {
     } catch {
       // Ignore pointer capture errors
     }
-    setSmartMoveDestination(wp.x, wp.y);
-  } else if (mode === 'battle' && battle && battle.phase === 'player_pick') {
+    setSmartMoveDestination(destX, destY);
+  } else if (mode === 'battle' && battle && battle.phase === 'player_pick' && !autoBattle) {
     const actor = battle.activeUnit;
     const sk = SKILLS[battle.selectedSkillId];
     if (!actor || !sk || !canActorUseSkill(actor, battle.selectedSkillId)) return;
 
     if (isAutoCastSkill(sk)) {
-      battleRenderer.previewUid = null;
-      battle.executePlayerAction(actor);
-      lastBattleHudKey = '';
-      renderBattleHud();
+      executeManualSkill(battle.selectedSkillId, actor);
       return;
     }
 
+    // Single-tap immediate casting on BOTH desktop and touch/mobile!
     const uid = battleRenderer.hitTest(cx, cy);
-    if (!uid) {
-      if (battleRenderer.previewUid) {
-        battleRenderer.previewUid = null;
-        lastBattleHudKey = '';
-        renderBattleHud();
-      }
-      return;
-    }
+    if (!uid) return;
 
     const target = battle.allUnits.find(u => u.uid === uid && u.hp > 0);
     const validTargets = battle.getValidTargets(actor, battle.selectedSkillId);
     if (!target || !validTargets.includes(target)) {
       sfx.tap();
-      if (battleRenderer.previewUid) {
-        battleRenderer.previewUid = null;
-        lastBattleHudKey = '';
-        renderBattleHud();
-      }
       return;
     }
 
-    // Mobile touch: tap-to-preview -> tap-again-to-confirm! Desktop mouse: single-click cast.
-    if (e.pointerType === 'touch') {
-      if (battleRenderer.previewUid === uid) {
-        battleRenderer.previewUid = null;
-        if (battle.executePlayerAction(target)) {
-          lastBattleHudKey = '';
-          renderBattleHud();
-        }
-      } else {
-        battleRenderer.previewUid = uid;
-        sfx.tap();
-        lastBattleHudKey = '';
-        renderBattleHud();
-      }
-    } else {
-      battleRenderer.previewUid = null;
-      if (battle.executePlayerAction(target)) {
-        lastBattleHudKey = '';
-        renderBattleHud();
-      }
-    }
+    executeManualSkill(battle.selectedSkillId, target);
   }
 }
 
@@ -1091,6 +1189,7 @@ canvas.addEventListener('pointermove', (e) => {
       dragScreenY = cy;
       if (!dragMoved && Math.hypot(cx - dragStartScreenX, cy - dragStartScreenY) > 10) {
         dragMoved = true;
+        pendingWorldInteract = null;
       }
     }
     return;
@@ -1147,11 +1246,6 @@ window.addEventListener('keydown', (e) => {
       modals.close();
       return;
     }
-    if (mode === 'battle' && battleRenderer.previewUid) {
-      battleRenderer.previewUid = null;
-      lastBattleHudKey = '';
-      renderBattleHud();
-    }
     return;
   }
 
@@ -1191,7 +1285,24 @@ window.addEventListener('keydown', (e) => {
         triggerNearbyAction();
       }
     }
-  } else if (mode === 'battle' && battle && battle.phase === 'player_pick') {
+  } else if (mode === 'battle' && battle) {
+    const low = e.key.toLowerCase();
+
+    // Auto-Battle (A) & Speed Toggle (S) work anytime during an active battle
+    if (low === 'a') {
+      e.preventDefault();
+      sfx.tap();
+      toggleAutoBattle();
+      return;
+    }
+    if (low === 's') {
+      e.preventDefault();
+      sfx.tap();
+      toggleBattleSpeed();
+      return;
+    }
+
+    if (battle.phase !== 'player_pick' || autoBattle) return;
     const actor = battle.activeUnit;
     if (!actor || actor.side !== 'ally') return;
 
@@ -1206,20 +1317,15 @@ window.addEventListener('keydown', (e) => {
         return;
       }
       if (battle.selectedSkillId === sid && isAutoCastSkill(sk)) {
-        battleRenderer.previewUid = null;
-        battle.executePlayerAction(actor);
-        lastBattleHudKey = '';
-        renderBattleHud();
+        executeManualSkill(sid, actor);
       } else if (battle.selectSkill(sid)) {
-        battleRenderer.previewUid = null;
         lastBattleHudKey = '';
         renderBattleHud();
       }
       return;
     }
 
-    // Space / Enter / E casts AoE/self skill, confirms preview, or triggers fallback Focus Surge
-    const low = e.key.toLowerCase();
+    // Space / Enter / E casts AoE/self skill or triggers fallback Focus Surge
     if (e.key === ' ' || e.key === 'Enter' || low === 'e') {
       const affordable = actor.skills.filter(sid => canActorUseSkill(actor, sid));
       if (affordable.length === 0) {
@@ -1230,20 +1336,7 @@ window.addEventListener('keydown', (e) => {
       const selSk = SKILLS[battle.selectedSkillId];
       if (isAutoCastSkill(selSk) && canActorUseSkill(actor, battle.selectedSkillId)) {
         e.preventDefault();
-        battleRenderer.previewUid = null;
-        battle.executePlayerAction(actor);
-        lastBattleHudKey = '';
-        renderBattleHud();
-      } else if (battleRenderer.previewUid && canActorUseSkill(actor, battle.selectedSkillId)) {
-        const previewTarget = battle.allUnits.find(u => u.uid === battleRenderer.previewUid && u.hp > 0);
-        const validTargets = battle.getValidTargets(actor, battle.selectedSkillId);
-        if (previewTarget && validTargets.includes(previewTarget)) {
-          e.preventDefault();
-          battleRenderer.previewUid = null;
-          battle.executePlayerAction(previewTarget);
-          lastBattleHudKey = '';
-          renderBattleHud();
-        }
+        executeManualSkill(battle.selectedSkillId, actor);
       }
     }
   }
@@ -1287,10 +1380,39 @@ function frame(now) {
     const displayTarget = moveQueue.length ? moveQueue[moveQueue.length - 1] : moveTarget;
     worldRenderer.render(ctx, state, cw, ch, animTime, displayTarget, nearbyAction?.label || null, moveMeta);
   } else if (mode === 'battle' && battle) {
+    battle.speedMult = battleSpeed;
     battle.update(dt);
-    if (battle.phase !== 'player_pick') {
-      battleRenderer.previewUid = null;
+
+    if (battle.phase === 'player_pick' && battle.activeUnit && battle.activeUnit.side === 'ally') {
+      applySmartDefaultSkill();
+      if (autoBattle) {
+        const turnKey = `${battle.turnCount}|${battle.activeUnit.uid}`;
+        if (turnKey !== lastAutoTurnKey) {
+          lastAutoTurnKey = turnKey;
+          autoTurnDelay = 0.22 / battleSpeed;
+        } else {
+          autoTurnDelay -= dt;
+          if (autoTurnDelay <= 0) {
+            const action = battle.chooseAutoAction(battle.activeUnit);
+            if (action && !action.fallback && action.skillId) {
+              if (!battle.executeSkill(action.skillId, action.target)) {
+                battle.executeFallbackFocus();
+              }
+            } else {
+              battle.executeFallbackFocus();
+            }
+            lastBattleHudKey = '';
+          }
+        }
+      } else {
+        autoTurnDelay = 0;
+        lastAutoTurnKey = '';
+      }
+    } else {
+      autoTurnDelay = 0;
+      lastAutoTurnKey = '';
     }
+
     renderBattleHud();
     battleRenderer.render(ctx, battle, cw, ch, animTime);
   }
