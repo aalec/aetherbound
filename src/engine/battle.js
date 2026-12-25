@@ -179,12 +179,28 @@ function passiveVal(unit) {
   return (unit.passive.value || 0) + ((unit.tier || 1) - 1) * (unit.passive.perTier || 0);
 }
 
+export const PRACTICE_RATES = {
+  xpMult: 0.50,
+  silverMult: 0.40,
+  matChance: 0.45,
+  rematchGoldMult: 1.0,
+};
+
+export const AUTO_SPAR_RATES = {
+  speedMult: 3,
+  xpMult: 0.50,
+  silverMult: 0.25,
+  matChance: 0.20,
+  rematchGoldMult: 0.50,
+};
+
 export class BattleEngine {
   constructor(state, squadDef, onFinish, options = {}) {
     this.state = state;
     this.squadDef = squadDef;
     this.onFinish = onFinish;
-    this.practice = Boolean(options?.practice);
+    this.autoSpar = Boolean(options?.autoSpar);
+    this.practice = Boolean(options?.practice || this.autoSpar);
     this.persistHp = Boolean(options?.persistHp);
     const map = state?.currentMapId ? getMap(state.currentMapId) : null;
     this.battleModifier = squadDef?.battleModifier || map?.battleModifier || null;
@@ -336,7 +352,10 @@ export class BattleEngine {
 
     // Soft Action-XP budget scales with enemy squad power so stalling never breaks balance
     this.totalEnemyPower = this.enemies.reduce((s, e) => s + e.maxHp, 0);
-    if (this.practice) {
+    if (this.autoSpar) {
+      const rg = Math.round((squadDef.rematchGold || 0) * AUTO_SPAR_RATES.rematchGoldMult);
+      this.addLog(`[AUTO-SPAR 3×] ${squadDef.name} (Tier ${squadDef.tier} · Lv.${squadDef.level}) — ~50% XP, 25% Silver, ~20% Mats${rg > 0 ? `, +${rg}G` : ''}.`);
+    } else if (this.practice) {
       const rg = Math.round(squadDef.rematchGold || 0);
       this.addLog(`[PRACTICE SPAR] ${squadDef.name} (Tier ${squadDef.tier} · Lv.${squadDef.level}) — ~50% XP, 40% Silver${rg > 0 ? `, +${rg}G` : ''}.`);
     } else {
@@ -2154,6 +2173,7 @@ export class BattleEngine {
     const repeatDefeat = !won && defeatCounts[sq.id] >= 2;
     const resultMult = won ? 1 : repeatDefeat ? 0 : DEFEAT_XP_MULT;
 
+    const practiceRates = this.autoSpar ? AUTO_SPAR_RATES : PRACTICE_RATES;
     const xpReport = [];
     for (const a of this.allies) {
       const rawAction = a.xpLog.dmgDealt + a.xpLog.dmgTanked + a.xpLog.healed + a.xpLog.tactics;
@@ -2164,7 +2184,7 @@ export class BattleEngine {
         earned = Math.max(earned, floorXp, firstClearXp);
       }
       if (this.practice) {
-        earned = Math.round(earned * 0.50);
+        earned = Math.round(earned * practiceRates.xpMult);
       }
       const inst = this.state.roster[a.charId];
       if (!won && inst) {
@@ -2204,9 +2224,10 @@ export class BattleEngine {
       }
 
       if (this.practice) {
-        // Practice / Spar Mode: 50% XP (above), 40% Silver (min 1), Boss/Guardian rematch Gold, ~45% mat rolls, counts for Bounties
-        silverEarned = Math.max(1, Math.round((sq.silver || 0) * 0.40));
-        goldEarned = Math.round(sq.rematchGold || 0);
+        // Standard Practice Spar: 50% XP, 40% Silver (min 1), 100% rematch Gold, 45% mat rolls.
+        // Auto-Spar (3× speed): 50% XP, 25% Silver (min 1), 50% rematch Gold, 20% mat rolls.
+        silverEarned = Math.max(1, Math.round((sq.silver || 0) * practiceRates.silverMult));
+        goldEarned = Math.round((sq.rematchGold || 0) * practiceRates.rematchGoldMult);
         isFirstClear = false;
         this.state.silver = (this.state.silver || 0) + silverEarned;
         if (goldEarned > 0) this.state.gold = (this.state.gold || 0) + goldEarned;
@@ -2215,7 +2236,7 @@ export class BattleEngine {
           let rolled = 0;
           const units = Math.max(0, Math.round(qty || 0));
           for (let k = 0; k < units; k++) {
-            if (Math.random() < 0.45) rolled += 1;
+            if (Math.random() < practiceRates.matChance) rolled += 1;
           }
           if (rolled > 0) {
             this.state.materials[matId] = (this.state.materials[matId] || 0) + rolled;
@@ -2275,6 +2296,7 @@ export class BattleEngine {
       won,
       repeatDefeat,
       practice: this.practice,
+      autoSpar: this.autoSpar,
       squadDef: this.squadDef,
       battleModifier: this.battleModifier,
       squadName: sq.name,

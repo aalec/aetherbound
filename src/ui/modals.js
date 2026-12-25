@@ -726,25 +726,28 @@ export class ModalManager {
     this.render();
   }
 
-  openEncounterPreview(squadDef, onFight, onDismiss = null, { practice = false } = {}) {
+  openEncounterPreview(squadDef, onFight, onDismiss = null, { practice = false, onAutoSpar = null } = {}) {
     this.activeModal = 'encounter';
     this.previewSquad = squadDef;
     this.previewPractice = practice;
     this.onFightCallback = onFight;
+    this.onAutoSparCallback = onAutoSpar;
     this.onDismissCallback = onDismiss;
     this.render();
   }
 
   /**
    * `onRematch` runs Spar Again after a win and Try Again after a defeat. `onChangeLoadout` runs
-   * Change Loadout after a defeat, and is expected to lead back to the same fight.
+   * Change Loadout after a defeat, and is expected to lead back to the same fight. `onAutoSpar`
+   * launches repeating 3× Auto-Spar after a victory.
    */
-  openBattleSummary(summary, onContinue, onRematch = null, onChangeLoadout = null) {
+  openBattleSummary(summary, onContinue, onRematch = null, onChangeLoadout = null, onAutoSpar = null) {
     this.activeModal = 'summary';
     this.battleSummary = summary;
     this.onSummaryContinue = onContinue;
     this.onRematch = onRematch;
     this.onChangeLoadout = onChangeLoadout;
+    this.onSummaryAutoSpar = onAutoSpar;
     this.onDismissCallback = null;
     this.render();
   }
@@ -2588,7 +2591,7 @@ export class ModalManager {
       ['World Map', 'Finish both Story quests on a map to open the next. Travel is free, and older maps stay open for farming.'],
       ['Silver', 'Comes from every battle, ground caches, and selling gear. Patrols pay about 20% more on each new map, so farm the newest one you can clear safely.'],
       ['Gold', 'Comes from quests, bounties, Guardians, and bosses. For a steady loop, spar the boss and Guardian on your newest map with bounties active.'],
-      ['Practice', 'Your squad heals to full HP after every overworld fight, and beaten squads stay cleared as spar camps. Tap a cleared camp, or press <kbd>E</kbd> beside it, to spar for ~50% XP, 40% Silver, materials, Bounty progress, and Boss/Guardian rematch Gold.'],
+      ['Practice', 'Your squad heals to full HP after every overworld fight, and beaten squads stay cleared as spar camps. Tap a cleared camp (or press <kbd>E</kbd>) to Spar for ~50% XP, 40% Silver, ~45% material chance, Bounties, and full rematch Gold — or launch <strong>Auto-Spar (3×)</strong> to auto-repeat hands-free at 3× speed for ~50% XP, 25% Silver, ~20% material chance, and 50% rematch Gold (stops on Defeat or Tier cap).'],
       ['Leader', 'Pick any active hero (Front or Back row) as your Squad Leader in Team Setup. Your Leader walks in front on the map and grants +1 bonus Tier of their Global Bonus right away, even at Tier 1.'],
       ['Skills', 'Every hero has 2 fixed Core skills (their basic attack and signature skill) plus 2 Flex slots you can customize in Hero Build with learned skills and Skill Tomes.'],
       ['Town Upgrades', 'Permanent account-wide buildings in Town can be upgraded from Lv.1 to Lv.5, with diminishing returns and sharply rising costs at higher levels.'],
@@ -2960,12 +2963,18 @@ export class ModalManager {
     `;
   }
 
-  /** What a spar pays. Mirrors the practice branch of BattleEngine.finishBattle(). */
+  /** What a spar pays. Mirrors the practice / auto-spar branches of BattleEngine.finishBattle(). */
   practicePayout(sq) {
     const rematch = Math.round(sq.rematchGold || 0);
+    const stdSilver = Math.max(1, Math.round((sq.silver || 0) * 0.40));
+    const autoSilver = Math.max(1, Math.round((sq.silver || 0) * 0.25));
+    const autoGold = Math.round(rematch * 0.50);
     return `
-      <p class="practice-note">~50% XP · 40% Silver · ~45% Material chance${rematch > 0 ? ` · +${num(rematch)}G` : ''} · Counts for Bounties</p>
-      <div class="reward-row enc-rewards">${rewardChips({ silver: Math.max(1, Math.round((sq.silver || 0) * 0.4)), gold: rematch }, {})}</div>
+      <p class="practice-note"><strong>Spar (1×–2×):</strong> ~50% XP · 40% Silver · ~45% Mats${rematch > 0 ? ` · +${num(rematch)}G` : ''} · Bounties</p>
+      <div class="reward-row enc-rewards">${rewardChips({ silver: stdSilver, gold: rematch }, {})}</div>
+      ${this.onAutoSparCallback ? `
+        <p class="practice-note autospar-tradeoff"><strong>Auto-Spar (3× repeat):</strong> ~50% XP · 25% Silver (+${num(autoSilver)}S) · ~20% Mats${rematch > 0 ? ` · 50% Gold (+${num(autoGold)}G)` : ''} · Auto-stops on Defeat or Tier Cap</p>
+      ` : ''}
     `;
   }
 
@@ -3059,6 +3068,7 @@ export class ModalManager {
     const state = this.getState();
     const sq = this.previewSquad;
     const practice = this.previewPractice;
+    const canAutoSpar = practice && typeof this.onAutoSparCallback === 'function';
     const tag = sq.isBoss ? 'Map Boss' : sq.isGuardian ? 'Chest Guardian' : sq.isGatekeeper ? 'Gatekeeper' : sq.isElite ? 'Elite' : '';
     const saved = (state.loadouts || []).map((slot, i) => ({ slot, i })).filter(({ slot }) => slot);
     const activeIds = getActivePartyIds(state);
@@ -3141,9 +3151,10 @@ export class ModalManager {
             <div class="reward-row enc-rewards">${rewardChips({ silver: sq.silver }, sq.mats)}</div>
           `}
         </div>
-        <div class="modal-foot">
+        <div class="modal-foot ${canAutoSpar ? 'enc-spar-foot' : ''}">
           <button class="btn-ghost" id="btnSwapSquad">Loadouts &amp; Team</button>
-          <button class="btn-primary" id="btnStartBattle">${practice ? 'Start Practice Spar' : 'Fight'}</button>
+          ${canAutoSpar ? '<button class="btn-autospar" id="btnAutoSpar">Auto-Spar (3×)</button>' : ''}
+          <button class="btn-primary" id="btnStartBattle">${practice ? 'Start Spar' : 'Fight'}</button>
         </div>
       </div>
     `);
@@ -3159,8 +3170,15 @@ export class ModalManager {
     this.on('#btnSwapSquad', () => {
       sfx.tap();
       // Closing the squad window returns here, ready to fight
-      const { onFightCallback, onDismissCallback } = this;
-      this.openSquad(null, () => this.openEncounterPreview(sq, onFightCallback, onDismissCallback, { practice }));
+      const { onFightCallback, onDismissCallback, onAutoSparCallback } = this;
+      this.openSquad(null, () => this.openEncounterPreview(sq, onFightCallback, onDismissCallback, { practice, onAutoSpar: onAutoSparCallback }));
+    });
+    this.on('#btnAutoSpar', () => {
+      sfx.tap();
+      const fn = this.onAutoSparCallback;
+      this.onDismissCallback = null;
+      this.close();
+      if (fn) fn(sq);
     });
     this.on('#btnStartBattle', () => {
       sfx.tap();
@@ -3264,8 +3282,26 @@ export class ModalManager {
     const state = this.getState();
     const s = this.battleSummary;
     const town = getMap(state.currentMapId).town.name;
-    const title = !s.won ? 'Defeat' : s.practice ? 'Practice Spar Complete' : 'Victory';
+    const autoSess = s.autoSparSession || null;
+    const title = !s.won
+      ? 'Defeat'
+      : autoSess
+        ? 'Auto-Spar Complete'
+        : s.practice
+          ? 'Practice Spar Complete'
+          : 'Victory';
+    const headerPill = autoSess
+      ? `<span class="autospar-pill">AUTO-SPAR · ${autoSess.runs}×</span>`
+      : s.practice
+        ? PRACTICE_TAG
+        : '';
+    const subtitle = !s.won
+      ? `Squad restored to full HP — retry here, adjust your loadout, or return to ${town}`
+      : autoSess
+        ? `${s.squadName} · ${plural(autoSess.runs, 'run')} completed${autoSess.stopReason ? ` · ${autoSess.stopReason}` : ''}`
+        : s.squadName;
     const canRematch = !!this.onRematch;
+    const canAutoSpar = !!s.won && typeof this.onSummaryAutoSpar === 'function';
     const readyId = s.xpReports.find(r => canRankUp(state, r.charId).ok)?.charId;
     const statChip = (icon, label, val) =>
       `<span class="${val > 0 ? '' : 'zero'}" title="${label}">${icon}<span class="word">${label}</span> ${num(val)}</span>`;
@@ -3274,8 +3310,8 @@ export class ModalManager {
       <div class="modal-card mid" role="dialog" aria-modal="true" aria-label="${title}">
         <div class="modal-head">
           <div class="modal-title">
-            <h2><span class="${s.won ? 'won-text' : 'lost-text'}">${title}</span>${s.practice ? PRACTICE_TAG : ''}</h2>
-            <div class="modal-sub${s.won ? '' : ' is-wrap'}">${s.won ? s.squadName : `Squad restored to full HP — retry here, adjust your loadout, or return to ${town}`}</div>
+            <h2><span class="${s.won ? 'won-text' : 'lost-text'}">${title}</span>${headerPill}</h2>
+            <div class="modal-sub${s.won && !autoSess ? '' : ' is-wrap'}">${subtitle}</div>
           </div>
         </div>
         <div class="modal-body" data-scroll="summary">
@@ -3286,7 +3322,11 @@ export class ModalManager {
               ${rewardChips({}, s.matsEarned)}
             </div>
           ` : this.adviceCard(state, s.squadDef)}
-          ${s.practice ? `<p class="practice-note">Practice Spar (~50% XP, 40% Silver, ~45% material chance${s.goldEarned > 0 ? `, +${num(s.goldEarned)}G` : ''}) — counts toward Bounties.</p>` : ''}
+          ${autoSess
+            ? `<p class="practice-note autospar-tradeoff">Auto-Spar totals across ${plural(autoSess.runs, 'run')} at 3× speed (~50% XP, 25% Silver, ~20% material chance, 50% rematch Gold per run).</p>`
+            : s.practice
+              ? `<p class="practice-note">Practice Spar (~50% XP, 40% Silver, ~45% material chance${s.goldEarned > 0 ? `, +${num(s.goldEarned)}G` : ''}) — counts toward Bounties.</p>`
+              : ''}
           ${s.bountiesCompleted?.length ? `
             <p class="quest-ready">Bounty Auto-Claimed: ${listNames(s.bountiesCompleted.map(b => `<strong>${b.title}</strong> (+${num(b.gold)}G, +${num(b.silver)}S)`))} — new contract posted!</p>
           ` : ''}
@@ -3307,7 +3347,7 @@ export class ModalManager {
                     <div class="xp-line">
                       ${elDot(r.element)}<strong>${r.name}</strong>
                       <span class="xs muted">Lv.${r.newLevel}</span>
-                      ${r.levelsGained > 0 ? '<span class="level-up">Level up</span>' : ''}
+                      ${r.levelsGained > 0 ? `<span class="level-up">${r.levelsGained > 1 ? `+${r.levelsGained} Lv` : 'Level up'}</span>` : ''}
                       <span class="xp-gain">+${num(r.xpGained)} XP</span>
                     </div>
                     ${xpBar}
@@ -3326,9 +3366,10 @@ export class ModalManager {
           </div>
         </div>
         ${s.won ? `
-          <div class="modal-foot summary-foot">
+          <div class="modal-foot summary-foot ${canAutoSpar ? 'has-autospar' : ''}">
             ${readyId ? '<button class="btn-ghost" id="btnSummarySquad">Ascend</button>' : ''}
-            ${canRematch ? '<button class="btn-ghost" id="btnRematch">Spar Again <span class="spar-word">(Practice)</span></button>' : ''}
+            ${canRematch ? '<button class="btn-ghost" id="btnRematch">Spar Again</button>' : ''}
+            ${canAutoSpar ? `<button class="btn-autospar" id="btnSummaryAutoSpar">${autoSess ? 'Auto-Spar Again (3×)' : 'Auto-Spar (3×)'}</button>` : ''}
             <button class="btn-primary" id="btnContinueWorld">Continue</button>
           </div>
         ` : `
@@ -3343,6 +3384,7 @@ export class ModalManager {
 
     this.on('#btnContinueWorld', () => this._leaveSummary(this.onSummaryContinue));
     this.on('#btnRematch', () => this._leaveSummary(this.onRematch));
+    this.on('#btnSummaryAutoSpar', () => this._leaveSummary(this.onSummaryAutoSpar));
     this.on('#btnChangeLoadout', () => {
       if (this.onChangeLoadout) {
         this._leaveSummary(this.onChangeLoadout);

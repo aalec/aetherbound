@@ -4,7 +4,7 @@ import { MATERIALS } from './data/items.js';
 import { QUESTS } from './data/quests.js';
 import { SKILLS } from './data/skills.js';
 import { getMap } from './data/world.js';
-import { BattleEngine } from './engine/battle.js';
+import { AUTO_SPAR_RATES, BattleEngine } from './engine/battle.js';
 import { BattleRenderer } from './engine/battleRenderer.js';
 import {
   findNearestWalkable,
@@ -27,6 +27,7 @@ import {
   getMapExploration,
   getPartyAvgLevel,
   getQuestProgress,
+  getTierLevelCap,
   isMapStoryComplete,
   loadState,
   saveState,
@@ -78,6 +79,7 @@ let battleSpeed = loadPrefs().battleSpeed; // 1 | 2, persisted in localStorage
 let autoTurnDelay = 0;
 let lastAutoTurnKey = '';
 let lastSmartSelectTurnKey = '';
+let autoSparSession = null; // Active repeating Auto-Spar (3×) session accumulator
 const lastUsedSkillByChar = {}; // charId -> last manually cast skillId
 
 const worldRenderer = new WorldRenderer();
@@ -318,7 +320,12 @@ function openSparForSquad(sq) {
   if (!sq) return;
   clearMovementState();
   clearAllKeys();
-  modals.openEncounterPreview(sq, (chosen) => startBattle(chosen, { practice: true }), null, { practice: true });
+  modals.openEncounterPreview(
+    sq,
+    (chosen) => startBattle(chosen, { practice: true }),
+    null,
+    { practice: true, onAutoSpar: (chosen) => startAutoSpar(chosen) }
+  );
 }
 
 function handleTravelMap(mapId) {
@@ -350,6 +357,7 @@ function handleReplaceState(newState) {
     clearTimeout(summaryTimeoutId);
     summaryTimeoutId = null;
   }
+  autoSparSession = null;
   state = newState;
   // Whoever loads a save code has already chosen it, so never ask them to start over on the next visit
   if (state.pendingLegacyPrompt) dismissLegacyPrompt(state);
@@ -398,7 +406,12 @@ const modals = new ModalManager(
 );
 
 function toggleAutoBattle() {
-  if (mode !== 'battle' || !battle || battle.phase === 'victory' || battle.phase === 'defeat') return;
+  if (mode !== 'battle' || !battle) return;
+  if (battle.autoSpar) {
+    stopAutoSpar();
+    return;
+  }
+  if (battle.phase === 'victory' || battle.phase === 'defeat') return;
   autoBattle = !autoBattle;
   autoTurnDelay = 0;
   lastAutoTurnKey = '';
@@ -408,10 +421,219 @@ function toggleAutoBattle() {
 }
 
 function toggleBattleSpeed() {
+  if (mode === 'battle' && battle?.autoSpar) return;
   battleSpeed = battleSpeed === 1 ? 2 : 1;
   savePrefs();
   if (battle) battle.speedMult = battleSpeed;
   renderTopBar();
+}
+
+// === AUTO-SPAR (3× REPEATING PRACTICE) HELPERS ===
+
+function allActiveHeroesAtCap(st) {
+  const activeIds = getActivePartyIds(st);
+  if (!activeIds.length) return false;
+  return activeIds.every(id => {
+    const inst = st.roster?.[id];
+    return inst && inst.level >= getTierLevelCap(inst.tier || 1);
+  });
+}
+
+function createAutoSparSession(squadDef) {
+  return {
+    active: true,
+    squadDef,
+    startedAllAtCap: allActiveHeroesAtCap(state),
+    runs: 0,
+    silverEarned: 0,
+    goldEarned: 0,
+    matsEarned: {},
+    bountiesCompleted: [],
+    newlyReadyQuests: [],
+    flawlessRuns: 0,
+    reactionsTriggered: 0,
+    battleModifier: null,
+    xpMap: new Map(),
+    stopReason: null,
+  };
+}
+
+function mergeRunIntoAutoSparSession(session, summary) {
+  session.runs += 1;
+  session.silverEarned += summary.silverEarned || 0;
+  session.goldEarned += summary.goldEarned || 0;
+  session.reactionsTriggered += summary.reactionsTriggered || 0;
+  if (summary.flawless) session.flawlessRuns += 1;
+  session.battleModifier = summary.battleModifier || session.battleModifier;
+
+  for (const [matId, qty] of Object.entries(summary.matsEarned || {})) {
+    session.matsEarned[matId] = (session.matsEarned[matId] || 0) + qty;
+  }
+  for (const b of summary.bountiesCompleted || []) {
+    session.bountiesCompleted.push(b);
+  }
+  const seenQuestIds = new Set(session.newlyReadyQuests.map(q => q.id));
+  for (const q of summary.newlyReadyQuests || []) {
+    if (!seenQuestIds.has(q.id)) {
+      seenQuestIds.add(q.id);
+      session.newlyReadyQuests.push(q);
+    }
+  }
+  for (const r of summary.xpReport || []) {
+    const prev = session.xpMap.get(r.charId);
+    if (!prev) {
+      session.xpMap.set(r.charId, {
+        charId: r.charId,
+        name: r.name,
+        element: r.element,
+        xpGained: r.xpGained || 0,
+        levelsGained: r.levelsGained || 0,
+        newLevel: r.newLevel,
+        tier: r.tier,
+        capped: r.capped,
+        newSkills: [...(r.newSkills || [])],
+        breakdown: {
+          dmg: r.breakdown?.dmg || 0,
+          tank: r.breakdown?.tank || 0,
+          heal: r.breakdown?.heal || 0,
+          tactics: r.breakdown?.tactics || 0,
+        },
+      });
+    } else {
+      prev.xpGained += r.xpGained || 0;
+      prev.levelsGained += r.levelsGained || 0;
+      prev.newLevel = r.newLevel;
+      prev.tier = r.tier;
+      prev.capped = r.capped;
+      for (const sk of r.newSkills || []) {
+        if (!prev.newSkills.includes(sk)) prev.newSkills.push(sk);
+      }
+      prev.breakdown.dmg += r.breakdown?.dmg || 0;
+      prev.breakdown.tank += r.breakdown?.tank || 0;
+      prev.breakdown.heal += r.breakdown?.heal || 0;
+      prev.breakdown.tactics += r.breakdown?.tactics || 0;
+    }
+  }
+}
+
+function buildAutoSparSummary(session) {
+  const xpReport = [...session.xpMap.values()];
+  return {
+    won: true,
+    repeatDefeat: false,
+    practice: true,
+    autoSpar: true,
+    autoSparSession: {
+      runs: session.runs,
+      flawlessRuns: session.flawlessRuns,
+      stopReason: session.stopReason || null,
+    },
+    squadDef: session.squadDef,
+    battleModifier: session.battleModifier,
+    squadName: session.squadDef.name,
+    silverEarned: session.silverEarned,
+    goldEarned: session.goldEarned,
+    isFirstClear: false,
+    matsEarned: { ...session.matsEarned },
+    xpReport,
+    xpReports: xpReport,
+    newlyReadyQuests: [...session.newlyReadyQuests],
+    bountiesCompleted: [...session.bountiesCompleted],
+    flawless: session.runs > 0 && session.flawlessRuns === session.runs,
+    reactionsTriggered: session.reactionsTriggered,
+  };
+}
+
+function leaveBattleState() {
+  if (summaryTimeoutId) {
+    clearTimeout(summaryTimeoutId);
+    summaryTimeoutId = null;
+  }
+  autoSparSession = null;
+  mode = 'world';
+  battle = null;
+  battleRenderer.hoveredUid = null;
+  battleRenderer.previewUid = null;
+  lastBattleHudKey = '';
+  autoTurnDelay = 0;
+  lastAutoTurnKey = '';
+  lastSmartSelectTurnKey = '';
+  battleHud.classList.add('hidden');
+  worldControls.classList.remove('hidden');
+  renderTopBar();
+  renderWorldControls();
+}
+
+function openBattleSummaryModal(summary) {
+  const backToWorld = () => {
+    if (!summary.won) {
+      movePlayerToSpawn();
+      saveState(state);
+    }
+    leaveBattleState();
+  };
+  // Change Loadout stays beside the squad: closing the Party window lands on its preview, ready to Fight
+  const changeLoadout = () => {
+    const { squadDef, practice: wasPractice } = summary;
+    leaveBattleState();
+    clearMovementState();
+    nudgePlayerAwayFromSquad(squadDef);
+    saveState(state);
+    modals.openSquad(null, () => (wasPractice ? openSparForSquad(squadDef) : openEncounterForSquad(squadDef)));
+  };
+  const rematch = () => {
+    leaveBattleState();
+    startBattle(summary.squadDef, { practice: summary.won || Boolean(summary.practice) });
+  };
+  const onAutoSpar = summary.won ? () => {
+    leaveBattleState();
+    startAutoSpar(summary.squadDef);
+  } : null;
+
+  modals.openBattleSummary(summary, backToWorld, rematch, changeLoadout, onAutoSpar);
+}
+
+function startAutoSpar(squadDef) {
+  if (!squadDef) return;
+  autoSparSession = createAutoSparSession(squadDef);
+  startBattle(squadDef, { practice: true, autoSpar: true });
+}
+
+function stopAutoSpar() {
+  if (!battle?.autoSpar && !autoSparSession) return;
+  if (summaryTimeoutId) {
+    clearTimeout(summaryTimeoutId);
+    summaryTimeoutId = null;
+  }
+  const sess = autoSparSession;
+  if (sess && sess.runs > 0) {
+    sess.active = false;
+    const finalSummary = buildAutoSparSummary(sess);
+    autoSparSession = null;
+    if (battle) {
+      battle.onFinish = null;
+      battle.autoSpar = false;
+      battle.phase = 'victory';
+    }
+    renderTopBar();
+    lastBattleHudKey = '';
+    renderBattleHud();
+    openBattleSummaryModal(finalSummary);
+    return;
+  }
+
+  // Still on Run #1: cancel Auto-Spar cleanly and finish the fight as a normal Practice Spar
+  autoSparSession = null;
+  if (battle) {
+    battle.autoSpar = false;
+    battle.speedMult = battleSpeed;
+  }
+  autoTurnDelay = 0;
+  lastAutoTurnKey = '';
+  renderTopBar();
+  lastBattleHudKey = '';
+  renderBattleHud();
+  showToast('Auto-Spar stopped — finishing fight as standard Spar.', '#38bdf8');
 }
 
 function applySmartDefaultSkill() {
@@ -449,10 +671,13 @@ function executeManualSkill(skillId, targetUnit) {
   return ok;
 }
 
-function startBattle(squadDef, { practice = false } = {}) {
+function startBattle(squadDef, { practice = false, autoSpar = false } = {}) {
   if (summaryTimeoutId) {
     clearTimeout(summaryTimeoutId);
     summaryTimeoutId = null;
+  }
+  if (!autoSpar) {
+    autoSparSession = null;
   }
   mode = 'battle';
   clearMovementState();
@@ -467,10 +692,13 @@ function startBattle(squadDef, { practice = false } = {}) {
   worldControls.classList.add('hidden');
   battleHud.classList.remove('hidden');
 
+  const isPractice = Boolean(practice || autoSpar);
   const currentBattle = new BattleEngine(state, squadDef, (summary) => {
     renderTopBar();
     lastBattleHudKey = '';
     renderBattleHud();
+
+    let toasted = false;
     if (summary.bountiesCompleted?.length) {
       const totalG = summary.bountiesCompleted.reduce((n, b) => n + (b.gold || 0), 0);
       const totalS = summary.bountiesCompleted.reduce((n, b) => n + (b.silver || 0), 0);
@@ -478,51 +706,70 @@ function startBattle(squadDef, { practice = false } = {}) {
         ? `Bounty complete: ${summary.bountiesCompleted[0].title}`
         : `${summary.bountiesCompleted.length} Bounties complete`;
       showToast(`${label} (+${totalG}G, +${totalS}S)`, '#f59e0b');
+      toasted = true;
     }
+
     if (summaryTimeoutId) clearTimeout(summaryTimeoutId);
+
+    // Repeating Auto-Spar loop
+    if (summary.autoSpar && autoSparSession?.active) {
+      if (!summary.won) {
+        const completed = autoSparSession.runs;
+        autoSparSession = null;
+        if (completed > 0) {
+          showToast(`Auto-Spar stopped on defeat (${completed} prior ${completed === 1 ? 'run' : 'runs'} saved).`, '#f87171');
+        }
+        summaryTimeoutId = setTimeout(() => {
+          summaryTimeoutId = null;
+          if (mode !== 'battle' || battle !== currentBattle) return;
+          openBattleSummaryModal(summary);
+        }, 320);
+        return;
+      }
+
+      mergeRunIntoAutoSparSession(autoSparSession, summary);
+      renderTopBar();
+      lastBattleHudKey = '';
+      renderBattleHud();
+
+      if (!toasted) {
+        const leveled = (summary.xpReport || []).filter(r => r.levelsGained > 0);
+        if (leveled.length) {
+          const txt = leveled.map(r => `${r.name} Lv.${r.newLevel}`).join(', ');
+          showToast(`Auto-Spar #${autoSparSession.runs}: Level up! ${txt}`, '#4ade80');
+        }
+      }
+
+      if (!autoSparSession.startedAllAtCap && allActiveHeroesAtCap(state)) {
+        autoSparSession.active = false;
+        autoSparSession.stopReason = 'All active heroes reached their Tier level cap!';
+        const finalSummary = buildAutoSparSummary(autoSparSession);
+        autoSparSession = null;
+        showToast('Auto-Spar complete — squad hit Tier level cap!', '#facc15');
+        summaryTimeoutId = setTimeout(() => {
+          summaryTimeoutId = null;
+          if (mode !== 'battle' || battle !== currentBattle) return;
+          openBattleSummaryModal(finalSummary);
+        }, 320);
+        return;
+      }
+
+      summaryTimeoutId = setTimeout(() => {
+        summaryTimeoutId = null;
+        if (mode !== 'battle' || battle !== currentBattle || !autoSparSession?.active) return;
+        startBattle(squadDef, { practice: true, autoSpar: true });
+      }, 300);
+      return;
+    }
+
     summaryTimeoutId = setTimeout(() => {
       summaryTimeoutId = null;
       if (mode !== 'battle' || battle !== currentBattle) return;
-      const leaveBattle = () => {
-        mode = 'world';
-        battle = null;
-        battleRenderer.hoveredUid = null;
-        battleRenderer.previewUid = null;
-        lastBattleHudKey = '';
-        autoTurnDelay = 0;
-        lastAutoTurnKey = '';
-        lastSmartSelectTurnKey = '';
-        battleHud.classList.add('hidden');
-        worldControls.classList.remove('hidden');
-        renderTopBar();
-        renderWorldControls();
-      };
-      const backToWorld = () => {
-        if (!summary.won) {
-          movePlayerToSpawn();
-          saveState(state);
-        }
-        leaveBattle();
-      };
-      // Change Loadout stays beside the squad: closing the Party window lands on its preview, ready to Fight
-      const changeLoadout = () => {
-        const { squadDef, practice: wasPractice } = summary;
-        leaveBattle();
-        clearMovementState();
-        nudgePlayerAwayFromSquad(squadDef);
-        saveState(state);
-        modals.openSquad(null, () => (wasPractice ? openSparForSquad(squadDef) : openEncounterForSquad(squadDef)));
-      };
-      // Try Again keeps the terms of the lost fight and the player's spot on the map.
-      // Spar Again follows a win, so it only ever pays Practice rewards.
-      modals.openBattleSummary(summary, backToWorld, () => {
-        leaveBattle();
-        startBattle(summary.squadDef, { practice: summary.won || Boolean(summary.practice) });
-      }, changeLoadout);
+      openBattleSummaryModal(summary);
     }, Math.round(450 / battleSpeed));
-  }, { practice });
+  }, { practice: isPractice, autoSpar });
 
-  currentBattle.speedMult = battleSpeed;
+  currentBattle.speedMult = autoSpar ? AUTO_SPAR_RATES.speedMult : battleSpeed;
   battle = currentBattle;
   applySmartDefaultSkill();
   renderTopBar();
@@ -582,8 +829,13 @@ function checkExplorationCompletionToast(map) {
 function battlePillsHtml() {
   if (mode !== 'battle' || !battle) return '';
   const mod = battleModifierInfo(battle.battleModifier);
+  const runNum = (autoSparSession?.runs || 0) + 1;
   return `
-    ${battle.practice ? '<span class="practice-pill" title="Practice Spar: ~50% XP, 40% Silver, materials, Bounty progress &amp; Boss/Guardian rematch Gold">PRACTICE</span>' : ''}
+    ${battle.autoSpar
+      ? `<span class="autospar-pill" title="Auto-Spar (${AUTO_SPAR_RATES.speedMult}×): Auto-repeats spar · ~50% XP, 25% Silver, ~20% Mats &amp; 50% Rematch Gold">AUTO-SPAR #${runNum} · ${AUTO_SPAR_RATES.speedMult}×</span>`
+      : battle.practice
+        ? '<span class="practice-pill" title="Practice Spar: ~50% XP, 40% Silver, materials, Bounty progress &amp; Boss/Guardian rematch Gold">PRACTICE</span>'
+        : ''}
     ${mod ? `<button class="mod-pill" id="btnModifier" style="--mod:${mod.color}" title="${mod.name}: ${mod.desc}" aria-label="Regional rule. ${mod.name}: ${mod.desc}"><span>${mod.name}</span></button>` : ''}
   `;
 }
@@ -597,6 +849,7 @@ function renderTopBar() {
   const g = computeGlobalBonuses(state);
   const avgLv = getPartyAvgLevel(state);
   const battleActive = mode === 'battle' && battle && battle.phase !== 'victory' && battle.phase !== 'defeat';
+  const isAutoSpar = mode === 'battle' && !!battle?.autoSpar;
 
   hudTop.innerHTML = `
     <div class="top-left ${mode === 'battle' ? 'in-battle' : ''}">
@@ -615,6 +868,9 @@ function renderTopBar() {
         <button class="nav-btn ${readyQ > 0 ? 'is-active' : ''}" id="btnTown" title="Town, Quests &amp; Bounties (T)">Town${readyQ > 0 ? ` (${readyQ})` : ''}</button>
         <button class="nav-btn ${atlasAlerts > 0 ? 'is-active' : ''}" id="btnAtlas" title="World Map (M)">Map${atlasAlerts > 0 ? ` (${atlasAlerts})` : ''}</button>
         <button class="nav-btn" id="btnGlobals" title="Global Bonuses &amp; Resonance (G)">Globals (${g.sources.length})</button>
+      ` : isAutoSpar ? `
+        <button class="nav-btn btn-stop-autospar" id="btnStopAutoSpar" title="Stop Auto-Spar (A)">Stop Auto-Spar</button>
+        <button class="nav-btn" id="btnRetreat" ${battleActive ? '' : 'disabled'}>Retreat</button>
       ` : `
         <button class="nav-btn ${autoBattle ? 'is-active' : ''}" id="btnAuto" title="Auto-Battle (A)" ${battleActive ? '' : 'disabled'}>Auto</button>
         <button class="nav-btn ${battleSpeed > 1 ? 'is-active' : ''}" id="btnSpeed" title="Battle Speed (S)">${battleSpeed}×</button>
@@ -637,6 +893,7 @@ function renderTopBar() {
   bind('btnGlobals', () => modals.openGlobals());
   bind('btnAuto', () => toggleAutoBattle());
   bind('btnSpeed', () => toggleBattleSpeed());
+  bind('btnStopAutoSpar', () => stopAutoSpar());
   bind('btnModifier', () => {
     const mod = battleModifierInfo(battle?.battleModifier);
     if (mod) showToast(`${mod.name}: ${mod.desc}`, mod.color);
@@ -648,25 +905,10 @@ function renderTopBar() {
   });
   bind('btnRetreat', () => {
     if (mode !== 'battle' || !battle || battle.phase === 'victory' || battle.phase === 'defeat') return;
-    if (summaryTimeoutId) {
-      clearTimeout(summaryTimeoutId);
-      summaryTimeoutId = null;
-    }
-    mode = 'world';
-    battle = null;
-    battleRenderer.hoveredUid = null;
-    battleRenderer.previewUid = null;
-    lastBattleHudKey = '';
-    autoTurnDelay = 0;
-    lastAutoTurnKey = '';
-    lastSmartSelectTurnKey = '';
     clearMovementState();
     movePlayerToSpawn();
-    battleHud.classList.add('hidden');
-    worldControls.classList.remove('hidden');
+    leaveBattleState();
     showToast(`Retreated to ${getMap(state.currentMapId).town.name}.`, '#f59e0b');
-    renderTopBar();
-    renderWorldControls();
   });
 }
 
@@ -770,21 +1012,24 @@ let lastBattleHudKey = '';
 function renderBattleHud() {
   if (mode !== 'battle' || !battle) return;
   const actor = battle.activeUnit;
+  const isAutoSpar = !!battle.autoSpar;
+  const effectiveAuto = autoBattle || isAutoSpar;
   const isPlayerTurn = battle.phase === 'player_pick' && actor && actor.side === 'ally';
   const selSk = battle.selectedSkillId ? SKILLS[battle.selectedSkillId] : null;
-  const canUseSelected = isPlayerTurn && !autoBattle && canActorUseSkill(actor, battle.selectedSkillId);
+  const canUseSelected = isPlayerTurn && !effectiveAuto && canActorUseSkill(actor, battle.selectedSkillId);
 
   const skillsSig = actor?.skills?.join(',') || '';
   const cooldownSig = JSON.stringify(actor?.skillCooldowns || {});
-  const key = `${battle.phase}|${autoBattle ? 1 : 0}|${actor?.uid || ''}|${skillsSig}|${cooldownSig}|${battle.selectedSkillId || ''}|${battle.focus}|${battle.turnCount}|${battle.log[0] || ''}`;
+  const autoSparRuns = autoSparSession?.runs || 0;
+  const key = `${battle.phase}|${effectiveAuto ? 1 : 0}|${isAutoSpar ? 1 : 0}|${autoSparRuns}|${actor?.uid || ''}|${skillsSig}|${cooldownSig}|${battle.selectedSkillId || ''}|${battle.focus}|${battle.turnCount}|${battle.log[0] || ''}`;
   if (key === lastBattleHudKey) return;
   lastBattleHudKey = key;
 
   const affordableSkills = isPlayerTurn
     ? actor.skills.filter(sid => canActorUseSkill(actor, sid))
     : [];
-  const hasZeroAffordable = isPlayerTurn && !autoBattle && affordableSkills.length === 0;
-  const autoCastable = isPlayerTurn && !autoBattle && !hasZeroAffordable && isAutoCastSkill(selSk) && canUseSelected;
+  const hasZeroAffordable = isPlayerTurn && !effectiveAuto && affordableSkills.length === 0;
+  const autoCastable = isPlayerTurn && !effectiveAuto && !hasZeroAffordable && isAutoCastSkill(selSk) && canUseSelected;
 
   const actorEl = actor ? (ELEMENTS[actor.element] || ELEMENTS.aether) : ELEMENTS.aether;
   let actorAvatar = '';
@@ -809,7 +1054,14 @@ function renderBattleHud() {
   }
 
   let actionSlotHtml = '';
-  if (autoBattle && battle.phase !== 'victory' && battle.phase !== 'defeat') {
+  if (isAutoSpar) {
+    const runNum = autoSparRuns + 1;
+    const earnedParts = [];
+    if (autoSparSession?.silverEarned) earnedParts.push(`+${autoSparSession.silverEarned}S`);
+    if (autoSparSession?.goldEarned) earnedParts.push(`+${autoSparSession.goldEarned}G`);
+    const tally = earnedParts.length ? ` · ${earnedParts.join(' ')}` : '';
+    actionSlotHtml = `<span class="xs autospar-tally">Run #${runNum} · ${AUTO_SPAR_RATES.speedMult}×${tally}</span>`;
+  } else if (autoBattle && battle.phase !== 'victory' && battle.phase !== 'defeat') {
     actionSlotHtml = `<span class="xs muted">Auto-Battle active</span>`;
   } else if (hasZeroAffordable) {
     actionSlotHtml = `<span class="xs muted">No skills ready — Space to Brace</span>`;
@@ -821,7 +1073,7 @@ function renderBattleHud() {
     actionSlotHtml = `<span class="xs muted">Turn ${battle.turnCount}</span>`;
   }
 
-  const showSkills = isPlayerTurn && !autoBattle && !hasZeroAffordable;
+  const showSkills = isPlayerTurn && !effectiveAuto && !hasZeroAffordable;
   const skillCols = showSkills ? Math.max(1, actor.skills.length) : 4;
 
   let gridHtml = '';
@@ -852,6 +1104,9 @@ function renderBattleHud() {
     }).join('');
   } else if (hasZeroAffordable) {
     gridHtml = `<div class="bhud-waiting"><button class="btn-primary" id="btnFallbackFocus">Focus Surge (+1 FOC &amp; Brace)</button></div>`;
+  } else if (isAutoSpar && battle.phase !== 'defeat') {
+    const runNum = autoSparRuns + 1;
+    gridHtml = `<div class="bhud-waiting"><span>Auto-Spar active (Run #${runNum} · ${AUTO_SPAR_RATES.speedMult}×) — tap <strong>Stop Auto-Spar</strong> above to view totals</span></div>`;
   } else if (autoBattle && isPlayerTurn) {
     gridHtml = `<div class="bhud-waiting">Auto-Battle active — tap Auto to take control</div>`;
   } else if (battle.phase === 'victory') {
@@ -897,7 +1152,7 @@ function renderBattleHud() {
 
   battleHud.querySelectorAll('[data-bskill]').forEach(btn => {
     btn.onclick = () => {
-      if (autoBattle) return;
+      if (autoBattle || battle?.autoSpar) return;
       const sid = btn.dataset.bskill;
       const sk = SKILLS[sid];
       const curActor = battle?.activeUnit;
@@ -918,7 +1173,7 @@ function renderBattleHud() {
   const btnCastNow = document.getElementById('btnCastNow');
   if (btnCastNow) {
     btnCastNow.onclick = () => {
-      if (autoBattle) return;
+      if (autoBattle || battle?.autoSpar) return;
       executeManualSkill(battle?.selectedSkillId, battle?.activeUnit);
     };
   }
@@ -926,7 +1181,7 @@ function renderBattleHud() {
   const btnFallbackFocus = document.getElementById('btnFallbackFocus');
   if (btnFallbackFocus) {
     btnFallbackFocus.onclick = () => {
-      if (autoBattle) return;
+      if (autoBattle || battle?.autoSpar) return;
       triggerFallbackFocus();
     };
   }
@@ -1302,7 +1557,7 @@ function handleCanvasTap(e) {
       // Ignore pointer capture errors
     }
     setSmartMoveDestination(dest.x, dest.y);
-  } else if (mode === 'battle' && battle && battle.phase === 'player_pick' && !autoBattle) {
+  } else if (mode === 'battle' && battle && battle.phase === 'player_pick' && !autoBattle && !battle.autoSpar) {
     const actor = battle.activeUnit;
     const sk = SKILLS[battle.selectedSkillId];
     if (!actor || !sk || !canActorUseSkill(actor, battle.selectedSkillId)) return;
@@ -1453,7 +1708,7 @@ window.addEventListener('keydown', (e) => {
       return;
     }
 
-    if (battle.phase !== 'player_pick' || autoBattle) return;
+    if (battle.phase !== 'player_pick' || autoBattle || battle.autoSpar) return;
     const actor = battle.activeUnit;
     if (!actor || actor.side !== 'ally') return;
 
@@ -1531,16 +1786,18 @@ function frame(now) {
     const canvasPrompt = (modals.isOpen() || hasContextBtn) ? null : (nearbyAction?.label || null);
     worldRenderer.render(ctx, state, cw, ch, animTime, displayTarget, canvasPrompt, moveMeta);
   } else if (mode === 'battle' && battle) {
-    battle.speedMult = battleSpeed;
+    const effectiveSpeed = battle.autoSpar ? AUTO_SPAR_RATES.speedMult : battleSpeed;
+    const effectiveAuto = autoBattle || battle.autoSpar;
+    battle.speedMult = effectiveSpeed;
     battle.update(dt);
 
     if (battle.phase === 'player_pick' && battle.activeUnit && battle.activeUnit.side === 'ally') {
       applySmartDefaultSkill();
-      if (autoBattle) {
+      if (effectiveAuto) {
         const turnKey = `${battle.turnCount}|${battle.activeUnit.uid}`;
         if (turnKey !== lastAutoTurnKey) {
           lastAutoTurnKey = turnKey;
-          autoTurnDelay = 0.22 / battleSpeed;
+          autoTurnDelay = 0.22 / effectiveSpeed;
         } else {
           autoTurnDelay -= dt;
           if (autoTurnDelay <= 0) {
