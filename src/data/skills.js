@@ -542,41 +542,26 @@ export const SKILLS = {
   },
 };
 
-/** Shop order: cheap early staples first, Act II tomes last. */
+/**
+ * Town Tome Shop: 12 curated tactical counters & cross-element utility skills.
+ * Hero signature ultimates/nukes stay exclusive to their heroes (or rare exploration chests/quests).
+ */
 export const TOME_SHOP_IDS = [
+  // Earth: Taunt, Shell shatter, Row pushback/primer
   'bulwark_stance',
-  'spring_mend',
   'crag_breaker',
   'quake_slam',
+  // Water: Heal + Cleanse, Row primer, Heavy pushback
+  'spring_mend',
   'tidal_surge',
-  'flame_sweep',
-  'updraft_gust',
-  'hearth_ward',
-  'tailwind_pulse',
-  'zephyr_veil',
-  'cinder_pierce',
-  'riptide_pull',
-  'cyclone_rend',
-  'soothing_rain',
-  'earthen_aegis',
-  'harmonic_surge',
-  'aether_lance',
-  'chrono_shift',
-  'null_barrier',
-  'inferno_nova',
-  'refraction_beam',
-  'aether_aegis',
-  'searing_brand',
-  'razor_feint',
   'frost_shackle',
-  'gale_counter',
-  'glacier_wall',
-  'thorn_bastion',
-  'cinder_execute',
-  'tidal_detonate',
-  'sky_flurry',
-  'prismatic_nova',
-  'prism_amplify',
-  'shatter_nova',
-  'astral_judgment',
+  // Fire: Row primer/thaw, Pierce back-row reach
+  'flame_sweep',
+  'cinder_pierce',
+  // Wind: Wind chip + pushback, Team tempo
+  'updraft_gust',
+  'tailwind_pulse',
+  // Aether: Focus battery, Team shield + cleanse
+  'harmonic_surge',
+  'null_barrier',
 ];

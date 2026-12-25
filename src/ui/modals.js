@@ -2184,9 +2184,9 @@ export class ModalManager {
 
       <div class="section-lbl section-lbl-action">
         <span>Bounty Board</span>
-        <span class="section-note">Repeatable contracts, refilled as you claim</span>
+        <span class="section-note">Auto-claimed on completion &amp; immediately refilled</span>
       </div>
-      <p class="bounty-note">Bounties progress on both new battles and Practice spars at cleared camps.</p>
+      <p class="bounty-note">Bounties progress on both new battles and Practice spars — rewards pay out automatically the moment you finish one.</p>
       <div class="bounty-grid">${ensureBounties(state).map((b, i) => this.bountyCard(b, i)).join('')}</div>
 
       ${others.length ? `
@@ -2249,7 +2249,9 @@ export class ModalManager {
         <div class="bounty-prog">${progBar(b.progress, b.target, ready ? 'is-full' : '')}<span>${Math.min(b.progress, b.target)}/${b.target}</span></div>
         <div class="bounty-foot">
           <span class="bounty-pay">${currencyChip('gold', b.rewardGold)}${currencyChip('silver', b.rewardSilver)}</span>
-          <button class="${ready ? 'btn-gold' : 'btn-ghost'} btn-sm" data-claim-bounty="${idx}" aria-label="Claim ${b.title}" ${ready ? '' : 'disabled'}>Claim</button>
+          ${ready
+            ? `<button class="btn-gold btn-sm" data-claim-bounty="${idx}" aria-label="Claim ${b.title}">Claim</button>`
+            : '<span class="xs muted">Auto-claims</span>'}
         </div>
       </div>
     `;
@@ -2340,13 +2342,14 @@ export class ModalManager {
   }
 
   townTomes(state) {
-    const { tomeElement } = this.filters;
-    const elements = [ALL, ...Object.values(ELEMENTS).map(e => ({ id: e.id, label: e.name }))];
+    const stockedElements = new Set(TOME_SHOP_IDS.map(sid => SKILLS[sid]?.element).filter(Boolean));
+    const tomeElement = stockedElements.has(this.filters.tomeElement) ? this.filters.tomeElement : 'all';
+    const elements = [ALL, ...Object.values(ELEMENTS).filter(e => stockedElements.has(e.id)).map(e => ({ id: e.id, label: e.name }))];
     const tomes = TOME_SHOP_IDS.filter(sid => SKILLS[sid] && TOME_PRICES[sid] && (tomeElement === 'all' || SKILLS[sid].element === tomeElement));
     return `
       <div class="filter-row">
         ${pills('tomeElement', elements, tomeElement, 'Filter by element')}
-        <span class="section-note">Any hero can equip a tome you own</span>
+        <span class="section-note">Tactical counters &amp; utility for any hero's Flex skill slots</span>
       </div>
       <div class="shop-grid">
         ${tomes.map(sid => {
@@ -3307,6 +3310,9 @@ export class ModalManager {
             </div>
           ` : this.adviceCard(state, s.squadDef)}
           ${s.practice ? `<p class="practice-note">Practice Spar (~50% XP, 40% Silver, ~45% material chance${s.goldEarned > 0 ? `, +${num(s.goldEarned)}G` : ''}) — counts toward Bounties.</p>` : ''}
+          ${s.bountiesCompleted?.length ? `
+            <p class="quest-ready">Bounty Auto-Claimed: ${listNames(s.bountiesCompleted.map(b => `<strong>${b.title}</strong> (+${num(b.gold)}G, +${num(b.silver)}S)`))} — new contract posted!</p>
+          ` : ''}
           ${s.newlyReadyQuests?.length ? `<p class="quest-ready">Ready to claim in Town: ${listNames(s.newlyReadyQuests.map(q => `<strong>${q.title}</strong>`))}</p>` : ''}
           ${!s.won && s.repeatDefeat ? '<p class="repeat-note">Repeat defeat against this squad pays 0 XP — adjust your loadout or spar at cleared camps to grow stronger.</p>' : ''}
           <div class="row-list">

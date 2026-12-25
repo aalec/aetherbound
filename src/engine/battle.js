@@ -2252,14 +2252,17 @@ export class BattleEngine {
       }
 
       const meta = { mapId: this.state.currentMapId };
-      recordBountyEvent(this.state, 'win_battles', 1, meta);
+      const bountiesCompleted = [];
+      bountiesCompleted.push(...recordBountyEvent(this.state, 'win_battles', 1, meta));
       if (this.allyReactionsTriggered > 0) {
-        recordBountyEvent(this.state, 'trigger_reactions', this.allyReactionsTriggered, meta);
+        bountiesCompleted.push(...recordBountyEvent(this.state, 'trigger_reactions', this.allyReactionsTriggered, meta));
       }
-      if (sq.isBoss) recordBountyEvent(this.state, 'defeat_boss', 1, meta);
-      if (sq.isGuardian) recordBountyEvent(this.state, 'defeat_guardian', 1, meta);
-      if (flawless) recordBountyEvent(this.state, 'flawless_win', 1, meta);
+      if (sq.isBoss) bountiesCompleted.push(...recordBountyEvent(this.state, 'defeat_boss', 1, meta));
+      if (sq.isGuardian) bountiesCompleted.push(...recordBountyEvent(this.state, 'defeat_guardian', 1, meta));
+      if (flawless) bountiesCompleted.push(...recordBountyEvent(this.state, 'flawless_win', 1, meta));
+      this._bountiesCompleted = bountiesCompleted;
     } else {
+      this._bountiesCompleted = [];
       sfx.defeat();
     }
 
@@ -2282,6 +2285,7 @@ export class BattleEngine {
       xpReport,
       xpReports: xpReport,
       newlyReadyQuests,
+      bountiesCompleted: this._bountiesCompleted || [],
       flawless,
       reactionsTriggered: this.allyReactionsTriggered,
     };

@@ -456,6 +456,7 @@ function migrateState(parsed) {
 
   checkMapUnlocks(merged);
   ensureBounties(merged);
+  autoClaimReadyBounties(merged);
   syncAllHeroMaxHp(merged, false);
   return merged;
 }
@@ -1445,26 +1446,7 @@ export function ensureBounties(state) {
   return state.bounties;
 }
 
-export function recordBountyEvent(state, eventType, amount = 1, meta = {}) {
-  if (!eventType || amount <= 0) return;
-  ensureBounties(state);
-  const highestMapId = `map_${getHighestUnlockedMapIndex(state)}`;
-  const activeMapId = meta?.mapId || state.currentMapId;
-
-  for (const b of state.bounties) {
-    const tmpl = BOUNTY_TEMPLATES.find(t => t.id === b.templateId);
-    const bEvent = b.event || tmpl?.event || b.templateId;
-    if (bEvent !== eventType) continue;
-    if ((b.progress || 0) >= b.target) continue;
-    if (b.onHighestMap || tmpl?.onHighestMap) {
-      if (activeMapId !== highestMapId) continue;
-    }
-    b.progress = Math.min(b.target, (b.progress || 0) + amount);
-  }
-}
-
-export function claimBounty(state, idx) {
-  ensureBounties(state);
+function _claimBountySlotNoSave(state, idx) {
   const b = state.bounties[idx];
   if (!b) return { ok: false, reason: 'Invalid bounty slot' };
   if ((b.progress || 0) < b.target) return { ok: false, reason: 'Bounty not yet complete' };
@@ -1481,10 +1463,56 @@ export function claimBounty(state, idx) {
   let candidates = BOUNTY_TEMPLATES.filter(t => !otherIds.has(t.id) && t.id !== b.templateId);
   if (!candidates.length) candidates = BOUNTY_TEMPLATES.filter(t => !otherIds.has(t.id));
   const nextTmpl = candidates[Math.floor(Math.random() * candidates.length)] || BOUNTY_TEMPLATES[0];
-  state.bounties[idx] = createBountyFromTemplate(state, nextTmpl);
+  const nextBounty = createBountyFromTemplate(state, nextTmpl);
+  state.bounties[idx] = nextBounty;
 
+  return { ok: true, gold, silver, title, nextTitle: nextBounty.title };
+}
+
+export function autoClaimReadyBounties(state) {
+  ensureBounties(state);
+  const completed = [];
+  for (let i = 0; i < state.bounties.length; i++) {
+    const b = state.bounties[i];
+    if (b && (b.progress || 0) >= b.target) {
+      const res = _claimBountySlotNoSave(state, i);
+      if (res.ok) completed.push({ title: res.title, gold: res.gold, silver: res.silver, nextTitle: res.nextTitle });
+    }
+  }
+  return completed;
+}
+
+export function recordBountyEvent(state, eventType, amount = 1, meta = {}) {
+  if (!eventType || amount <= 0) return [];
+  ensureBounties(state);
+  const highestMapId = `map_${getHighestUnlockedMapIndex(state)}`;
+  const activeMapId = meta?.mapId || state.currentMapId;
+  const completed = [];
+
+  for (let i = 0; i < state.bounties.length; i++) {
+    const b = state.bounties[i];
+    const tmpl = BOUNTY_TEMPLATES.find(t => t.id === b.templateId);
+    const bEvent = b.event || tmpl?.event || b.templateId;
+    if (bEvent !== eventType) continue;
+    if ((b.progress || 0) >= b.target) continue;
+    if (b.onHighestMap || tmpl?.onHighestMap) {
+      if (activeMapId !== highestMapId) continue;
+    }
+    b.progress = Math.min(b.target, (b.progress || 0) + amount);
+    if (b.progress >= b.target) {
+      const res = _claimBountySlotNoSave(state, i);
+      if (res.ok) completed.push({ title: res.title, gold: res.gold, silver: res.silver, nextTitle: res.nextTitle });
+    }
+  }
+  return completed;
+}
+
+export function claimBounty(state, idx) {
+  ensureBounties(state);
+  const res = _claimBountySlotNoSave(state, idx);
+  if (!res.ok) return res;
   saveState(state);
-  return { ok: true, gold, silver, title };
+  return res;
 }
 
 // === INVENTORY, SHOPS, SELLING & TEMPERING ===

@@ -471,6 +471,14 @@ function startBattle(squadDef, { practice = false } = {}) {
     renderTopBar();
     lastBattleHudKey = '';
     renderBattleHud();
+    if (summary.bountiesCompleted?.length) {
+      const totalG = summary.bountiesCompleted.reduce((n, b) => n + (b.gold || 0), 0);
+      const totalS = summary.bountiesCompleted.reduce((n, b) => n + (b.silver || 0), 0);
+      const label = summary.bountiesCompleted.length === 1
+        ? `Bounty complete: ${summary.bountiesCompleted[0].title}`
+        : `${summary.bountiesCompleted.length} Bounties complete`;
+      showToast(`${label} (+${totalG}G, +${totalS}S)`, '#f59e0b');
+    }
     if (summaryTimeoutId) clearTimeout(summaryTimeoutId);
     summaryTimeoutId = setTimeout(() => {
       summaryTimeoutId = null;
