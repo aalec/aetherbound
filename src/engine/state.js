@@ -6,7 +6,19 @@ import {
   getTierPower,
   getTierUpgradeCost,
 } from '../data/characters.js';
-import { EQUIPMENT, GEAR_SETS, LEGACY_TOWN_UPGRADE_MAP, MATERIALS, TOWN_UPGRADES, TOME_PRICES } from '../data/items.js';
+import {
+  EQUIPMENT,
+  GEAR_SETS,
+  GEAR_UPGRADE_STEPS,
+  LEGACY_TOWN_UPGRADE_MAP,
+  MATERIALS,
+  MAX_GEAR_RANK,
+  TOWN_UPGRADES,
+  TOME_PRICES,
+  getGearRankStats,
+  getGearSellValue,
+  resolveEquipmentRef,
+} from '../data/items.js';
 import { BOUNTY_TEMPLATES, QUESTS, getQuestsForMap } from '../data/quests.js';
 import { SKILLS } from '../data/skills.js';
 import { MAPS, MAP_BY_ID, getMap, silverScale } from '../data/world.js';
@@ -30,7 +42,6 @@ export const AI_STANCES = [
 ];
 
 const AI_STANCE_IDS = new Set(AI_STANCES.map(s => s.id));
-const MAX_TEMPER = 5;
 const LOADOUT_SLOTS = 5;
 export const FIXED_SKILL_SLOTS = 2;
 
@@ -164,7 +175,7 @@ export function createInitialState() {
       prism_core: 0,
       apex_sigil: 0,
     },
-    ownedEquipment: [], // [ { uid, equipId, temper: 0 } ]
+    ownedEquipment: [], // [ { uid, equipId, rank: 1 } ]
     ownedTomes: [],
     townUpgrades: [],
     townUpgradeLevels: {},
@@ -233,20 +244,26 @@ function migrateState(parsed) {
   const px = Number.isFinite(rawPlayer.x) ? Math.max(24, Math.min(curMap.width - 24, rawPlayer.x)) : curMap.spawn.x;
   const py = Number.isFinite(rawPlayer.y) ? Math.max(24, Math.min(curMap.height - 24, rawPlayer.y)) : curMap.spawn.y;
 
-  // Equipment inventory migration (ensure temper field & valid equipId)
+  // Equipment inventory migration (map legacy tiered items & temper -> unified Rank 1..5 templates)
   const ownedEquipment = [];
   let maxUidNum = Math.max(1, Number(parsed.nextEquipUid) || 1);
   if (Array.isArray(parsed.ownedEquipment)) {
     const seenUids = new Set();
     for (const item of parsed.ownedEquipment) {
-      if (!item || !item.uid || !EQUIPMENT[item.equipId] || seenUids.has(item.uid)) continue;
+      if (!item || !item.uid || seenUids.has(item.uid)) continue;
+      const ref = resolveEquipmentRef(item.equipId, item.rank);
+      if (!ref) continue;
       seenUids.add(item.uid);
       const m = /^eq_(\d+)$/.exec(String(item.uid));
       if (m) maxUidNum = Math.max(maxUidNum, Number(m[1]) + 1);
+      let rank = ref.rank;
+      if (item.rank == null && Number(item.temper) >= 3) {
+        rank = Math.min(MAX_GEAR_RANK, rank + 1);
+      }
       ownedEquipment.push({
         uid: String(item.uid),
-        equipId: item.equipId,
-        temper: Math.max(0, Math.min(MAX_TEMPER, Math.floor(Number(item.temper) || 0))),
+        equipId: ref.equipId,
+        rank,
       });
     }
   }
@@ -777,26 +794,15 @@ export function computeTeamResonance(state) {
 }
 
 /**
- * Computes effective stats for an owned equipment item, applying +14% per Temper level (+1..+5).
+ * Computes effective stats for an owned equipment item at its current Rank (1..5).
  */
 export function getEquipmentStats(itemObj) {
   if (!itemObj) return {};
-  const eqId = typeof itemObj === 'string' ? itemObj : itemObj.equipId;
-  const eq = EQUIPMENT[eqId];
-  if (!eq || !eq.stats) return {};
-  const temper = typeof itemObj === 'object' ? Math.max(0, Math.min(MAX_TEMPER, itemObj.temper || 0)) : 0;
-  const mult = 1 + temper * 0.14;
-  const out = {};
-  for (const [k, v] of Object.entries(eq.stats)) {
-    if (k === 'threat') {
-      out[k] = v;
-    } else if (k === 'crit' || k.endsWith('Pct')) {
-      out[k] = Number((v * mult).toFixed(4));
-    } else {
-      out[k] = Math.round(v * mult);
-    }
-  }
-  return out;
+  const rawId = typeof itemObj === 'string' ? itemObj : itemObj.equipId;
+  const rawRank = typeof itemObj === 'object' ? itemObj.rank : null;
+  const ref = resolveEquipmentRef(rawId, rawRank);
+  if (!ref) return {};
+  return getGearRankStats(ref.equipId, ref.rank);
 }
 
 /**
@@ -1284,7 +1290,7 @@ export function claimQuest(state, questId) {
       state.materials[m] = (state.materials[m] || 0) + q;
     }
   }
-  if (r.equip && EQUIPMENT[r.equip]) {
+  if (r.equip && resolveEquipmentRef(r.equip)) {
     addEquipmentToInventory(state, r.equip);
   }
   if (r.tome && SKILLS[r.tome] && !state.ownedTomes.includes(r.tome)) {
@@ -1515,11 +1521,13 @@ export function claimBounty(state, idx) {
   return res;
 }
 
-// === INVENTORY, SHOPS, SELLING & TEMPERING ===
+// === INVENTORY, SHOPS, SELLING & UPGRADING ===
 
-export function addEquipmentToInventory(state, equipId, temper = 0) {
+export function addEquipmentToInventory(state, equipId, rankOverride = null) {
+  const ref = resolveEquipmentRef(equipId, rankOverride);
+  if (!ref) return null;
   const uid = `eq_${state.nextEquipUid++}`;
-  state.ownedEquipment.push({ uid, equipId, temper });
+  state.ownedEquipment.push({ uid, equipId: ref.equipId, rank: ref.rank });
   return uid;
 }
 
@@ -1541,6 +1549,7 @@ export function equipItemOnChar(state, charId, slot, eqUid) {
     }
   }
   state.roster[charId].equip[slot] = eqUid || null;
+  syncAllHeroMaxHp(state, false);
   saveState(state);
 }
 
@@ -1575,7 +1584,7 @@ export function buyEquipment(state, equipId) {
   const cost = getShopCost(state, eq.cost);
   if (!canAfford(state, cost)) return { ok: false, reason: missingCostReason(state, cost) };
   spendCost(state, cost);
-  const uid = addEquipmentToInventory(state, equipId);
+  const uid = addEquipmentToInventory(state, equipId, 1);
   saveState(state);
   return { ok: true, cost, uid };
 }
@@ -1642,9 +1651,9 @@ export function sellEquipment(state, uid) {
   const eq = EQUIPMENT[item.equipId];
   if (!eq) return { ok: false, reason: 'Invalid item' };
 
-  const temperMult = 1 + (item.temper || 0) * 0.20;
-  const silver = Math.round((eq.sell?.silver || 0) * temperMult);
-  const gold = Math.round((eq.sell?.gold || 0) * temperMult);
+  const val = getGearSellValue(item);
+  const silver = val.silver || 0;
+  const gold = val.gold || 0;
   state.ownedEquipment.splice(idx, 1);
   if (silver > 0) state.silver = (state.silver || 0) + silver;
   if (gold > 0) state.gold = (state.gold || 0) + gold;
@@ -1653,8 +1662,8 @@ export function sellEquipment(state, uid) {
 }
 
 /**
- * Sells unequipped, untempered gear that is strictly lower-tier obsolete or duplicate beyond 2 copies.
- * Never sells equipped items, tempered items, or highest-tier unique items.
+ * Sells unequipped Rank 1 duplicate gear when you already own a higher-rank copy
+ * or more than 2 copies of that same template. Never sells equipped or Rank 2+ gear.
  */
 export function sellJunkEquipment(state) {
   const equippedSet = new Set();
@@ -1665,20 +1674,14 @@ export function sellJunkEquipment(state) {
     }
   }
 
-  // Track highest tier per slot and count of items at each tier per slot
-  const highestTierBySlot = { weapon: 0, armor: 0, accessory: 0 };
-  const slotTierCounts = { weapon: {}, armor: {}, accessory: {} };
+  const maxRankById = {};
+  const keptCopiesById = {};
   for (const item of state.ownedEquipment) {
     const eq = EQUIPMENT[item.equipId];
     if (!eq) continue;
-    if (eq.tier > (highestTierBySlot[eq.slot] || 0)) highestTierBySlot[eq.slot] = eq.tier;
-    slotTierCounts[eq.slot][eq.tier] = (slotTierCounts[eq.slot][eq.tier] || 0) + 1;
-  }
-
-  // Track copies per equipId (equipped copies count toward the 2 kept copies)
-  const keptCopiesById = {};
-  for (const item of state.ownedEquipment) {
-    if (equippedSet.has(item.uid) || (item.temper || 0) > 0) {
+    const r = Math.max(1, Number(item.rank) || 1);
+    if (r > (maxRankById[item.equipId] || 0)) maxRankById[item.equipId] = r;
+    if (equippedSet.has(item.uid) || r > 1) {
       keptCopiesById[item.equipId] = (keptCopiesById[item.equipId] || 0) + 1;
     }
   }
@@ -1688,22 +1691,20 @@ export function sellJunkEquipment(state) {
   let totalGold = 0;
 
   for (const item of state.ownedEquipment) {
-    if (equippedSet.has(item.uid) || (item.temper || 0) > 0) continue;
+    const rank = Math.max(1, Number(item.rank) || 1);
+    if (equippedSet.has(item.uid) || rank > 1) continue;
     const eq = EQUIPMENT[item.equipId];
     if (!eq) continue;
 
     const copiesSoFar = keptCopiesById[item.equipId] || 0;
-    const higherCount = Object.entries(slotTierCounts[eq.slot] || {})
-      .filter(([t]) => Number(t) > eq.tier)
-      .reduce((s, [, c]) => s + c, 0);
-
+    const hasHigherRankSameTemplate = (maxRankById[item.equipId] || 1) > rank;
     const isExcessDuplicate = copiesSoFar >= 2;
-    const isObsoleteTier = eq.tier <= (highestTierBySlot[eq.slot] || 1) - 2 || (eq.tier < (highestTierBySlot[eq.slot] || 1) && higherCount >= 5);
 
-    if (isExcessDuplicate || isObsoleteTier) {
+    if (hasHigherRankSameTemplate || isExcessDuplicate) {
       toSellUids.add(item.uid);
-      totalSilver += eq.sell?.silver || 0;
-      totalGold += eq.sell?.gold || 0;
+      const val = getGearSellValue(item);
+      totalSilver += val.silver || 0;
+      totalGold += val.gold || 0;
     } else {
       keptCopiesById[item.equipId] = copiesSoFar + 1;
     }
@@ -1720,31 +1721,31 @@ export function sellJunkEquipment(state) {
   return { ok: true, count: toSellUids.size, silver: totalSilver, gold: totalGold };
 }
 
-export function getTemperCost(itemObj) {
+export function getGearUpgradeCost(itemObj) {
   if (!itemObj) return { ok: false, reason: 'Invalid item' };
   const eq = EQUIPMENT[itemObj.equipId];
   if (!eq) return { ok: false, reason: 'Invalid equipment' };
-  const curTemper = Math.max(0, Math.floor(Number(itemObj.temper) || 0));
-  if (curTemper >= MAX_TEMPER) {
-    return { ok: false, reason: `Already at Max Temper (+${MAX_TEMPER})`, nextTemper: MAX_TEMPER };
+  const curRank = Math.max(1, Math.min(MAX_GEAR_RANK, Math.floor(Number(itemObj.rank) || 1)));
+  if (curRank >= MAX_GEAR_RANK) {
+    return { ok: false, reason: `Already at Max Rank (R${MAX_GEAR_RANK})`, nextRank: MAX_GEAR_RANK };
   }
-  const nextTemper = curTemper + 1;
-  const silver = Math.round((80 + eq.tier * 90) * nextTemper);
-  const gold = nextTemper >= 3 ? Math.round((10 + eq.tier * 12) * (nextTemper - 2)) : 0;
-  const cost = gold > 0 ? { silver, gold } : { silver };
-  const mats = { aether_dust: nextTemper };
-  if (nextTemper >= 4) mats.prism_core = nextTemper - 3;
-  if (nextTemper === 5 && eq.tier >= 4) mats.apex_sigil = 1;
-  return { ok: true, cost, mats, nextTemper };
+  const nextRank = curRank + 1;
+  const step = GEAR_UPGRADE_STEPS[nextRank];
+  if (!step) return { ok: false, reason: 'No upgrade available' };
+  return {
+    ok: true,
+    cost: { ...(step.cost || {}) },
+    mats: { ...(step.mats || {}) },
+    nextRank,
+  };
 }
 
-export function temperEquipment(state, uid) {
-  if (!state.unlockedSystems?.resonanceForge) {
-    return { ok: false, reason: 'Unlocks after Map 10 (Resonance Forge)' };
-  }
+export function upgradeEquipment(state, uid) {
   const itemObj = state.ownedEquipment.find(e => e.uid === uid);
   if (!itemObj) return { ok: false, reason: 'Item not found' };
-  const check = getTemperCost(itemObj);
+  const eq = EQUIPMENT[itemObj.equipId];
+  if (!eq) return { ok: false, reason: 'Invalid equipment' };
+  const check = getGearUpgradeCost(itemObj);
   if (!check.ok) return check;
   if (!canAfford(state, check.cost)) {
     return { ok: false, reason: missingCostReason(state, check.cost) };
@@ -1758,9 +1759,10 @@ export function temperEquipment(state, uid) {
   for (const [matId, qty] of Object.entries(check.mats || {})) {
     state.materials[matId] = Math.max(0, (state.materials[matId] || 0) - qty);
   }
-  itemObj.temper = check.nextTemper;
+  itemObj.rank = check.nextRank;
+  syncAllHeroMaxHp(state, false);
   saveState(state);
-  return { ok: true, temper: itemObj.temper };
+  return { ok: true, rank: itemObj.rank, name: eq.name };
 }
 
 // === ROLE-AWARE AUTO-EQUIP ===

@@ -7,7 +7,7 @@
  *  - Make passages at least 28px wide (60+ looks and feels better) and let them span the
  *    whole obstacle, edge to edge or beyond.
  */
-import { EQUIPMENT, MATERIALS } from './items.js';
+import { formatEquipmentRef, MATERIALS } from './items.js';
 import { SKILLS } from './skills.js';
 
 // === TERRAIN ===============================================================
@@ -62,7 +62,7 @@ export const boss = (id, name, biome, x, y, tier, level, mats, units, extra = {}
 
 export const chest = (def) => {
   const loot = [];
-  if (def.equip) loot.push(EQUIPMENT[def.equip].name);
+  if (def.equip) loot.push(formatEquipmentRef(def.equip));
   if (def.tome) loot.push(`${SKILLS[def.tome].name} Tome`);
   for (const [id, qty] of Object.entries(def.mats || {})) loot.push(`${qty} ${MATERIALS[id].name}`);
   loot.push(`${def.silver} Silver`, `${def.gold} Gold`);

@@ -25,60 +25,238 @@ function describeStats(stats) {
     .join(', ');
 }
 
-/** Fills in the sell price (35% Silver, 25% Gold of the shop cost) and description. */
-function gear(id, name, slot, tier, role, setId, minMap, cost, stats, note) {
-  const sell = { silver: Math.round((cost.silver || 0) * 0.35) };
-  if (cost.gold) sell.gold = Math.max(1, Math.round(cost.gold * 0.25));
-  return { id, name, slot, tier, role, setId, minMap, cost, sell, stats, desc: `${describeStats(stats)}. ${note}` };
+export const MAX_GEAR_RANK = 5;
+
+/**
+ * Unified Gear Upgrade Track (Rank 1 -> Rank 5).
+ * Replaces both the 5-tier shop treadmill and separate +1..+5 Tempering.
+ */
+export const GEAR_UPGRADE_STEPS = {
+  2: { cost: { silver: 340,  gold: 40  }, mats: {} },
+  3: { cost: { silver: 1050, gold: 115 }, mats: { aether_dust: 3 } },
+  4: { cost: { silver: 2600, gold: 240 }, mats: { prism_core: 3 } },
+  5: { cost: { silver: 6200, gold: 500 }, mats: { apex_sigil: 2 } },
+};
+
+const GEAR_SELL_BY_RANK = {
+  1: { silver: 35 },
+  2: { silver: 140,  gold: 12 },
+  3: { silver: 450,  gold: 40 },
+  4: { silver: 1150, gold: 95 },
+  5: { silver: 2800, gold: 210 },
+};
+
+function template(id, name, slot, role, setId, minMap, craftCost, rankStats, note) {
+  const r1 = rankStats[0];
+  return {
+    id,
+    name,
+    slot,
+    role,
+    setId,
+    minMap,
+    cost: craftCost,
+    stats: r1,
+    rankStats, // index 0..4 => Rank 1..5
+    note,
+    desc: `${describeStats(r1)}. ${note}`,
+  };
 }
 
 /**
- * slot: 'weapon' | 'armor' | 'accessory'.  minMap: first campaign map whose shop stocks it.
- * `role` guides Auto-Equip only; any hero can wear anything.
+ * 15 Unified Class Gear Templates (5 Class Sets × 3 Slots), each upgradable Rank 1 -> Rank 5.
+ * `role` guides Auto-Equip only; any hero can equip any template.
  */
 const GEAR_LIST = [
-  // === TIER 1 (Maps 1-4) ===
-  gear('iron_blade',       'Iron Edge',          'weapon',    1, 'carry',   null,          1,  { silver: 60 },             { atk: 12 }, 'Solid starter weapon.'),
-  gear('leather_coat',     'Traveler Coat',      'armor',     1, 'support', null,          1,  { silver: 55 },             { hp: 30, def: 6 }, 'Comfortable, cheap, dependable.'),
-  gear('focus_charm',      'Focus Prism',        'accessory', 1, 'support', null,          1,  { silver: 70 },             { spd: 6, atk: 6 }, 'A little of everything.'),
-  gear('guardian_crest',   'Guardian Crest',     'accessory', 1, 'tank',    'bulwark',     1,  { silver: 85 },             { hp: 45, def: 10, threat: 1 }, 'Draws more enemy attacks.'),
-  gear('stone_plate',      'Granite Plate',      'armor',     1, 'tank',    'bulwark',     1,  { silver: 130 },            { hp: 55, def: 16, shieldPct: 0.20 }, 'Made for the Front Row.'),
-  gear('tide_censer',      'Tide Censer',        'weapon',    1, 'healer',  'aetherweave', 2,  { silver: 135 },            { atk: 10, healPct: 0.25 }, 'Every healer\'s first real weapon.'),
-  gear('mender_locket',    'Dewdrop Locket',     'accessory', 1, 'healer',  'aetherweave', 2,  { silver: 140 },            { hp: 30, healPct: 0.22, shieldPct: 0.15 }, 'Holds one drop that never dries.'),
-  gear('ember_staff',      'Cinder Rod',         'weapon',    1, 'carry',   'wildfire',    3,  { silver: 160 },            { atk: 22, crit: 0.08 }, 'Runs hot.'),
-  gear('gale_daggers',     'Zephyr Twinblades',  'weapon',    1, 'support', 'tempo',       4,  { silver: 175 },            { atk: 16, spd: 12 }, 'Prime first, ask later.'),
-  gear('wind_cloak',       'Cloudweave Cloak',   'armor',     1, 'support', 'tempo',       4,  { silver: 170 },            { hp: 35, def: 8, spd: 10 }, 'Light as weather.'),
+  // === BULWARK (Tank — HP, DEF, Shields, Threat) ===
+  template('bulwark_weapon', 'Bulwark Maul', 'weapon', 'tank', 'bulwark', 1, { silver: 95 }, [
+    { atk: 12,  hp: 40,   def: 8   },
+    { atk: 28,  hp: 105,  def: 18  },
+    { atk: 68,  hp: 240,  def: 36  },
+    { atk: 150, hp: 560,  def: 85  },
+    { atk: 310, hp: 1250, def: 190 },
+  ], 'Heavy front-row maul forged to hold the line.'),
+  template('bulwark_armor', 'Bulwark Plate', 'armor', 'tank', 'bulwark', 1, { silver: 100 }, [
+    { hp: 60,   def: 16,  shieldPct: 0.16 },
+    { hp: 145,  def: 34,  shieldPct: 0.20 },
+    { hp: 350,  def: 66,  shieldPct: 0.24 },
+    { hp: 760,  def: 138, shieldPct: 0.28 },
+    { hp: 1550, def: 270, shieldPct: 0.34 },
+  ], 'Layered tank plate built to absorb boss slams.'),
+  template('bulwark_accessory', 'Bulwark Crest', 'accessory', 'tank', 'bulwark', 1, { silver: 90 }, [
+    { hp: 48,   def: 12,  shieldPct: 0.10, threat: 1 },
+    { hp: 120,  def: 26,  shieldPct: 0.15, threat: 1 },
+    { hp: 310,  def: 58,  shieldPct: 0.20, threat: 1 },
+    { hp: 720,  def: 125, shieldPct: 0.26, threat: 1 },
+    { hp: 1600, def: 255, shieldPct: 0.32, threat: 1 },
+  ], 'Draws enemy attacks onto your front row.'),
 
-  // === TIER 2 (Maps 5-10) ===
-  gear('faultline_maul',   'Faultline Maul',     'weapon',    2, 'tank',    'bulwark',     5,  { silver: 340, gold: 40 },  { atk: 24, hp: 90, def: 14 }, 'Hits like a cave-in.'),
-  gear('aether_vestment',  'Aether Vestment',    'armor',     2, 'healer',  'aetherweave', 6,  { silver: 400, gold: 50 },  { hp: 130, def: 22, healPct: 0.18 }, 'Woven from quiet light.'),
-  gear('catalyst_ring',    'Catalyst Band',      'accessory', 2, 'carry',   'wildfire',    7,  { silver: 460, gold: 60 },  { atk: 24, reactionPct: 0.22 }, 'Loves a Primed target.'),
-  gear('cinder_mantle',    'Cinder Mantle',      'armor',     2, 'carry',   'wildfire',    7,  { silver: 440, gold: 55 },  { hp: 100, def: 16, atk: 18 }, 'Still smoldering at the hem.'),
-  gear('chrono_compass',   'Chrono Compass',     'accessory', 2, 'support', 'tempo',       8,  { silver: 540, gold: 70 },  { spd: 20, crit: 0.10 }, 'Points at whoever moves next.'),
-  gear('glasslight_rod',   'Glasslight Rod',     'weapon',    2, 'carry',   'prismcore',   9,  { silver: 640, gold: 90 },  { atk: 46, crit: 0.10 }, 'A bottled sunrise with sharp edges.'),
+  // === AETHERWEAVE (Healer — Healing, HP, Shields) ===
+  template('aetherweave_weapon', 'Aetherweave Censer', 'weapon', 'healer', 'aetherweave', 1, { silver: 95 }, [
+    { atk: 11,  hp: 25,  healPct: 0.22 },
+    { atk: 26,  hp: 75,  healPct: 0.28 },
+    { atk: 58,  hp: 160, healPct: 0.34 },
+    { atk: 130, hp: 360, healPct: 0.40 },
+    { atk: 270, hp: 780, healPct: 0.48 },
+  ], 'Channels restorative mist across your squad.'),
+  template('aetherweave_armor', 'Aetherweave Vestment', 'armor', 'healer', 'aetherweave', 1, { silver: 95 }, [
+    { hp: 50,   def: 10,  healPct: 0.14 },
+    { hp: 135,  def: 24,  healPct: 0.19 },
+    { hp: 310,  def: 52,  healPct: 0.24 },
+    { hp: 660,  def: 108, healPct: 0.30 },
+    { hp: 1350, def: 215, healPct: 0.36 },
+  ], 'Woven from calm light to keep healers standing.'),
+  template('aetherweave_accessory', 'Aetherweave Locket', 'accessory', 'healer', 'aetherweave', 1, { silver: 95 }, [
+    { hp: 36,   healPct: 0.18, shieldPct: 0.14 },
+    { hp: 105,  healPct: 0.24, shieldPct: 0.18 },
+    { hp: 245,  healPct: 0.30, shieldPct: 0.22 },
+    { hp: 520,  healPct: 0.36, shieldPct: 0.26 },
+    { hp: 1100, healPct: 0.44, shieldPct: 0.32 },
+  ], 'Amplifies both heals and protective wards.'),
 
-  // === TIER 3 (Maps 11-14) ===
-  gear('titan_maul',       'Basalt Greatmaul',   'weapon',    3, 'tank',    'bulwark',     11, { silver: 1100, gold: 120 }, { atk: 62, hp: 210, def: 26 }, 'Needs two hands and a plan.'),
-  gear('obsidian_plate',   'Catacomb Plate',     'armor',     3, 'tank',    'bulwark',     11, { silver: 1150, gold: 130 }, { hp: 320, def: 58, shieldPct: 0.22 }, 'Older than the tomb it came from.'),
-  gear('abyssal_censer',   'Abyssal Censer',     'weapon',    3, 'healer',  'aetherweave', 12, { silver: 1250, gold: 135 }, { atk: 48, hp: 120, healPct: 0.34 }, 'Breathes slow, cold mist.'),
-  gear('emberheart_sigil', 'Emberheart Sigil',   'accessory', 3, 'carry',   'wildfire',    13, { silver: 1400, gold: 155 }, { atk: 54, crit: 0.08, reactionPct: 0.24 }, 'A coal from the caldera floor.'),
-  gear('tempest_fangs',    'Tempest Fangs',      'weapon',    3, 'support', 'tempo',       14, { silver: 1550, gold: 170 }, { atk: 72, spd: 34, crit: 0.06 }, 'Two blades, one lightning strike.'),
+  // === WILDFIRE (Reaction Carry — ATK, Reaction Damage, Crit) ===
+  template('wildfire_weapon', 'Wildfire Blade', 'weapon', 'carry', 'wildfire', 1, { silver: 100 }, [
+    { atk: 22,  crit: 0.06, reactionPct: 0.10 },
+    { atk: 48,  crit: 0.08, reactionPct: 0.15 },
+    { atk: 105, crit: 0.10, reactionPct: 0.20 },
+    { atk: 215, crit: 0.12, reactionPct: 0.26 },
+    { atk: 430, crit: 0.16, reactionPct: 0.34 },
+  ], 'Ignites primed foes for explosive Reactions.'),
+  template('wildfire_armor', 'Wildfire Mantle', 'armor', 'carry', 'wildfire', 1, { silver: 95 }, [
+    { hp: 40,   def: 8,   atk: 10  },
+    { hp: 110,  def: 18,  atk: 22  },
+    { hp: 260,  def: 42,  atk: 54  },
+    { hp: 560,  def: 88,  atk: 115 },
+    { hp: 1150, def: 170, atk: 220 },
+  ], 'Offensive mantle that trades extra armor for raw ATK.'),
+  template('wildfire_accessory', 'Wildfire Sigil', 'accessory', 'carry', 'wildfire', 1, { silver: 95 }, [
+    { atk: 14,  crit: 0.05, reactionPct: 0.14 },
+    { atk: 32,  crit: 0.07, reactionPct: 0.20 },
+    { atk: 68,  crit: 0.09, reactionPct: 0.26 },
+    { atk: 145, crit: 0.12, reactionPct: 0.32 },
+    { atk: 295, crit: 0.16, reactionPct: 0.40 },
+  ], 'Rewards elemental combos and Reaction triggers.'),
 
-  // === TIER 4 (Maps 15-18) ===
-  gear('sovereign_mail',   'Sovereign Aegis',    'armor',     4, 'tank',    'bulwark',     15, { silver: 2700, gold: 255 }, { hp: 680, def: 120, shieldPct: 0.28 }, 'The last thing a boss wants to see.'),
-  gear('prism_scepter',    'Prism Scepter',      'weapon',    4, 'carry',   'prismcore',   15, { silver: 2900, gold: 280 }, { atk: 175, crit: 0.14 }, 'Every facet is an opinion.'),
-  gear('maelstrom_locket', 'Maelstrom Locket',   'accessory', 4, 'healer',  'aetherweave', 16, { silver: 3000, gold: 285 }, { hp: 420, healPct: 0.32, shieldPct: 0.22 }, 'The eye of a very small storm.'),
-  gear('sunforge_blade',   'Sunforge Blade',     'weapon',    4, 'carry',   'wildfire',    17, { silver: 3400, gold: 320 }, { atk: 195, crit: 0.08, reactionPct: 0.20 }, 'Never fully cools.'),
-  gear('skybreak_mantle',  'Skybreak Mantle',    'armor',     4, 'support', 'tempo',       18, { silver: 3700, gold: 350 }, { hp: 520, def: 78, spd: 60 }, 'Cut from the top of the sky.'),
+  // === TEMPO (Support / Speed — SPD, ATK, Crit) ===
+  template('tempo_weapon', 'Tempo Twinblades', 'weapon', 'support', 'tempo', 1, { silver: 95 }, [
+    { atk: 16,  spd: 12, crit: 0.04 },
+    { atk: 38,  spd: 22, crit: 0.06 },
+    { atk: 84,  spd: 38, crit: 0.08 },
+    { atk: 175, spd: 62, crit: 0.10 },
+    { atk: 350, spd: 96, crit: 0.14 },
+  ], 'Fast blades built to prime targets first.'),
+  template('tempo_armor', 'Tempo Cloak', 'armor', 'support', 'tempo', 1, { silver: 95 }, [
+    { hp: 40,   def: 9,   spd: 10 },
+    { hp: 115,  def: 22,  spd: 20 },
+    { hp: 270,  def: 46,  spd: 36 },
+    { hp: 580,  def: 92,  spd: 62 },
+    { hp: 1200, def: 180, spd: 95 },
+  ], 'Featherlight cloak that accelerates Turn Order.'),
+  template('tempo_accessory', 'Tempo Compass', 'accessory', 'support', 'tempo', 1, { silver: 95 }, [
+    { atk: 8,   spd: 10, crit: 0.05 },
+    { atk: 22,  spd: 22, crit: 0.09 },
+    { atk: 54,  spd: 38, crit: 0.12 },
+    { atk: 115, spd: 62, crit: 0.15 },
+    { atk: 240, spd: 95, crit: 0.19 },
+  ], 'Points straight to the front of the Timeline.'),
 
-  // === TIER 5 (Maps 19-20) ===
-  gear('refraction_crown', 'Refraction Crown',   'accessory', 5, 'carry',   'prismcore',   19, { silver: 6800, gold: 545 }, { atk: 230, crit: 0.16, reactionPct: 0.30 }, 'Shows you every way to win.'),
-  gear('prismweave_robe',  'Prismweave Raiment', 'armor',     5, 'carry',   'prismcore',   19, { silver: 7000, gold: 560 }, { hp: 1050, def: 150, atk: 140 }, 'Light, folded into cloth.'),
-  gear('worldheart_crest', 'Worldheart Crest',   'accessory', 5, 'tank',    'bulwark',     20, { silver: 8200, gold: 650 }, { hp: 1500, def: 230, shieldPct: 0.30, threat: 1 }, 'Beats once a year.'),
-  gear('convergence_edge', 'Convergence Edge',   'weapon',    5, 'carry',   'prismcore',   20, { silver: 9000, gold: 715 }, { atk: 400, crit: 0.18 }, 'Six elements, one very sharp argument.'),
+  // === PRISMCORE (Crit Carry — Pure ATK & Crit, unlocks Map 9) ===
+  template('prismcore_weapon', 'Prismcore Scepter', 'weapon', 'carry', 'prismcore', 9, { silver: 160 }, [
+    { atk: 24,  crit: 0.08 },
+    { atk: 52,  crit: 0.11 },
+    { atk: 112, crit: 0.14 },
+    { atk: 225, crit: 0.17 },
+    { atk: 455, crit: 0.22 },
+  ], 'Refracted crystalline focus built for massive Crits.'),
+  template('prismcore_armor', 'Prismcore Raiment', 'armor', 'carry', 'prismcore', 9, { silver: 160 }, [
+    { hp: 44,   def: 10,  atk: 10,  crit: 0.04 },
+    { hp: 120,  def: 24,  atk: 24,  crit: 0.06 },
+    { hp: 280,  def: 52,  atk: 58,  crit: 0.08 },
+    { hp: 600,  def: 105, atk: 125, crit: 0.10 },
+    { hp: 1250, def: 195, atk: 240, crit: 0.13 },
+  ], 'Woven prism-cloth balancing durability and Crit power.'),
+  template('prismcore_accessory', 'Prismcore Crown', 'accessory', 'carry', 'prismcore', 9, { silver: 160 }, [
+    { atk: 16,  crit: 0.08, reactionPct: 0.08 },
+    { atk: 36,  crit: 0.11, reactionPct: 0.14 },
+    { atk: 78,  crit: 0.14, reactionPct: 0.20 },
+    { atk: 165, crit: 0.17, reactionPct: 0.26 },
+    { atk: 330, crit: 0.21, reactionPct: 0.34 },
+  ], 'Apex carry crown magnifying Crits and Weakness strikes.'),
 ];
 
 export const EQUIPMENT = Object.fromEntries(GEAR_LIST.map(g => [g.id, g]));
+
+/** Maps all 30 legacy tiered item IDs -> { equipId, rank } for chests, quests, and save migration. */
+export const LEGACY_EQUIP_MAP = {
+  // Tier 1
+  iron_blade:       { equipId: 'wildfire_weapon',       rank: 1 },
+  leather_coat:     { equipId: 'tempo_armor',           rank: 1 },
+  focus_charm:      { equipId: 'tempo_accessory',       rank: 1 },
+  guardian_crest:   { equipId: 'bulwark_accessory',     rank: 1 },
+  stone_plate:      { equipId: 'bulwark_armor',         rank: 1 },
+  tide_censer:      { equipId: 'aetherweave_weapon',    rank: 1 },
+  mender_locket:    { equipId: 'aetherweave_accessory', rank: 1 },
+  ember_staff:      { equipId: 'wildfire_weapon',       rank: 1 },
+  gale_daggers:     { equipId: 'tempo_weapon',          rank: 1 },
+  wind_cloak:       { equipId: 'tempo_armor',           rank: 1 },
+  // Tier 2
+  faultline_maul:   { equipId: 'bulwark_weapon',        rank: 2 },
+  aether_vestment:  { equipId: 'aetherweave_armor',     rank: 2 },
+  catalyst_ring:    { equipId: 'wildfire_accessory',    rank: 2 },
+  cinder_mantle:    { equipId: 'wildfire_armor',        rank: 2 },
+  chrono_compass:   { equipId: 'tempo_accessory',       rank: 2 },
+  glasslight_rod:   { equipId: 'prismcore_weapon',      rank: 2 },
+  // Tier 3
+  titan_maul:       { equipId: 'bulwark_weapon',        rank: 3 },
+  obsidian_plate:   { equipId: 'bulwark_armor',         rank: 3 },
+  abyssal_censer:   { equipId: 'aetherweave_weapon',    rank: 3 },
+  emberheart_sigil: { equipId: 'wildfire_accessory',    rank: 3 },
+  tempest_fangs:    { equipId: 'tempo_weapon',          rank: 3 },
+  // Tier 4
+  sovereign_mail:   { equipId: 'bulwark_armor',         rank: 4 },
+  prism_scepter:    { equipId: 'prismcore_weapon',      rank: 4 },
+  maelstrom_locket: { equipId: 'aetherweave_accessory', rank: 4 },
+  sunforge_blade:   { equipId: 'wildfire_weapon',       rank: 4 },
+  skybreak_mantle:  { equipId: 'tempo_armor',           rank: 4 },
+  // Tier 5
+  refraction_crown: { equipId: 'prismcore_accessory',   rank: 5 },
+  prismweave_robe:  { equipId: 'prismcore_armor',       rank: 5 },
+  worldheart_crest: { equipId: 'bulwark_accessory',     rank: 5 },
+  convergence_edge: { equipId: 'prismcore_weapon',      rank: 5 },
+};
+
+/** Resolves any template ID or legacy item ID to { equipId, rank, eq }. */
+export function resolveEquipmentRef(id, rankOverride = null) {
+  if (!id) return null;
+  if (EQUIPMENT[id]) {
+    const rank = Math.max(1, Math.min(MAX_GEAR_RANK, Math.floor(Number(rankOverride) || 1)));
+    return { equipId: id, rank, eq: EQUIPMENT[id] };
+  }
+  const mapped = LEGACY_EQUIP_MAP[id];
+  if (mapped && EQUIPMENT[mapped.equipId]) {
+    const rank = Math.max(1, Math.min(MAX_GEAR_RANK, Math.floor(Number(rankOverride) || mapped.rank)));
+    return { equipId: mapped.equipId, rank, eq: EQUIPMENT[mapped.equipId] };
+  }
+  return null;
+}
+
+export function formatEquipmentRef(id, rankOverride = null) {
+  const ref = resolveEquipmentRef(id, rankOverride);
+  if (!ref) return String(id || '');
+  return ref.rank > 1 ? `${ref.eq.name} (R${ref.rank})` : ref.eq.name;
+}
+
+export function getGearRankStats(equipId, rank = 1) {
+  const eq = EQUIPMENT[equipId];
+  if (!eq || !Array.isArray(eq.rankStats)) return {};
+  const idx = Math.max(0, Math.min(eq.rankStats.length - 1, Math.floor(Number(rank) || 1) - 1));
+  return { ...(eq.rankStats[idx] || {}) };
+}
+
+export function getGearSellValue(itemObj) {
+  const rank = Math.max(1, Math.min(MAX_GEAR_RANK, Math.floor(Number(itemObj?.rank) || 1)));
+  return { ...(GEAR_SELL_BY_RANK[rank] || GEAR_SELL_BY_RANK[1]) };
+}
 
 /**
  * Set bonuses activate with the Map 10 Resonance Forge. Pieces can be any Tier.

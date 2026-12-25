@@ -2254,7 +2254,7 @@ export const MAPS_ACT1 = [
     ],
     explorationBonus: { silver: 675, gold: 70, mats: { aether_dust: 6, prism_core: 3 } },
     unlocksNext: 'map_11',
-    unlockReward: { type: 'system', system: 'resonance_forge', label: 'Unlocks Elemental Team Resonance, Gear Tempering (+1..+5) & Hero AI Stances' },
+    unlockReward: { type: 'system', system: 'resonance_forge', label: 'Unlocks Elemental Team Resonance, Gear Set Bonuses & Hero AI Stances' },
     teachingTip: 'The Act I exam. Bring four elements, at least four Tier 2 heroes for their Global Bonuses, and a healer who has already Ascended.',
   },
 ];

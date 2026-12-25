@@ -4677,3 +4677,68 @@ textarea::placeholder {
   }
 }
 
+/* === STREAMLINED SQUAD & UNIFIED RANK 1–5 GEAR === */
+.btn-tile-build {
+  margin-left: auto;
+  flex: none;
+  padding: 2px 7px;
+  height: 20px;
+  line-height: 16px;
+  border-radius: 5px;
+  border: 1px solid rgba(56, 189, 248, 0.28);
+  background: rgba(56, 189, 248, 0.08);
+  color: #7dd3fc;
+  font-size: 10.5px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 0.12s ease, border-color 0.12s ease, color 0.12s ease;
+}
+
+.btn-tile-build:hover,
+.btn-tile-build:focus-visible {
+  background: rgba(56, 189, 248, 0.2);
+  border-color: rgba(56, 189, 248, 0.6);
+  color: #e0f2fe;
+}
+
+.pos-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 7px;
+  height: 19px;
+  line-height: 19px;
+  border-radius: 4px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.pos-pill.is-active {
+  border-color: rgba(56, 189, 248, 0.3);
+  background: rgba(56, 189, 248, 0.1);
+  color: #bae6fd;
+}
+
+.section-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.gear-next {
+  font-size: 11.5px;
+  color: #7dd3fc;
+  line-height: 1.35;
+  opacity: 0.9;
+}
+
+.shop-card .gear-next {
+  margin-top: -2px;
+  font-size: 11px;
+  color: var(--muted);
+}

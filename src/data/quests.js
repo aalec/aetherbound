@@ -15,7 +15,7 @@
  *  - reaction_count      { target }          lifetime Reactions triggered by the squad
  */
 import { CHAR_BY_ID } from './characters.js';
-import { EQUIPMENT, MATERIALS } from './items.js';
+import { MATERIALS, formatEquipmentRef } from './items.js';
 import { SKILLS } from './skills.js';
 
 const beat = (enemyId) => ({ type: 'defeat_enemy', enemyId, target: 1 });
@@ -31,7 +31,7 @@ const ELEMENT_NAMES = { earth: 'Earth', water: 'Water', fire: 'Fire', wind: 'Win
 function describeRewards(r) {
   const parts = [];
   if (r.unlockChar) parts.push(`Unlocks ${CHAR_BY_ID[r.unlockChar].name} (${ELEMENT_NAMES[CHAR_BY_ID[r.unlockChar].element]})`);
-  if (r.equip) parts.push(EQUIPMENT[r.equip].name);
+  if (r.equip) parts.push(formatEquipmentRef(r.equip));
   if (r.tome) parts.push(`${SKILLS[r.tome].name} Tome`);
   for (const [id, qty] of Object.entries(r.mats || {})) parts.push(`${qty} ${MATERIALS[id].name}`);
   if (r.gold) parts.push(`${r.gold} Gold`);

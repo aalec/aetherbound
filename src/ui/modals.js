@@ -1,6 +1,16 @@
 import { CHARACTERS, CHAR_BY_ID, getTierUpgradeCost } from '../data/characters.js';
 import { CORE_ELEMENTS, ELEMENTS, getElementMultiplier } from '../data/elements.js';
-import { EQUIPMENT, GEAR_SETS, MATERIALS, TOWN_UPGRADES, TOME_PRICES } from '../data/items.js';
+import {
+  EQUIPMENT,
+  GEAR_SETS,
+  MATERIALS,
+  MAX_GEAR_RANK,
+  TOWN_UPGRADES,
+  TOME_PRICES,
+  formatEquipmentRef,
+  getGearRankStats,
+  getGearSellValue,
+} from '../data/items.js';
 import { QUESTS, getQuestsForMap } from '../data/quests.js';
 import { SKILLS, TOME_SHOP_IDS } from '../data/skills.js';
 import { MAPS, MAP_BY_ID, getMap } from '../data/world.js';
@@ -39,6 +49,7 @@ import {
   getCharacterSetBonuses,
   getEquipmentStats,
   getFixedSkillsForChar,
+  getGearUpgradeCost,
   getHighestUnlockedMapIndex,
   getLeaderId,
   getMapExploration,
@@ -46,7 +57,6 @@ import {
   getPartyAvgLevel,
   getQuestProgress,
   getShopCost,
-  getTemperCost,
   getTierLevelCap,
   getTownUpgradeLevel,
   getTownUpgradeTotalEffect,
@@ -62,7 +72,7 @@ import {
   sellEquipment,
   sellJunkEquipment,
   setLeader,
-  temperEquipment,
+  upgradeEquipment,
   xpNeededForLevel,
 } from '../engine/state.js';
 import { sfx } from '../engine/sfx.js';
@@ -72,7 +82,6 @@ const avatarCache = new Map();
 
 const PARTY_MAX = { front: 2, back: 3 };
 const LOADOUT_SLOTS = 5;
-const MAX_TEMPER = 5;
 
 /** First map whose shops stock each rare material. buyMaterial() in state.js has the final say. */
 const MATERIAL_SHOP_MAP = { aether_dust: 4, prism_core: 9, apex_sigil: 15 };
@@ -356,7 +365,7 @@ function lootChips(r = {}) {
   const hero = CHAR_BY_ID[r.unlockChar];
   return `
     ${hero ? `<span class="reward">${renderAvatar(hero, 1, 26)}${hero.name} joins</span>` : ''}
-    ${r.equip ? `<span class="reward">${ICONS.shield}${EQUIPMENT[r.equip]?.name || r.equip}</span>` : ''}
+    ${r.equip ? `<span class="reward">${ICONS.shield}${formatEquipmentRef(r.equip)}</span>` : ''}
     ${r.tome ? `<span class="reward">${ICONS.tome}${SKILLS[r.tome]?.name || r.tome}</span>` : ''}
     ${rewardChips(r)}
   `;
@@ -407,7 +416,13 @@ function gearFit(stats, role) {
 
 function gearName(item) {
   const name = EQUIPMENT[item.equipId]?.name || item.equipId;
-  return item.temper > 0 ? `${name} <span class="temper-lv">+${item.temper}</span>` : name;
+  const rank = Math.max(1, Math.min(MAX_GEAR_RANK, Number(item.rank) || 1));
+  return `${name} <span class="temper-lv">R${rank}</span>`;
+}
+
+function gearRankPips(rank) {
+  const r = Math.max(1, Math.min(MAX_GEAR_RANK, Number(rank) || 1));
+  return `<span class="upg-pips" aria-label="Rank ${r} of ${MAX_GEAR_RANK}">${Array.from({ length: MAX_GEAR_RANK }, (_, i) => `<span class="upg-pip ${i < r ? 'on' : ''}"></span>`).join('')}</span>`;
 }
 
 function setTag(eq) {
@@ -416,7 +431,7 @@ function setTag(eq) {
 }
 
 function gearTags(eq) {
-  return `<span class="tier-mini">T${eq.tier}</span><span class="tier-mini">${ROLE_LABEL[eq.role] || ''}</span>${setTag(eq)}`;
+  return `<span class="tier-mini">${ROLE_LABEL[eq.role] || ''}</span>${setTag(eq)}`;
 }
 
 function hasForge(state) {
@@ -427,16 +442,13 @@ function isMapUnlocked(state, mapId) {
   return state.unlockedMaps.includes(mapId);
 }
 
-/** Tier 1 gear is cheap to rebuy, so only better or tempered pieces ask before selling. */
+/** Rank 1 templates are cheap to recraft, so only upgraded (Rank 2+) pieces ask before selling. */
 function sellNeedsConfirm(item) {
-  return (EQUIPMENT[item.equipId]?.tier || 1) > 1 || (item.temper || 0) > 0;
+  return (Number(item.rank) || 1) > 1;
 }
 
-/** Each Temper level adds 20% to the sale price, matching sellEquipment(). */
 function sellPrice(item) {
-  const sell = EQUIPMENT[item.equipId]?.sell || {};
-  const mult = 1 + (item.temper || 0) * 0.2;
-  return Object.fromEntries(costKeys(sell).map(k => [k, Math.round(sell[k] * mult)]));
+  return getGearSellValue(item);
 }
 
 function pills(group, options, current, label) {
@@ -1081,7 +1093,6 @@ export class ModalManager {
     const leaderCh = CHAR_BY_ID[leaderId] || selectedCh;
     const leaderInst = state.roster[leaderCh.id] || selectedInst;
     const bench = unlocked.filter(c => !activeIds.includes(c.id));
-    const locked = CHARACTERS.filter(c => !state.roster[c.id]?.unlocked);
     const activeElements = [...new Set(activeIds.map(id => CHAR_BY_ID[id]?.element).filter(Boolean))];
 
     const heroTile = (c, zone, slotIdx = -1) => {
@@ -1111,6 +1122,7 @@ export class ModalManager {
                   : ''}
               ${hasUnseenSkills(ci) ? '<span class="new-badge" title="New skill learned">New</span>' : ''}
               ${canUp ? `<span class="ascend-mark" title="Ready to ascend">${ICONS.up}</span>` : ''}
+              <button type="button" class="btn-tile-build" data-open-build="${c.id}" title="Edit ${c.name}'s gear &amp; skills" aria-label="Edit ${c.name}'s build">Build ›</button>
             </div>
             <div class="tile-meta">
               <span>Lv.${ci.level} · T${ci.tier} · ${ROLE_LABEL[c.role]}</span>
@@ -1147,8 +1159,6 @@ export class ModalManager {
 
     const selInFront = state.party.front.includes(selectedCh.id);
     const selInBack = state.party.back.includes(selectedCh.id);
-    const selIsActive = selInFront || selInBack;
-    const selIsLeader = selIsActive && selectedCh.id === leaderId;
     const selPosLabel = selInFront ? 'Front Row' : selInBack ? 'Back Row' : 'Bench';
 
     return `
@@ -1156,11 +1166,10 @@ export class ModalManager {
         ${this.loadoutBar(state)}
 
         <div class="formation-toolbar">
-          <span class="drag-hint"><span class="for-mouse">Drag heroes between rows and bench.</span><span class="for-touch">Hold a hero, then drag.</span></span>
+          <span class="drag-hint"><span class="for-mouse">Drag heroes between rows and bench, or pick Leader (★).</span><span class="for-touch">Hold a hero to drag, or tap ★ for Leader.</span></span>
           <span class="coverage-row" title="Elements in your active squad">
             ${activeElements.map(el => elDot(el)).join('')}
           </span>
-          <button class="btn-ghost btn-sm" id="btnAutoEquipSquad" title="Gives each active hero the best gear for their role">Auto-Equip Squad</button>
         </div>
 
         <div class="leader-banner">
@@ -1199,29 +1208,6 @@ export class ModalManager {
             </div>
           `}
         </div>
-
-        ${locked.length ? `
-          <div class="locked-section">
-            <div class="formation-col-head">
-              <strong>Locked Heroes</strong>
-              <span class="xs muted">${locked.length} left to unlock</span>
-            </div>
-            <div class="locked-grid">
-              ${locked.map(c => {
-                const hint = unlockHint(c);
-                return `
-                  <div class="locked-chip" title="Unlock: ${hint}">
-                    ${renderAvatar(c, 1, 26, { silhouette: true })}
-                    <div class="locked-chip-info">
-                      <div class="tile-head"><strong>${c.name}</strong>${elDot(c.element)}</div>
-                      <span class="unlock-hint">${hint}</span>
-                    </div>
-                  </div>
-                `;
-              }).join('')}
-            </div>
-          </div>
-        ` : ''}
       </div>
 
       <div class="modal-foot formation-foot">
@@ -1233,15 +1219,12 @@ export class ModalManager {
           </div>
         </div>
         <div class="formation-foot-actions">
-          ${selIsActive ? (selIsLeader
-            ? '<span class="leader-tag leader-tag-foot" title="Currently leading your squad">★ Leader</span>'
-            : `<button class="btn-ghost btn-sm btn-make-leader" id="btnFormMakeLeader" title="Make ${selectedCh.name} Squad Leader (+1 Tier: ${esc(this._leaderPerkText(selectedCh))})">★ Make Lead</button>`) : ''}
           <div class="seg" role="group" aria-label="Quick move ${selectedCh.name}">
             <button id="btnFormFront" class="${selInFront ? 'on' : ''}" aria-pressed="${selInFront}">Front</button>
             <button id="btnFormBack" class="${selInBack ? 'on' : ''}" aria-pressed="${selInBack}">Back</button>
             <button id="btnFormBench" class="${!selInFront && !selInBack ? 'on' : ''}" aria-pressed="${!selInFront && !selInBack}" ${activeIds.length <= 1 && (selInFront || selInBack) ? 'disabled' : ''}>Bench</button>
           </div>
-          <button class="btn-primary btn-sm" id="btnEditSelectedBuild">Build &amp; Skills</button>
+          <button class="btn-primary btn-sm" id="btnEditSelectedBuild">Hero Build ›</button>
         </div>
       </div>
     `;
@@ -1324,16 +1307,16 @@ export class ModalManager {
 
   wireFormationModal(state, ch) {
     this.wireLoadouts(state);
-    this.on('#btnAutoEquipSquad', () => {
-      const res = autoEquipSquad(state);
-      sfx.pickup();
-      this.toast(res.changed ? 'Best gear equipped across the squad' : 'Your squad already wears its best gear', '#38bdf8');
-      this._changed();
-    });
     this.on('[data-set-leader]', (el) => {
       this._selectSquadLeader(state, el.dataset.setLeader);
     });
-    this.on('#btnFormMakeLeader', () => this._selectSquadLeader(state, ch.id));
+    this.on('[data-open-build]', (el) => {
+      sfx.tap();
+      this.selectedCharId = el.dataset.openBuild;
+      this.squadTab = 'build';
+      this._stopPicking();
+      this.render();
+    });
     this.on('#btnFormFront', () => this._moveToRow(state, ch.id, 'front'));
     this.on('#btnFormBack', () => this._moveToRow(state, ch.id, 'back'));
     this.on('#btnFormBench', () => this._applyFormationDrop(state, ch.id, 'bench', -1));
@@ -1554,18 +1537,6 @@ export class ModalManager {
 
     const rosterItem = (c) => {
       const ci = state.roster[c.id];
-      if (!ci.unlocked) {
-        const hint = unlockHint(c);
-        return `
-          <div class="roster-item locked" title="Unlock: ${hint}">
-            ${renderAvatar(c, 1, 36, { silhouette: true })}
-            <div class="roster-info">
-              <div class="roster-name"><strong>${c.name}</strong>${elDot(c.element)}</div>
-              <div class="unlock-hint">${hint}</div>
-            </div>
-          </div>
-        `;
-      }
       return `
         <button class="roster-item ${c.id === ch.id ? 'selected' : ''}" data-select-char="${c.id}">
           ${renderAvatar(c, ci.tier, 36)}
@@ -1589,7 +1560,7 @@ export class ModalManager {
       </div>
     ` : '';
     const bench = unlocked.filter(c => !activeIds.includes(c.id));
-    const locked = CHARACTERS.filter(c => !state.roster[c.id]?.unlocked);
+    const posLabel = inFront ? 'Front Row' : inBack ? 'Back Row' : 'Bench';
 
     const fixedSkills = getFixedSkillsForChar(ch.id);
     const normalizedSkills = normalizeEquippedSkills(ch.id, inst.equippedSkills);
@@ -1627,7 +1598,6 @@ export class ModalManager {
           ${rosterGroup('Front', `${state.party.front.length}/${PARTY_MAX.front}`, state.party.front.map(id => CHAR_BY_ID[id]))}
           ${rosterGroup('Back', `${state.party.back.length}/${PARTY_MAX.back}`, state.party.back.map(id => CHAR_BY_ID[id]))}
           ${rosterGroup('Bench', bench.length, bench)}
-          ${rosterGroup('Locked', locked.length, locked)}
         </div>
 
         <div class="detail-wrap">
@@ -1637,22 +1607,14 @@ export class ModalManager {
               <div class="hero-id">
                 <div class="hero-name">
                   <strong>${ch.name}</strong>${elBadge(ch.element)}
-                  ${isLeader
-                    ? '<span class="leader-tag" title="Squad Leader: walks in front and grants +1 Tier Global Bonus">★ Leader</span>'
-                    : isActive
-                      ? `<button class="btn-ghost btn-sm btn-make-leader" id="btnBuildMakeLeader" title="Make ${ch.name} Squad Leader (+1 Tier: ${esc(this._leaderPerkText(ch))})">★ Make Lead</button>`
-                      : ''}
+                  <span class="pos-pill ${isActive ? 'is-active' : ''}" title="Change formation in Team Setup">${posLabel}</span>
+                  ${isLeader ? '<span class="leader-tag" title="Squad Leader: walks in front and grants +1 Tier Global Bonus">★ Leader</span>' : ''}
                 </div>
                 <div class="hero-xp">
                   <span>Tier ${inst.tier} · Lv.${inst.level} / ${cap}</span>
                   ${capped ? progBar(1, 1, 'is-full') : progBar(inst.xp, xpNext)}
                   <span>${capped ? 'MAX' : `${num(inst.xp)}/${num(xpNext)} XP`}</span>
                 </div>
-              </div>
-              <div class="seg" role="group" aria-label="Position">
-                <button id="btnMoveFront" class="${inFront ? 'on' : ''}" aria-pressed="${inFront}">Front</button>
-                <button id="btnMoveBack" class="${inBack ? 'on' : ''}" aria-pressed="${inBack}">Back</button>
-                <button id="btnBench" class="${!inFront && !inBack ? 'on' : ''}" aria-pressed="${!inFront && !inBack}" ${activeIds.length <= 1 && (inFront || inBack) ? 'disabled' : ''}>Bench</button>
               </div>
             </div>
 
@@ -1684,7 +1646,10 @@ export class ModalManager {
 
             <div class="section-lbl section-lbl-action">
               <span>Gear</span>
-              <button class="btn-ghost btn-sm" id="btnAutoEquipHero" title="Picks the best free gear for a ${ROLE_LABEL[ch.role]}">Auto-Equip</button>
+              <span class="section-actions">
+                <button class="btn-ghost btn-sm" id="btnAutoEquipHero" title="Picks the best free gear for a ${ROLE_LABEL[ch.role]}">Auto-Equip</button>
+                <button class="btn-ghost btn-sm" id="btnAutoEquipSquad" title="Gives each active hero the best gear for their role">Auto-Equip Squad</button>
+              </span>
             </div>
             <div class="gear-row">${GEAR_SLOTS.map(slot => this.gearSlotCard(state, inst, slot)).join('')}</div>
             ${sets}
@@ -1797,39 +1762,37 @@ export class ModalManager {
     `;
   }
 
-  /** Temper and Sell actions, shared by the Gear Picker and the Town bag. */
+  /** Upgrade (Rank 1..5) and Sell actions, shared by the Gear Picker and Town My Gear. */
   gearActions(state, item, owner) {
     const eq = EQUIPMENT[item.equipId];
-    let temper = '';
-    if (hasForge(state)) {
-      const t = (item.temper || 0) < MAX_TEMPER ? getTemperCost(item) : null;
-      if (!t?.ok) {
-        temper = `<button class="btn-sm" disabled>Max +${MAX_TEMPER}</button>`;
-      } else {
-        const matsShort = Object.entries(t.mats || {}).filter(([m, q]) => (state.materials[m] || 0) < q);
-        const ok = canAfford(state, t.cost) && !matsShort.length;
-        const reason = ok ? '' : matsShort.length ? `Needs ${matsShort.map(([m, q]) => `${q} ${MATERIALS[m]?.name || m}`).join(', ')}` : missingCostReason(state, t.cost);
-        temper = `<button class="btn-buy btn-sm" data-temper="${item.uid}" aria-label="Temper ${eq.name} to +${t.nextTemper} for ${costAriaLabel(t.cost, t.mats)}" title="${reason}" ${ok ? '' : 'disabled'}><span class="btn-word"><span class="long">Temper </span>+${t.nextTemper}</span>${costHtml(t.cost, state)}${matCostHtml(t.mats, state)}</button>`;
-      }
+    const rank = Math.max(1, Number(item.rank) || 1);
+    let upgrade = '';
+    const u = rank < MAX_GEAR_RANK ? getGearUpgradeCost(item) : null;
+    if (!u?.ok) {
+      upgrade = `<button class="btn-sm" disabled>Max R${MAX_GEAR_RANK}</button>`;
+    } else {
+      const matsShort = Object.entries(u.mats || {}).filter(([m, q]) => (state.materials[m] || 0) < q);
+      const ok = canAfford(state, u.cost) && !matsShort.length;
+      const reason = ok ? '' : matsShort.length ? `Needs ${matsShort.map(([m, q]) => `${q} ${MATERIALS[m]?.name || m}`).join(', ')}` : missingCostReason(state, u.cost);
+      upgrade = `<button class="btn-buy btn-sm" data-upgrade-gear="${item.uid}" aria-label="Upgrade ${eq.name} to Rank ${u.nextRank} for ${costAriaLabel(u.cost, u.mats)}" title="${reason}" ${ok ? '' : 'disabled'}><span class="btn-word"><span class="long">Upgrade </span>→ R${u.nextRank}</span>${costHtml(u.cost, state)}${matCostHtml(u.mats, state)}</button>`;
     }
     const price = sellPrice(item);
     const armed = this.armedSell === item.uid;
     const sell = owner
       ? '<button class="btn-sm" disabled title="Unequip it first">Equipped</button>'
       : `<button class="btn-sm btn-sell ${armed ? 'is-armed' : ''}" data-sell="${item.uid}" aria-label="Sell ${eq.name} for ${costAriaLabel(price)}"><span class="btn-word">${armed ? 'Confirm' : 'Sell'}</span>${costHtml(price)}</button>`;
-    return `<div class="gear-actions">${temper}${sell}</div>`;
+    return `<div class="gear-actions">${upgrade}${sell}</div>`;
   }
 
   wireGearActions(state) {
-    this.on('[data-temper]', (el) => {
-      const item = state.ownedEquipment.find(o => o.uid === el.dataset.temper);
-      const res = temperEquipment(state, el.dataset.temper);
+    this.on('[data-upgrade-gear]', (el) => {
+      const res = upgradeEquipment(state, el.dataset.upgradeGear);
       if (!res.ok) {
-        this.toast(res.reason || 'Could not temper that item', '#f59e0b');
+        this.toast(res.reason || 'Could not upgrade that item', '#f59e0b');
         return;
       }
       sfx.rankUp();
-      this.toast(`${EQUIPMENT[item?.equipId]?.name || 'Item'} tempered to +${res.temper}`, '#38bdf8');
+      this.toast(`${res.name || 'Item'} upgraded to Rank ${res.rank}/${MAX_GEAR_RANK}`, '#38bdf8');
       this._changed();
     });
     this.on('[data-sell]', (el) => {
@@ -1863,7 +1826,7 @@ export class ModalManager {
     const items = state.ownedEquipment
       .filter(o => EQUIPMENT[o.equipId]?.slot === slot.id)
       .map(item => ({ item, eq: EQUIPMENT[item.equipId], stats: getEquipmentStats(item), owner: gearOwner(state, item.uid) }))
-      .sort((a, b) => (b.item === worn) - (a.item === worn) || score(b.stats) - score(a.stats) || b.eq.tier - a.eq.tier);
+      .sort((a, b) => (b.item === worn) - (a.item === worn) || score(b.stats) - score(a.stats) || (b.item.rank || 1) - (a.item.rank || 1));
 
     return `
       <div class="skill-picker gear-picker">
@@ -1880,11 +1843,14 @@ export class ModalManager {
           ${items.length ? items.map(({ item, eq, stats, owner }) => {
             const isWorn = item === worn;
             const other = owner && owner.id !== ch.id ? CHAR_BY_ID[owner.id] : null;
+            const rank = Math.max(1, Number(item.rank) || 1);
+            const nextStats = rank < MAX_GEAR_RANK ? getGearRankStats(eq.id, rank + 1) : null;
             return `
               <div class="gear-item ${isWorn ? 'current' : ''}">
                 <button class="gear-main" data-pick-gear="${item.uid}" ${isWorn ? 'aria-current="true"' : ''}>
-                  <div class="gear-line"><strong>${gearName(item)}</strong>${gearTags(eq)}</div>
+                  <div class="gear-line"><strong>${gearName(item)}</strong>${gearRankPips(rank)}${gearTags(eq)}</div>
                   <div class="gear-stats">${gearStatsText(stats)}</div>
+                  ${nextStats ? `<div class="gear-next">Next R${rank + 1}: ${gearStatsText(nextStats)}</div>` : ''}
                   <div class="gear-delta">${isWorn
                     ? '<span class="delta">Equipped now</span>'
                     : `${other ? `<span class="owner-tag">${renderAvatar(other, owner.tier, 26)}Equipped by ${other.name}</span>` : ''}${gearDeltas(stats, wornStats)}`}</div>
@@ -1892,7 +1858,7 @@ export class ModalManager {
                 ${this.gearActions(state, item, owner)}
               </div>
             `;
-          }).join('') : `<p class="empty-note">No ${slot.label.toLowerCase()} owned yet. Buy one in Town under Gear, or open chests on the map.</p>`}
+          }).join('') : `<p class="empty-note">No ${slot.label.toLowerCase()} owned yet. Craft one in Town under Gear, or open chests on the map.</p>`}
         </div>
       </div>
     `;
@@ -1961,11 +1927,6 @@ export class ModalManager {
       this.render();
     });
 
-    this.on('#btnBuildMakeLeader', () => this._selectSquadLeader(state, ch.id));
-    this.on('#btnMoveFront', () => this._moveToRow(state, ch.id, 'front'));
-    this.on('#btnMoveBack', () => this._moveToRow(state, ch.id, 'back'));
-    this.on('#btnBench', () => this._applyFormationDrop(state, ch.id, 'bench', -1));
-
     this.on('#btnRankUp', () => {
       const res = performRankUp(state, ch.id);
       if (!res.ok) {
@@ -1981,6 +1942,12 @@ export class ModalManager {
       const res = autoEquipHero(state, ch.id);
       sfx.pickup();
       this.toast(res.changed ? `${ch.name} equipped their best free gear` : `${ch.name} already wears the best free gear`, '#38bdf8');
+      this._changed();
+    });
+    this.on('#btnAutoEquipSquad', () => {
+      const res = autoEquipSquad(state);
+      sfx.pickup();
+      this.toast(res.changed ? 'Best gear equipped across the squad' : 'Your squad already wears its best gear', '#38bdf8');
       this._changed();
     });
 
@@ -2262,9 +2229,9 @@ export class ModalManager {
   gearViewToggle(state) {
     const view = this.filters.gearView;
     return `
-      <div class="seg seg-2" role="group" aria-label="Shop or bag">
-        <button data-filter="gearView:buy" class="${view === 'buy' ? 'on' : ''}" aria-pressed="${view === 'buy'}">Buy Gear</button>
-        <button data-filter="gearView:bag" class="${view === 'bag' ? 'on' : ''}" aria-pressed="${view === 'bag'}">My Bag &amp; Sell (${state.ownedEquipment.length})</button>
+      <div class="seg seg-2" role="group" aria-label="Craft or upgrade gear">
+        <button data-filter="gearView:buy" class="${view === 'buy' ? 'on' : ''}" aria-pressed="${view === 'buy'}">Craft Gear</button>
+        <button data-filter="gearView:bag" class="${view === 'bag' ? 'on' : ''}" aria-pressed="${view === 'bag'}">My Gear &amp; Upgrade (${state.ownedEquipment.length})</button>
       </div>
     `;
   }
@@ -2273,17 +2240,18 @@ export class ModalManager {
     const { gearRole, gearSlot } = this.filters;
     const highest = getHighestUnlockedMapIndex(state);
     const all = Object.values(EQUIPMENT);
-    const stock = all
-      .filter(eq => (eq.minMap || 1) <= highest
-        && (gearRole === 'all' || eq.role === gearRole)
-        && (gearSlot === 'all' || eq.slot === gearSlot))
-      .sort((a, b) => b.tier - a.tier || b.minMap - a.minMap);
+    const stock = all.filter(eq => (eq.minMap || 1) <= highest
+      && (gearRole === 'all' || eq.role === gearRole)
+      && (gearSlot === 'all' || eq.slot === gearSlot));
     const nextMap = Math.min(...all.map(eq => eq.minMap || 1).filter(m => m > highest));
+    const note = Number.isFinite(nextMap)
+      ? `Class Gear Templates (Rank 1–5) · Prismcore unlocks Map ${nextMap}`
+      : 'All 5 Class Sets in stock (Rank 1–5)';
 
     return `
       <div class="gear-toolbar">
         ${this.gearViewToggle(state)}
-        <span class="section-note">${Number.isFinite(nextMap) ? `New stock at Map ${nextMap}` : 'Full catalog in stock'}</span>
+        <span class="section-note">${note}</span>
       </div>
       <div class="filter-row">
         ${pills('gearSlot', [ALL, ...GEAR_SLOTS], gearSlot, 'Filter by slot')}
@@ -2292,21 +2260,25 @@ export class ModalManager {
       ${stock.length ? `
         <div class="shop-grid">
           ${stock.map(eq => {
-            const owned = state.ownedEquipment.filter(o => o.equipId === eq.id).length;
+            const ownedItems = state.ownedEquipment.filter(o => o.equipId === eq.id);
+            const owned = ownedItems.length;
+            const bestRank = owned ? Math.max(...ownedItems.map(o => Math.max(1, Number(o.rank) || 1))) : 0;
+            const maxStats = getGearRankStats(eq.id, MAX_GEAR_RANK);
             return `
               <div class="shop-card">
                 <strong class="shop-name">${eq.name}</strong>
                 <div class="gear-line">${gearTags(eq)}</div>
-                <p>${gearStatsText(eq.stats)}</p>
+                <p><strong>R1:</strong> ${gearStatsText(eq.stats)}</p>
+                <div class="gear-next">R${MAX_GEAR_RANK} max: ${gearStatsText(maxStats)}</div>
                 <div class="shop-foot">
-                  <span>${owned ? `Owned ${owned}` : ''}</span>
-                  ${buyButton(state, `data-buy-eq="${eq.id}"`, `Buy ${eq.name}`, getShopCost(state, eq.cost))}
+                  <span>${owned ? `Owned ${owned} (Best R${bestRank})` : 'Upgrade R1 → R5'}</span>
+                  ${buyButton(state, `data-buy-eq="${eq.id}"`, `Craft ${eq.name} (R1)`, getShopCost(state, eq.cost), '<span class="btn-word">Craft R1</span>')}
                 </div>
               </div>
             `;
           }).join('')}
         </div>
-      ` : '<p class="empty-note">Nothing in stock matches both filters yet. Later maps add more gear.</p>'}
+      ` : '<p class="empty-note">Nothing in stock matches both filters yet.</p>'}
     `;
   }
 
@@ -2315,29 +2287,34 @@ export class ModalManager {
     const items = state.ownedEquipment
       .map(item => ({ item, eq: EQUIPMENT[item.equipId], owner: gearOwner(state, item.uid) }))
       .filter(({ eq }) => eq && (bagSlot === 'all' || eq.slot === bagSlot))
-      .sort((a, b) => b.eq.tier - a.eq.tier || (b.item.temper || 0) - (a.item.temper || 0) || a.eq.name.localeCompare(b.eq.name));
+      .sort((a, b) => (b.item.rank || 1) - (a.item.rank || 1) || a.eq.name.localeCompare(b.eq.name));
     return `
       <div class="gear-toolbar">
         ${this.gearViewToggle(state)}
-        <button class="btn-ghost btn-sm" id="btnSellJunk" title="Sells unequipped gear you have outgrown and spare copies. Equipped and top-tier items are kept.">Sell Lower-Tier Extras</button>
+        <button class="btn-ghost btn-sm" id="btnSellJunk" title="Sells unequipped Rank 1 duplicates when you own a higher-rank copy or 2+ spares. Equipped and Rank 2+ gear is kept.">Sell Lower-Rank Duplicates</button>
       </div>
       <div class="filter-row">${pills('bagSlot', [ALL, ...GEAR_SLOTS], bagSlot, 'Filter by slot')}</div>
       ${items.length ? `
         <div class="gear-list in-town">
-          ${items.map(({ item, eq, owner }) => `
-            <div class="gear-item">
-              <div class="gear-main">
-                <div class="gear-line"><strong>${gearName(item)}</strong>${gearTags(eq)}</div>
-                <div class="gear-stats">${gearStatsText(getEquipmentStats(item))}</div>
-                <div class="gear-delta">${owner
-                  ? `<span class="owner-tag">${renderAvatar(CHAR_BY_ID[owner.id], owner.tier, 26)}Equipped by ${CHAR_BY_ID[owner.id].name}</span>`
-                  : '<span class="delta">In bag</span>'}</div>
+          ${items.map(({ item, eq, owner }) => {
+            const rank = Math.max(1, Number(item.rank) || 1);
+            const nextStats = rank < MAX_GEAR_RANK ? getGearRankStats(eq.id, rank + 1) : null;
+            return `
+              <div class="gear-item">
+                <div class="gear-main">
+                  <div class="gear-line"><strong>${gearName(item)}</strong>${gearRankPips(rank)}${gearTags(eq)}</div>
+                  <div class="gear-stats">${gearStatsText(getEquipmentStats(item))}</div>
+                  ${nextStats ? `<div class="gear-next">Next R${rank + 1}: ${gearStatsText(nextStats)}</div>` : ''}
+                  <div class="gear-delta">${owner
+                    ? `<span class="owner-tag">${renderAvatar(CHAR_BY_ID[owner.id], owner.tier, 26)}Equipped by ${CHAR_BY_ID[owner.id].name}</span>`
+                    : '<span class="delta">In bag</span>'}</div>
+                </div>
+                ${this.gearActions(state, item, owner)}
               </div>
-              ${this.gearActions(state, item, owner)}
-            </div>
-          `).join('')}
+            `;
+          }).join('')}
         </div>
-      ` : `<p class="empty-note">${state.ownedEquipment.length ? 'Nothing here for this slot.' : 'Your bag is empty. Buy gear here or open chests on the map.'}</p>`}
+      ` : `<p class="empty-note">${state.ownedEquipment.length ? 'Nothing here for this slot.' : 'No gear yet. Craft a Class Gear Template above or open chests on the map.'}</p>`}
     `;
   }
 
@@ -2506,7 +2483,7 @@ export class ModalManager {
       this._changed();
     };
     this.on('[data-buy-eq]', ({ dataset: { buyEq } }) =>
-      purchase(buyEquipment(state, buyEq), () => sfx.pickup(), `Bought ${EQUIPMENT[buyEq].name}`));
+      purchase(buyEquipment(state, buyEq), () => sfx.pickup(), `Crafted ${EQUIPMENT[buyEq].name} (R1)`));
     this.on('[data-buy-tome]', ({ dataset: { buyTome: id } }) =>
       purchase(buyTome(state, id), () => sfx.pickup(), `Bought ${SKILLS[id].name}. Equip it in Squad`));
     this.on('[data-buy-mat]', ({ dataset: { buyMat } }) =>
@@ -2612,14 +2589,14 @@ export class ModalManager {
       ['Silver', 'Comes from every battle, ground caches, and selling gear. Patrols pay about 20% more on each new map, so farm the newest one you can clear safely.'],
       ['Gold', 'Comes from quests, bounties, Guardians, and bosses. For a steady loop, spar the boss and Guardian on your newest map with bounties active.'],
       ['Practice', 'Your squad heals to full HP after every overworld fight, and beaten squads stay cleared as spar camps. Tap a cleared camp, or press <kbd>E</kbd> beside it, to spar for ~50% XP, 40% Silver, materials, Bounty progress, and Boss/Guardian rematch Gold.'],
-      ['Leader', 'Pick any active hero (Front or Back row) as your Squad Leader in Team Setup or Hero Build. Your Leader walks in front on the map and grants +1 bonus Tier of their Global Bonus right away, even at Tier 1.'],
-      ['Skills', 'Every hero has 2 fixed Core skills (their basic attack and signature skill) plus 2 Flex slots you can customize with learned skills and Skill Tomes.'],
+      ['Leader', 'Pick any active hero (Front or Back row) as your Squad Leader in Team Setup. Your Leader walks in front on the map and grants +1 bonus Tier of their Global Bonus right away, even at Tier 1.'],
+      ['Skills', 'Every hero has 2 fixed Core skills (their basic attack and signature skill) plus 2 Flex slots you can customize in Hero Build with learned skills and Skill Tomes.'],
       ['Town Upgrades', 'Permanent account-wide buildings in Town can be upgraded from Lv.1 to Lv.5, with diminishing returns and sharply rising costs at higher levels.'],
       ['Tiers', `Level caps are ${caps}. At the cap a hero stops earning XP and can Ascend: back to Lv.1 of the next Tier, a higher cap, and a permanent Global Bonus. They start a little weaker and pass their old peak within 8 to 14 levels.`],
       ['Chest Guardians', 'Each map has a Guardian protecting its best chest. Every one has a mechanic, and the preview screen tells you what counters it.'],
       ['Loadouts', 'Save up to five teams with their skills, gear, and stances in Team Setup. Useful sets are one for farming, one for bosses, and one for leveling the bench.'],
-      ['Gear', 'Auto-Equip picks the best free gear for a hero\'s role. Sell what you outgrow in Town under My Bag &amp; Sell.'],
-      ['Resonance Forge', 'Opens after Map 10. Adds Team Resonance, gear set bonuses, Tempering up to +5, and Auto-Battle stances.'],
+      ['Gear', '5 Class Sets (Bulwark, Aetherweave, Wildfire, Tempo, and Prismcore at Map 9) × 3 slots. Craft Rank 1 pieces in Town or find higher-rank drops in chests, then upgrade any piece from Rank 1 to Rank 5 in My Gear or Hero Build.'],
+      ['Resonance Forge', 'Opens after Map 10. Adds Team Resonance, 2- and 3-piece Class Gear Set bonuses, and Auto-Battle stances.'],
       ['Battle', 'Pick a skill, then tap a target. Melee skills must hit the front row while anyone there is standing.'],
       ['Focus', 'Skills marked +1 FOC build Focus for the whole team. Stronger skills spend it.'],
       ['Elements', 'Water beats Fire, Fire beats Wind, Wind beats Earth, Earth beats Water. Weakness hits deal 1.5× and resisted hits 0.75×. Aether is neutral. Prism deals and takes 1.5×. A skill matching its hero\'s element is 15% stronger.'],

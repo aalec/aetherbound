@@ -286,7 +286,7 @@ export const MAPS_ACT2A = [
     explorationBonus: { silver: 800, gold: 75, mats: { stone_core: 9, aether_dust: 4 } },
     unlocksNext: 'map_12',
     unlockReward: { type: 'char', charId: 'mira', label: 'Unlocks Mira (Earth Barrier Support)' },
-    teachingTip: 'Act II. Team Resonance is live: two Wind heroes boost each other and hit Earth for Weakness. Temper your favorite weapon first.',
+    teachingTip: 'Act II. Team Resonance and Gear Set bonuses are live: pair two Wind heroes and match 2–3 pieces of a Class Set for big boosts.',
   },
 
   // ═══ MAP 12 · Abyssal Trench ═══
