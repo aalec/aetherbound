@@ -522,7 +522,6 @@ function startBattle(squadDef, { practice = false } = {}) {
 
 function openTownWithFastTravel() {
   const { town } = getMap(state.currentMapId);
-  const readyQ = countReadyQuests();
   let onDismiss = null;
   if (dist(state.player.x, state.player.y, town.x, town.y) > town.radius + 90) {
     movePlayerToSpawn();
@@ -532,7 +531,7 @@ function openTownWithFastTravel() {
     onDismiss = () => showToast(`Fast-traveled to ${town.name}!`, '#38bdf8');
     renderTopBar();
   }
-  modals.openTown(readyQ > 0 ? 'quests' : 'inn', onDismiss);
+  modals.openTown('quests', onDismiss);
 }
 
 // === BADGE COUNTS, TOP BAR & WORLD CONTROLS ===
@@ -575,7 +574,7 @@ function battlePillsHtml() {
   if (mode !== 'battle' || !battle) return '';
   const mod = battleModifierInfo(battle.battleModifier);
   return `
-    ${battle.practice ? '<span class="practice-pill" title="Practice Spar: about 50% XP, 40% Silver and no Gold">PRACTICE</span>' : ''}
+    ${battle.practice ? '<span class="practice-pill" title="Practice Spar: ~50% XP, 40% Silver, materials, Bounty progress &amp; Boss/Guardian rematch Gold">PRACTICE</span>' : ''}
     ${mod ? `<button class="mod-pill" id="btnModifier" style="--mod:${mod.color}" title="${mod.name}: ${mod.desc}" aria-label="Regional rule. ${mod.name}: ${mod.desc}"><span>${mod.name}</span></button>` : ''}
   `;
 }
@@ -721,7 +720,7 @@ function triggerNearbyAction() {
   if (!nearbyAction || modals.isOpen()) return;
   sfx.tap();
   if (nearbyAction.type === 'town') {
-    modals.openTown(countReadyQuests() > 0 ? 'quests' : 'inn');
+    modals.openTown('quests');
   } else if (nearbyAction.type === 'enemy') {
     openEncounterForSquad(nearbyAction.ref, false);
   } else if (nearbyAction.type === 'spar') {
@@ -1146,7 +1145,7 @@ function updateWorld(dt) {
       if (dist(state.player.x, state.player.y, town.x, town.y) < town.radius + 45) {
         clearMovementState();
         sfx.tap();
-        modals.openTown(countReadyQuests() > 0 ? 'quests' : 'inn');
+        modals.openTown('quests');
         return { isMoving: false, vx: 0, vy: 0, walkPhase, dt };
       }
     } else if (canReachSquad(pendingWorldInteract.ref, ARRIVE_R)) {
@@ -1235,7 +1234,7 @@ function handleCanvasTap(e) {
       if (dist(state.player.x, state.player.y, town.x, town.y) < town.radius + 95) {
         sfx.tap();
         clearMovementState();
-        modals.openTown(countReadyQuests() > 0 ? 'quests' : 'inn');
+        modals.openTown('quests');
         return;
       }
       pendingWorldInteract = { type: 'town' };

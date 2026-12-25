@@ -144,7 +144,7 @@ export function createInitialState() {
     ownedEquipment: [], // [ { uid, equipId, temper: 0 } ]
     ownedTomes: [],
     townUpgrades: [],
-    defeatedEnemies: {},     // cleared on restAtTown
+    defeatedEnemies: {},     // cleared squads remain on the map as Practice/Spar camps
     firstClearedEnemies: {}, // PERMANENT
     defeatCounts: {},        // consecutive losses per squad (cleared on win)
     collectedNodes: {},      // PERMANENT
@@ -255,7 +255,7 @@ function migrateState(parsed) {
         tier,
         level,
         xp: level >= cap ? 0 : Math.max(0, Math.floor(Number(saved.xp) || 0)),
-        hpPct: Number.isFinite(saved.hpPct) ? Math.max(0.05, Math.min(1.0, saved.hpPct)) : 1.0,
+        hpPct: 1.0,
         learnedSkills: learned,
         equippedSkills: equipped.length ? equipped : [...ch.startingSkills].slice(0, 4),
         unseenSkills: Array.isArray(saved.unseenSkills)
@@ -1326,26 +1326,6 @@ export function claimBounty(state, idx) {
 
   saveState(state);
   return { ok: true, gold, silver, title };
-}
-
-// === TOWN REST ===
-
-/**
- * Heals all unlocked heroes to maxHp and clears `state.defeatedEnemies` ONLY.
- * Permanent pickups (`collectedNodes`, `collectedSilver`, `openedChests`, `firstClearedEnemies`,
- * `claimedExploration`) are NEVER cleared!
- */
-export function restAtTown(state) {
-  for (const ch of CHARACTERS) {
-    const inst = state.roster?.[ch.id];
-    if (!inst) continue;
-    inst.hpPct = 1.0;
-    if (inst.unlocked) {
-      inst.hp = computeCharacterStats(state, ch.id).maxHp;
-    }
-  }
-  state.defeatedEnemies = {};
-  saveState(state);
 }
 
 // === INVENTORY, SHOPS, SELLING & TEMPERING ===

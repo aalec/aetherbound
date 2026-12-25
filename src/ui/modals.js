@@ -46,7 +46,6 @@ import {
   performRankUp,
   resetState,
   resetToFreshStoryState,
-  restAtTown,
   saveLoadout,
   saveState,
   sellEquipment,
@@ -555,7 +554,7 @@ export class ModalManager {
     this.mountedView = null;
     this.selectedCharId = 'lyra';
     this.squadTab = 'formation'; // 'formation' | 'build'
-    this.townTab = 'quests'; // 'quests' | 'gear' | 'tomes' | 'mats' | 'upgrades' | 'inn'
+    this.townTab = 'quests'; // 'quests' | 'gear' | 'tomes' | 'mats' | 'upgrades'
     this.guideTab = 'guide'; // 'guide' | 'save'
     this.worldUi = {}; // World Map: { actTab, selectedMapId }
     this.previewPractice = false;
@@ -675,7 +674,7 @@ export class ModalManager {
   }
 
   openTown(tab = 'quests', onDismiss = null) {
-    this.townTab = tab;
+    this.townTab = ['quests', 'gear', 'tomes', 'mats', 'upgrades'].includes(tab) ? tab : 'quests';
     this.otherQuestIds = null;
     this.activeModal = 'town';
     this.onDismissCallback = onDismiss;
@@ -1974,7 +1973,6 @@ export class ModalManager {
     const state = this.getState();
     const town = getMap(state.currentMapId).town;
     const discount = computeGlobalBonuses(state).shopDiscountPct;
-    const wounded = Object.values(state.roster).filter(r => r.unlocked && hpFraction(r) < 0.999).length;
 
     const tabs = [
       { id: 'quests', icon: ICONS.scroll, label: 'Quests', badge: readyQuests(state).length + readyBounties(state) },
@@ -1982,7 +1980,6 @@ export class ModalManager {
       { id: 'tomes', icon: ICONS.tome, label: 'Tomes' },
       { id: 'mats', icon: ICONS.crystal, label: 'Materials' },
       { id: 'upgrades', icon: ICONS.town, label: 'Upgrades' },
-      { id: 'inn', icon: ICONS.bed, label: 'Rest' },
     ];
     const tabBody = {
       quests: () => this.townQuests(state),
@@ -1990,8 +1987,7 @@ export class ModalManager {
       tomes: () => this.townTomes(state),
       mats: () => this.townMaterials(state),
       upgrades: () => this.townUpgrades(state),
-      inn: () => this.townRest(state),
-    }[this.townTab];
+    }[this.townTab] || (() => this.townQuests(state));
     const scrollKey = this.townTab === 'gear' ? `town-gear-${this.filters.gearView}` : `town-${this.townTab}`;
 
     this.mount(`
@@ -2004,8 +2000,6 @@ export class ModalManager {
               ${discount > 0 ? `<span class="wallet-note">Shops ${pct(discount)} off</span>` : ''}
             </div>
           </div>
-          <span class="xs hide-sm ${wounded ? 'wounded-text' : 'muted'}">${wounded ? `${wounded} wounded` : 'Full HP'}</span>
-          <button class="${wounded ? 'btn-primary' : 'btn-ghost'}" id="btnRestTown" title="Heals everyone and brings enemies back">Rest &amp; Heal</button>
           ${CLOSE_BUTTON}
         </div>
         ${this.tabBar(tabs, this.townTab, 'town-tab')}
@@ -2089,7 +2083,7 @@ export class ModalManager {
         <span>Bounty Board</span>
         <span class="section-note">Repeatable contracts, refilled as you claim</span>
       </div>
-      <p class="bounty-note">Bounties progress on full (rested) battles — Practice spars award XP, Silver &amp; materials.</p>
+      <p class="bounty-note">Bounties progress on both new battles and Practice spars at cleared camps.</p>
       <div class="bounty-grid">${ensureBounties(state).map((b, i) => this.bountyCard(b, i)).join('')}</div>
 
       ${others.length ? `
@@ -2325,31 +2319,6 @@ export class ModalManager {
     `;
   }
 
-  townRest(state) {
-    const active = getActivePartyIds(state);
-    const bench = CHARACTERS.filter(c => state.roster[c.id]?.unlocked && !active.includes(c.id)).map(c => c.id);
-    const cleared = Object.values(state.defeatedEnemies || {}).filter(Boolean).length;
-    const card = (id) => {
-      const inst = state.roster[id];
-      return `
-        <div class="hero-hp">
-          ${renderAvatar(CHAR_BY_ID[id], inst.tier, 36)}
-          <div>
-            <div class="row-between"><strong>${CHAR_BY_ID[id].name}</strong><span class="xs muted">${hpPercent(inst)}%</span></div>
-            ${hpBar(inst)}
-          </div>
-        </div>
-      `;
-    };
-    return `
-      <div class="rest-note">
-        <p>Heals all heroes &amp; respawns enemies and bosses for farming. Ground Silver, Material Nodes, and Chests are permanent one-time discoveries.</p>
-        <span class="xs">${cleared ? `${plural(cleared, 'squad')} will return` : 'No squads to bring back'}</span>
-      </div>
-      <div class="rest-grid">${[...active, ...bench].map(card).join('')}</div>
-    `;
-  }
-
   wireTownModal(state) {
     this.wireFilters();
     this.wireGearActions(state);
@@ -2358,13 +2327,6 @@ export class ModalManager {
       this.townTab = el.dataset.townTab;
       this.otherQuestIds = null;
       this.render();
-    });
-
-    this.on('#btnRestTown', () => {
-      restAtTown(state);
-      sfx.heal();
-      this.toast('Everyone is healed. Enemies and bosses are back.', '#4ade80');
-      this._changed();
     });
 
     this.on('#btnOpenAtlas', () => {
@@ -2518,8 +2480,8 @@ export class ModalManager {
       ['Moving', 'Tap the map or use <kbd>WASD</kbd>. Walk over Silver caches, material nodes, and open chests to collect them. Each one is a one-time find.'],
       ['World Map', 'Finish both Story quests on a map to open the next. Travel is free, and older maps stay open for farming.'],
       ['Silver', 'Comes from every battle, ground caches, and selling gear. Patrols pay about 20% more on each new map, so farm the newest one you can clear safely.'],
-      ['Gold', 'Comes from quests, bounties, Guardians, and bosses. For a steady loop, rest in Town, then rematch the boss and Guardian on your newest map with bounties active.'],
-      ['Practice', 'A beaten squad leaves a cleared camp. Tap it, or press <kbd>E</kbd> beside it, to spar again without resting. Spars pay about 50% XP, 40% Silver, some materials, and no Gold, and do not count for bounties. Resting in Town brings back the full fights.'],
+      ['Gold', 'Comes from quests, bounties, Guardians, and bosses. For a steady loop, spar the boss and Guardian on your newest map with bounties active.'],
+      ['Practice', 'Your squad heals to full HP after every overworld fight, and beaten squads stay cleared as spar camps. Tap a cleared camp, or press <kbd>E</kbd> beside it, to spar for ~50% XP, 40% Silver, materials, Bounty progress, and Boss/Guardian rematch Gold.'],
       ['Tiers', `Level caps are ${caps}. At the cap a hero stops earning XP and can Ascend: back to Lv.1 of the next Tier, a higher cap, and a permanent Global Bonus. They start a little weaker and pass their old peak within 8 to 14 levels.`],
       ['Chest Guardians', 'Each map has a Guardian protecting its best chest. Every one has a mechanic, and the preview screen tells you what counters it.'],
       ['Loadouts', 'Save up to five teams with their skills, gear, and stances in Team Setup. Useful sets are one for farming, one for bosses, and one for leveling the bench.'],
@@ -2768,9 +2730,10 @@ export class ModalManager {
 
   /** What a spar pays. Mirrors the practice branch of BattleEngine.finishBattle(). */
   practicePayout(sq) {
+    const rematch = Math.round(sq.rematchGold || 0);
     return `
-      <p class="practice-note">~50% XP · 40% Silver · ~45% Material chance · 0 Gold <span class="muted">(Full battles &amp; Bounties reset on Town Rest)</span></p>
-      <div class="reward-row enc-rewards">${rewardChips({ silver: Math.max(1, Math.round((sq.silver || 0) * 0.4)) }, {})}</div>
+      <p class="practice-note">~50% XP · 40% Silver · ~45% Material chance${rematch > 0 ? ` · +${num(rematch)}G` : ''} · Counts for Bounties</p>
+      <div class="reward-row enc-rewards">${rewardChips({ silver: Math.max(1, Math.round((sq.silver || 0) * 0.4)), gold: rematch }, {})}</div>
     `;
   }
 
@@ -2845,7 +2808,7 @@ export class ModalManager {
     this._changed();
   }
 
-  /** First clear pays Gold plus the one-time bonus, every later win pays the rematch amount. */
+  /** First clear pays Gold plus the one-time bonus, every later spar pays the rematch amount (Bosses/Guardians). */
   goldPayout(state, sq) {
     const first = (sq.gold || 0) + (sq.firstGold || 0);
     const rematch = sq.rematchGold || 0;
@@ -2854,7 +2817,7 @@ export class ModalManager {
     return `
       <div class="payout">
         <span class="${cleared ? 'is-past' : 'is-next'}">First Clear: ${cleared ? 'claimed' : `<strong>+${num(first)}G</strong>`}</span>
-        <span class="${cleared ? 'is-next' : ''}">Rematch: <strong>+${num(rematch)}G</strong></span>
+        ${rematch > 0 ? `<span class="${cleared ? 'is-next' : ''}">Spar: <strong>+${num(rematch)}G</strong></span>` : ''}
       </div>
     `;
   }
@@ -3077,7 +3040,7 @@ export class ModalManager {
         <div class="modal-head">
           <div class="modal-title">
             <h2><span class="${s.won ? 'won-text' : 'lost-text'}">${title}</span>${s.practice ? PRACTICE_TAG : ''}</h2>
-            <div class="modal-sub${s.won ? '' : ' is-wrap'}">${s.won ? s.squadName : `Retry here, adjust your squad, or return to ${town} with pre-battle HP`}</div>
+            <div class="modal-sub${s.won ? '' : ' is-wrap'}">${s.won ? s.squadName : `Squad restored to full HP — retry here, adjust your loadout, or return to ${town}`}</div>
           </div>
         </div>
         <div class="modal-body" data-scroll="summary">
@@ -3088,7 +3051,7 @@ export class ModalManager {
               ${rewardChips({}, s.matsEarned)}
             </div>
           ` : this.adviceCard(state, s.squadDef)}
-          ${s.practice ? '<p class="practice-note">Reduced rewards (~50% XP, 40% Silver, 0 Gold). Rest at Town for full respawns &amp; Boss/Guardian Gold.</p>' : ''}
+          ${s.practice ? `<p class="practice-note">Practice Spar (~50% XP, 40% Silver, ~45% material chance${s.goldEarned > 0 ? `, +${num(s.goldEarned)}G` : ''}) — counts toward Bounties.</p>` : ''}
           ${s.newlyReadyQuests?.length ? `<p class="quest-ready">Ready to claim in Town: ${listNames(s.newlyReadyQuests.map(q => `<strong>${q.title}</strong>`))}</p>` : ''}
           ${!s.won && s.repeatDefeat ? '<p class="repeat-note">Repeat defeat against this squad pays 0 XP — adjust your loadout or spar at cleared camps to grow stronger.</p>' : ''}
           <div class="row-list">

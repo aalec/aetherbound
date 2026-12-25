@@ -185,6 +185,7 @@ export class BattleEngine {
     this.squadDef = squadDef;
     this.onFinish = onFinish;
     this.practice = Boolean(options?.practice);
+    this.persistHp = Boolean(options?.persistHp);
     const map = state?.currentMapId ? getMap(state.currentMapId) : null;
     this.battleModifier = squadDef?.battleModifier || map?.battleModifier || null;
     this._prismRefractTurn = -1;
@@ -336,7 +337,8 @@ export class BattleEngine {
     // Soft Action-XP budget scales with enemy squad power so stalling never breaks balance
     this.totalEnemyPower = this.enemies.reduce((s, e) => s + e.maxHp, 0);
     if (this.practice) {
-      this.addLog(`[PRACTICE SPAR] ${squadDef.name} (Tier ${squadDef.tier} · Lv.${squadDef.level}) — 50% XP, 40% Silver, 0 Gold.`);
+      const rg = Math.round(squadDef.rematchGold || 0);
+      this.addLog(`[PRACTICE SPAR] ${squadDef.name} (Tier ${squadDef.tier} · Lv.${squadDef.level}) — ~50% XP, 40% Silver${rg > 0 ? `, +${rg}G` : ''}.`);
     } else {
       this.addLog(`Encountered ${squadDef.name} (Tier ${squadDef.tier} · Lv.${squadDef.level})!`);
     }
@@ -2118,12 +2120,14 @@ export class BattleEngine {
     this.pendingNextTurn = false;
     this.pendingEnemyAction = false;
 
-    // Persist surviving HP%. A defeat pays nothing, so it hands back the HP each hero walked in
-    // with (60% at least): Try Again is a fair rematch, and losing is never a free Town Rest.
+    // Overworld & Spar battles automatically restore heroes to full HP afterwards.
+    // Dungeon / roguelike modes can pass { persistHp: true } to carry HP across encounters.
     for (const a of this.allies) {
       const inst = this.state.roster[a.charId];
       if (!inst) continue;
-      inst.hpPct = won ? Math.max(0.15, a.hp / a.maxHp) : Math.max(DEFEAT_HP_FLOOR, a.startHpPct);
+      inst.hpPct = this.persistHp
+        ? (won ? Math.max(0.15, a.hp / a.maxHp) : Math.max(DEFEAT_HP_FLOOR, a.startHpPct))
+        : 1.0;
       const stats = computeCharacterStats(this.state, a.charId);
       inst.hp = Math.max(1, Math.round(stats.maxHp * inst.hpPct));
     }
@@ -2200,11 +2204,12 @@ export class BattleEngine {
       }
 
       if (this.practice) {
-        // Practice / Spar Mode: 50% XP (above), 40% Silver (min 1), 0 Gold, ~45% mat rolls, no clear/bounty/boss progression
+        // Practice / Spar Mode: 50% XP (above), 40% Silver (min 1), Boss/Guardian rematch Gold, ~45% mat rolls, counts for Bounties
         silverEarned = Math.max(1, Math.round((sq.silver || 0) * 0.40));
-        goldEarned = 0;
+        goldEarned = Math.round(sq.rematchGold || 0);
         isFirstClear = false;
         this.state.silver = (this.state.silver || 0) + silverEarned;
+        if (goldEarned > 0) this.state.gold = (this.state.gold || 0) + goldEarned;
 
         for (const [matId, qty] of Object.entries(sq.mats || {})) {
           let rolled = 0;
@@ -2244,16 +2249,16 @@ export class BattleEngine {
         this.state.stats.reactionsTriggered += this.allyReactionsTriggered;
         if (flawless) this.state.stats.flawlessWins += 1;
         if (sq.isBoss) this.state.stats.bossesDefeated += 1;
-
-        const meta = { mapId: this.state.currentMapId };
-        recordBountyEvent(this.state, 'win_battles', 1, meta);
-        if (this.allyReactionsTriggered > 0) {
-          recordBountyEvent(this.state, 'trigger_reactions', this.allyReactionsTriggered, meta);
-        }
-        if (sq.isBoss) recordBountyEvent(this.state, 'defeat_boss', 1, meta);
-        if (sq.isGuardian) recordBountyEvent(this.state, 'defeat_guardian', 1, meta);
-        if (flawless) recordBountyEvent(this.state, 'flawless_win', 1, meta);
       }
+
+      const meta = { mapId: this.state.currentMapId };
+      recordBountyEvent(this.state, 'win_battles', 1, meta);
+      if (this.allyReactionsTriggered > 0) {
+        recordBountyEvent(this.state, 'trigger_reactions', this.allyReactionsTriggered, meta);
+      }
+      if (sq.isBoss) recordBountyEvent(this.state, 'defeat_boss', 1, meta);
+      if (sq.isGuardian) recordBountyEvent(this.state, 'defeat_guardian', 1, meta);
+      if (flawless) recordBountyEvent(this.state, 'flawless_win', 1, meta);
     } else {
       sfx.defeat();
     }
