@@ -4505,3 +4505,175 @@ textarea::placeholder {
     display: none;
   }
 }
+
+/* Fixed Core skill slots (first 2 skills locked per hero) */
+.skill-slot.is-fixed {
+  cursor: default;
+  background: rgba(255, 255, 255, 0.025);
+  border-color: rgba(148, 163, 184, 0.22);
+}
+
+.skill-slot.is-fixed:hover {
+  background: rgba(255, 255, 255, 0.025);
+  border-color: rgba(148, 163, 184, 0.22);
+}
+
+.core-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  flex: none;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(148, 163, 184, 0.14);
+  border: 1px solid rgba(148, 163, 184, 0.24);
+  color: var(--muted);
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 15px;
+  letter-spacing: 0.02em;
+}
+
+.core-badge svg {
+  width: 10px;
+  height: 10px;
+}
+
+/* Multi-level Town Upgrades */
+.upg-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.upg-lvl {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--amber);
+  letter-spacing: 0.02em;
+}
+
+.upg-pips {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.upg-pip {
+  width: 12px;
+  height: 5px;
+  border-radius: 999px;
+  background: rgba(148, 163, 184, 0.22);
+  border: 1px solid rgba(148, 163, 184, 0.18);
+}
+
+.upg-pip.on {
+  background: var(--amber);
+  border-color: rgba(245, 158, 11, 0.8);
+  box-shadow: 0 0 6px rgba(245, 158, 11, 0.35);
+}
+
+.upg-meta {
+  margin-top: 2px;
+}
+
+.upg-meta strong {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.upg-next {
+  margin-top: 2px;
+  color: var(--sky);
+  font-size: 12px;
+}
+
+/* Temporary Playtest Tab (remove before final release) */
+.playtest-banner {
+  padding: 10px 12px;
+  margin-bottom: 12px;
+  border-radius: var(--radius-sm);
+  background: rgba(245, 158, 11, 0.10);
+  border: 1px solid rgba(245, 158, 11, 0.32);
+}
+
+.playtest-banner strong {
+  display: block;
+  color: var(--amber);
+  font-size: 13px;
+  margin-bottom: 2px;
+}
+
+.playtest-banner p {
+  color: var(--text-soft);
+  font-size: 12px;
+  line-height: 17px;
+}
+
+.playtest-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
+.playtest-toolbar .section-lbl {
+  margin: 0;
+}
+
+.playtest-toolbar .seg {
+  grid-template-columns: repeat(2, 68px);
+  flex: none;
+}
+
+.playtest-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 14px;
+}
+
+.playtest-hero-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.playtest-hero-row {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+  padding: 8px 10px;
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+}
+
+.playtest-hero-row.is-active {
+  border-color: rgba(56, 189, 248, 0.35);
+}
+
+.playtest-hero-info {
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.playtest-hero-info strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+}
+
+@media (max-width: 640px) {
+  .playtest-hero-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+

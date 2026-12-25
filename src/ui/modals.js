@@ -10,6 +10,7 @@ import {
   AI_STANCES,
   CURRENCIES,
   CURRENCY_ORDER,
+  FIXED_SKILL_SLOTS,
   applyLoadout,
   autoEquipHero,
   autoEquipSquad,
@@ -25,26 +26,34 @@ import {
   computeCharacterStats,
   computeGlobalBonuses,
   computeTeamResonance,
+  debugGrantCurrency,
+  debugLevelUpHeroes,
   deleteLoadout,
   dismissLegacyPrompt,
   ensureBounties,
   ensureValidLeader,
   exportSaveString,
+  formatBonusEffect,
   getActivePartyIds,
   getAvailableSkillsForChar,
   getCharacterSetBonuses,
   getEquipmentStats,
+  getFixedSkillsForChar,
   getHighestUnlockedMapIndex,
   getLeaderId,
   getMapExploration,
+  getNextTownUpgradeLevel,
   getPartyAvgLevel,
   getQuestProgress,
   getShopCost,
   getTemperCost,
   getTierLevelCap,
+  getTownUpgradeLevel,
+  getTownUpgradeTotalEffect,
   importSaveString,
   isMapStoryComplete,
   missingCostReason,
+  normalizeEquippedSkills,
   performRankUp,
   resetState,
   resetToFreshStoryState,
@@ -558,7 +567,8 @@ export class ModalManager {
     this.selectedCharId = 'lyra';
     this.squadTab = 'formation'; // 'formation' | 'build'
     this.townTab = 'quests'; // 'quests' | 'gear' | 'tomes' | 'mats' | 'upgrades'
-    this.guideTab = 'guide'; // 'guide' | 'save'
+    this.guideTab = 'guide'; // 'guide' | 'save' | 'playtest'
+    this.playtestMult = 1; // 1 | 10 (temporary playtest tab multiplier)
     this.worldUi = {}; // World Map: { actTab, selectedMapId }
     this.previewPractice = false;
     this.legacyPrompt = null;
@@ -1581,9 +1591,22 @@ export class ModalManager {
     const bench = unlocked.filter(c => !activeIds.includes(c.id));
     const locked = CHARACTERS.filter(c => !state.roster[c.id]?.unlocked);
 
+    const fixedSkills = getFixedSkillsForChar(ch.id);
+    const normalizedSkills = normalizeEquippedSkills(ch.id, inst.equippedSkills);
     const skillSlot = (idx) => {
-      const sk = SKILLS[inst.equippedSkills[idx]];
-      if (!sk) return `<div class="slot-wrap"><button class="skill-slot empty" data-slot-idx="${idx}">Add skill</button></div>`;
+      const sk = SKILLS[normalizedSkills[idx]];
+      const isFixed = idx < fixedSkills.length;
+      if (!sk) return `<div class="slot-wrap"><button class="skill-slot empty" data-slot-idx="${idx}">Add skill (Flex slot)</button></div>`;
+      if (isFixed) {
+        return `
+          <div class="slot-wrap">
+            <div class="skill-slot is-fixed" title="${esc(sk.desc)} — Core skill fixed to ${ch.name}">
+              <div class="skill-line">${elDot(sk.element)}<strong>${sk.name}</strong><span class="core-badge" title="Core skill fixed to ${ch.name}">${ICONS.lock}Core</span>${skillTags(sk, ch.element)}</div>
+              <p>${sk.desc}</p>
+            </div>
+          </div>
+        `;
+      }
       const isNew = isSkillUnseen(inst, sk);
       return `
         <div class="slot-wrap">
@@ -1656,7 +1679,7 @@ export class ModalManager {
 
             ${this.ascendRow(state, ch, inst)}
 
-            <div class="section-lbl">Skills${hasUnseenSkills(inst) ? '<span class="new-badge">New</span>' : ''}</div>
+            <div class="section-lbl">Skills <span class="xs muted">· 2 Core, 2 Flex</span>${hasUnseenSkills(inst) ? '<span class="new-badge">New</span>' : ''}</div>
             <div class="skill-slots">${[0, 1, 2, 3].map(skillSlot).join('')}</div>
 
             <div class="section-lbl section-lbl-action">
@@ -1891,31 +1914,35 @@ export class ModalManager {
   }
 
   skillPicker(state, ch, inst) {
-    if (this.pickingSkillSlot === null) return '';
-    const current = SKILLS[inst.equippedSkills[this.pickingSkillSlot]];
+    if (this.pickingSkillSlot === null || this.pickingSkillSlot < FIXED_SKILL_SLOTS) return '';
+    const fixedSet = new Set(getFixedSkillsForChar(ch.id));
+    const normalized = normalizeEquippedSkills(ch.id, inst.equippedSkills);
+    const current = SKILLS[normalized[this.pickingSkillSlot]];
     return `
       <div class="skill-picker">
         <div class="picker-head">
-          <strong>${current ? `Replace ${current.name}` : 'Add a skill'}</strong>
+          <strong>${current ? `Replace ${current.name}` : 'Add a flex skill'}</strong>
           <button class="btn-ghost btn-sm" id="closeSkillPicker">Cancel</button>
         </div>
         <div class="picker-list" data-scroll="picker">
-          ${getAvailableSkillsForChar(state, ch.id).map(sk => {
-            const isCurrent = sk === current;
-            const equipped = inst.equippedSkills.includes(sk.id);
-            const isNew = isSkillUnseen(inst, sk, this._pickerNewSkills);
-            return `
-              <button class="picker-item ${isCurrent ? 'current' : ''}" data-pick-skill="${sk.id}">
-                <div class="skill-line">
-                  ${elDot(sk.element)}<strong>${sk.name}</strong>
-                  ${isNew ? '<span class="new-badge">New</span>' : ''}
-                  ${equipped ? '<span class="affinity-tag equipped-tag">Equipped</span>' : ''}
-                  ${skillTags(sk, equipped ? null : ch.element)}
-                </div>
-                <p>${sk.desc}</p>
-              </button>
-            `;
-          }).join('')}
+          ${getAvailableSkillsForChar(state, ch.id)
+            .filter(sk => !fixedSet.has(sk.id))
+            .map(sk => {
+              const isCurrent = sk === current;
+              const equipped = normalized.includes(sk.id);
+              const isNew = isSkillUnseen(inst, sk, this._pickerNewSkills);
+              return `
+                <button class="picker-item ${isCurrent ? 'current' : ''}" data-pick-skill="${sk.id}">
+                  <div class="skill-line">
+                    ${elDot(sk.element)}<strong>${sk.name}</strong>
+                    ${isNew ? '<span class="new-badge">New</span>' : ''}
+                    ${equipped ? '<span class="affinity-tag equipped-tag">Equipped</span>' : ''}
+                    ${skillTags(sk, equipped ? null : ch.element)}
+                  </div>
+                  <p>${sk.desc}</p>
+                </button>
+              `;
+            }).join('') || '<p class="empty-note">Level up or buy Skill Tomes in Town to unlock more skills for your Flex slots.</p>'}
         </div>
       </div>
     `;
@@ -1983,14 +2010,15 @@ export class ModalManager {
       this.render();
     });
 
-    // Every hero keeps at least one permanent (no cooldown) 0-Focus skill
+    // Slots 0-1 are fixed Core skills; only Flex slots 2-3 can be customized
     const setSkills = (next) => {
       sfx.tap();
-      if (!hasZeroFocusSkill(next)) {
+      const normalized = normalizeEquippedSkills(ch.id, next);
+      if (!hasZeroFocusSkill(normalized)) {
         this.toast('Keep at least one +1 FOC skill with no cooldown', '#f59e0b');
         return;
       }
-      inst.equippedSkills = next;
+      inst.equippedSkills = normalized;
       saveState(state);
       this.pickingSkillSlot = null;
       this._pickerNewSkills = null;
@@ -1999,14 +2027,18 @@ export class ModalManager {
 
     this.on('[data-unequip-idx]', (el) => {
       const idx = Number(el.dataset.unequipIdx);
-      setSkills(inst.equippedSkills.filter((id, i) => id && i !== idx));
+      if (idx < FIXED_SKILL_SLOTS) return;
+      const cur = normalizeEquippedSkills(ch.id, inst.equippedSkills);
+      setSkills(cur.filter((id, i) => id && i !== idx));
     });
 
     this.on('[data-slot-idx]', (el) => {
+      const idx = Number(el.dataset.slotIdx);
+      if (idx < FIXED_SKILL_SLOTS) return;
       sfx.tap();
       this._pickerNewSkills = hasUnseenSkills(inst) ? new Set(inst.unseenSkills) : null;
       if (this._clearUnseenForChar(state, ch.id)) this.onStateChanged();
-      this.pickingSkillSlot = Number(el.dataset.slotIdx);
+      this.pickingSkillSlot = idx;
       this.render();
     });
 
@@ -2020,10 +2052,13 @@ export class ModalManager {
     this.on('[data-pick-skill]', (el) => {
       const skId = el.dataset.pickSkill;
       const idx = this.pickingSkillSlot;
-      const next = [...inst.equippedSkills];
+      if (idx === null || idx < FIXED_SKILL_SLOTS) return;
+      const fixedSet = new Set(getFixedSkillsForChar(ch.id));
+      if (fixedSet.has(skId)) return;
+      const next = normalizeEquippedSkills(ch.id, inst.equippedSkills);
       const existingIdx = next.indexOf(skId);
-      if (existingIdx !== -1 && existingIdx !== idx) {
-        // Already equipped elsewhere: swap the two slots
+      if (existingIdx >= FIXED_SKILL_SLOTS && existingIdx !== idx) {
+        // Already equipped in the other Flex slot: swap them
         const prev = next[idx];
         next[idx] = skId;
         if (prev) next[existingIdx] = prev;
@@ -2364,20 +2399,35 @@ export class ModalManager {
 
   townUpgrades(state) {
     return `
-      <div class="town-toolbar"><span>Permanent bonuses for every hero, on every map.</span></div>
+      <div class="town-toolbar"><span>Permanent account-wide buildings (Lv.1–5). Higher levels cost sharply more for smaller gains.</span></div>
       <div class="row-list">
         ${TOWN_UPGRADES.map(u => {
-          const built = state.townUpgrades.includes(u.id);
-          const locked = u.requires && !state.townUpgrades.includes(u.requires);
-          let side = buyButton(state, `data-buy-upg="${u.id}"`, `Build ${u.name}`, getShopCost(state, u.cost));
-          if (built) side = '<span class="xs done-text">Built</span>';
-          else if (locked) side = `<span class="lock-note">${ICONS.lock}<span>Locked</span></span>`;
-          const required = TOWN_UPGRADES.find(x => x.id === u.requires)?.name;
+          const maxLv = u.levels.length;
+          const lv = getTownUpgradeLevel(state, u.id);
+          const maxed = lv >= maxLv;
+          const next = getNextTownUpgradeLevel(state, u.id);
+          const totalDesc = lv > 0 ? formatBonusEffect(getTownUpgradeTotalEffect(u.id, lv)) : '';
+          const pips = Array.from({ length: maxLv }, (_, i) =>
+            `<span class="upg-pip ${i < lv ? 'on' : ''}"></span>`
+          ).join('');
+          const side = maxed
+            ? '<span class="xs done-text">Max Level</span>'
+            : buyButton(
+                state,
+                `data-buy-upg="${u.id}"`,
+                `${lv > 0 ? 'Upgrade' : 'Build'} ${u.name} to Lv.${next.level}`,
+                getShopCost(state, next.cost)
+              );
           return `
-            <div class="list-card ${built ? 'done' : ''}">
+            <div class="list-card ${maxed ? 'done' : ''}">
               <div class="list-main">
-                <strong>${u.name}</strong>
-                <p>${u.desc}${!built && locked ? ` Needs ${required}.` : ''}</p>
+                <div class="upg-head">
+                  <strong>${u.name}</strong>
+                  <span class="upg-lvl">Lv.${lv}/${maxLv}</span>
+                  <span class="upg-pips" aria-hidden="true">${pips}</span>
+                </div>
+                <p class="upg-meta">${totalDesc ? `Active: <strong>${totalDesc}</strong>` : u.summary}</p>
+                ${next ? `<p class="upg-next">Next (Lv.${next.level}): ${next.desc}</p>` : ''}
               </div>
               <div class="list-side list-side-cost">${side}</div>
             </div>
@@ -2458,8 +2508,10 @@ export class ModalManager {
       purchase(buyTome(state, id), () => sfx.pickup(), `Bought ${SKILLS[id].name}. Equip it in Squad`));
     this.on('[data-buy-mat]', ({ dataset: { buyMat } }) =>
       purchase(buyMaterial(state, buyMat, Number(this.filters.matQty)), () => sfx.pickup()));
-    this.on('[data-buy-upg]', ({ dataset: { buyUpg } }) =>
-      purchase(buyTownUpgrade(state, buyUpg), () => sfx.rankUp(), `${TOWN_UPGRADES.find(u => u.id === buyUpg).name} built`));
+    this.on('[data-buy-upg]', ({ dataset: { buyUpg } }) => {
+      const res = buyTownUpgrade(state, buyUpg);
+      purchase(res, () => sfx.rankUp(), res.ok ? `${res.name} upgraded to Lv.${res.newLevel}/${res.maxLevel}` : '');
+    });
   }
 
   // === GLOBAL BONUSES AND RESONANCE ===
@@ -2514,22 +2566,28 @@ export class ModalManager {
   // === GUIDE AND SAVE DATA ===
 
   renderGuideModal() {
+    const state = this.getState();
     const tabs = [
       { id: 'guide', icon: ICONS.book, label: 'Guide' },
       { id: 'save', icon: ICONS.save, label: 'Save Data' },
+      { id: 'playtest', icon: ICONS.sliders, label: 'Playtest' },
     ];
+    let body = this.guideBody();
+    if (this.guideTab === 'save') body = this.saveDataBody();
+    else if (this.guideTab === 'playtest') body = this.playtestBody(state);
+
     this.mount(`
       <div class="modal-card tall" role="dialog" aria-modal="true" aria-label="Guide">
         <div class="modal-head">
           <div class="modal-title">
             <h2><span>Guide &amp; Settings</span></h2>
-            <div class="modal-sub">How things work, plus save backup and reset</div>
+            <div class="modal-sub">How things work, save backup, and temporary playtest tools</div>
           </div>
           ${CLOSE_BUTTON}
         </div>
         ${this.tabBar(tabs, this.guideTab, 'guide-tab')}
         <div class="modal-body" data-scroll="guide-${this.guideTab}">
-          ${this.guideTab === 'save' ? this.saveDataBody() : this.guideBody()}
+          ${body}
         </div>
       </div>
     `);
@@ -2540,6 +2598,7 @@ export class ModalManager {
       this.render();
     });
     if (this.guideTab === 'save') this.wireSaveData();
+    else if (this.guideTab === 'playtest') this.wirePlaytest(state);
   }
 
   guideBody() {
@@ -2551,6 +2610,8 @@ export class ModalManager {
       ['Gold', 'Comes from quests, bounties, Guardians, and bosses. For a steady loop, spar the boss and Guardian on your newest map with bounties active.'],
       ['Practice', 'Your squad heals to full HP after every overworld fight, and beaten squads stay cleared as spar camps. Tap a cleared camp, or press <kbd>E</kbd> beside it, to spar for ~50% XP, 40% Silver, materials, Bounty progress, and Boss/Guardian rematch Gold.'],
       ['Leader', 'Pick any active hero (Front or Back row) as your Squad Leader in Team Setup or Hero Build. Your Leader walks in front on the map and grants +1 bonus Tier of their Global Bonus right away, even at Tier 1.'],
+      ['Skills', 'Every hero has 2 fixed Core skills (their basic attack and signature skill) plus 2 Flex slots you can customize with learned skills and Skill Tomes.'],
+      ['Town Upgrades', 'Permanent account-wide buildings in Town can be upgraded from Lv.1 to Lv.5, with diminishing returns and sharply rising costs at higher levels.'],
       ['Tiers', `Level caps are ${caps}. At the cap a hero stops earning XP and can Ascend: back to Lv.1 of the next Tier, a higher cap, and a permanent Global Bonus. They start a little weaker and pass their old peak within 8 to 14 levels.`],
       ['Chest Guardians', 'Each map has a Guardian protecting its best chest. Every one has a mechanic, and the preview screen tells you what counters it.'],
       ['Loadouts', 'Save up to five teams with their skills, gear, and stances in Team Setup. Useful sets are one for farming, one for bosses, and one for leveling the bench.'],
@@ -2564,6 +2625,128 @@ export class ModalManager {
       ['Shortcuts', '<kbd>P</kbd> Squad, <kbd>T</kbd> Town, <kbd>M</kbd> World Map, <kbd>G</kbd> Global bonuses, <kbd>A</kbd> Auto-Battle, <kbd>S</kbd> Speed, <kbd>Esc</kbd> Close'],
     ];
     return `<dl class="guide-list">${entries.map(([term, text]) => `<dt>${term}</dt><dd>${text}</dd>`).join('')}</dl>`;
+  }
+
+  // TEMPORARY PLAYTEST TOOLS — remove before final release
+  playtestBody(state) {
+    const mult = this.playtestMult === 10 ? 10 : 1;
+    const silverAmt = 500 * mult;
+    const goldAmt = 50 * mult;
+    const activeIds = getActivePartyIds(state);
+    const activeSet = new Set(activeIds);
+    const unlockedChars = CHARACTERS
+      .filter(c => state.roster[c.id]?.unlocked)
+      .sort((a, b) => Number(activeSet.has(b.id)) - Number(activeSet.has(a.id)));
+
+    return `
+      <div class="playtest-banner">
+        <strong>Temporary Playtest Tools</strong>
+        <p>Quick progression helpers for playtesting (to be removed before release). Level-ups stop at each hero's current Tier cap.</p>
+      </div>
+
+      <div class="playtest-toolbar">
+        <span class="section-lbl">Step Multiplier</span>
+        <div class="seg" role="group" aria-label="Playtest multiplier">
+          <button class="pill ${mult === 1 ? 'on' : ''}" data-pt-mult="1" aria-pressed="${mult === 1}">1×</button>
+          <button class="pill ${mult === 10 ? 'on' : ''}" data-pt-mult="10" aria-pressed="${mult === 10}">10×</button>
+        </div>
+      </div>
+
+      <div class="section-lbl">Grant Currency</div>
+      <div class="playtest-actions">
+        <button class="btn-ghost btn-sm" id="btnPtSilver">+${num(silverAmt)} Silver</button>
+        <button class="btn-ghost btn-sm" id="btnPtGold">+${num(goldAmt)} Gold</button>
+        <button class="btn-primary btn-sm" id="btnPtBoth">+${num(silverAmt)} Silver &amp; +${num(goldAmt)} Gold</button>
+      </div>
+
+      <div class="section-lbl">Level Up Squad</div>
+      <div class="playtest-actions">
+        <button class="btn-primary btn-sm" id="btnPtLvlActive">+${mult} Lv · Active Squad (${activeIds.length})</button>
+        <button class="btn-ghost btn-sm" id="btnPtLvlAll">+${mult} Lv · All Unlocked (${unlockedChars.length})</button>
+      </div>
+
+      <div class="section-lbl">Level Up Individual Hero</div>
+      <div class="playtest-hero-grid">
+        ${unlockedChars.map(c => {
+          const inst = state.roster[c.id];
+          const cap = getTierLevelCap(inst.tier || 1);
+          const atCap = (inst.level || 1) >= cap;
+          const isActive = activeSet.has(c.id);
+          return `
+            <div class="playtest-hero-row ${isActive ? 'is-active' : ''}">
+              ${renderAvatar(c, inst.tier, 32)}
+              <div class="playtest-hero-info">
+                <strong>${c.name}${isActive ? ' <span class="xs muted">· Active</span>' : ''}</strong>
+                <span class="xs muted">T${inst.tier} Lv.${inst.level}/${cap}</span>
+              </div>
+              <button class="btn-ghost btn-sm" data-pt-lvl-char="${c.id}" ${atCap ? 'disabled' : ''}>${atCap ? 'At Cap' : `+${mult} Lv`}</button>
+            </div>
+          `;
+        }).join('')}
+      </div>
+    `;
+  }
+
+  wirePlaytest(state) {
+    const mult = () => (this.playtestMult === 10 ? 10 : 1);
+
+    this.on('[data-pt-mult]', (el) => {
+      sfx.tap();
+      this.playtestMult = Number(el.dataset.ptMult) === 10 ? 10 : 1;
+      this.render();
+    });
+
+    this.on('#btnPtSilver', () => {
+      const m = mult();
+      const res = debugGrantCurrency(state, { silver: 500 * m });
+      if (res.ok) {
+        sfx.pickup();
+        this.toast(`Playtest: +${num(res.silver)} Silver`, '#38bdf8');
+        this._changed();
+      }
+    });
+
+    this.on('#btnPtGold', () => {
+      const m = mult();
+      const res = debugGrantCurrency(state, { gold: 50 * m });
+      if (res.ok) {
+        sfx.pickup();
+        this.toast(`Playtest: +${num(res.gold)} Gold`, '#f59e0b');
+        this._changed();
+      }
+    });
+
+    this.on('#btnPtBoth', () => {
+      const m = mult();
+      const res = debugGrantCurrency(state, { silver: 500 * m, gold: 50 * m });
+      if (res.ok) {
+        sfx.pickup();
+        this.toast(`Playtest: +${num(res.silver)} Silver & +${num(res.gold)} Gold`, '#4ade80');
+        this._changed();
+      }
+    });
+
+    const runLevelUp = (ids, label) => {
+      const m = mult();
+      const res = debugLevelUpHeroes(state, ids, m);
+      if (!res.ok) {
+        this.toast(`${label}: already at current Tier level cap`, '#f59e0b');
+        return;
+      }
+      sfx.rankUp();
+      this.toast(`Playtest: ${label} +${m} Lv (${res.leveledCount} ${res.leveledCount === 1 ? 'hero' : 'heroes'} leveled)`, '#4ade80');
+      this._changed();
+    };
+
+    this.on('#btnPtLvlActive', () => runLevelUp(getActivePartyIds(state), 'Active Squad'));
+    this.on('#btnPtLvlAll', () => {
+      const ids = CHARACTERS.filter(c => state.roster[c.id]?.unlocked).map(c => c.id);
+      runLevelUp(ids, 'All Unlocked');
+    });
+    this.on('[data-pt-lvl-char]', (el) => {
+      const id = el.dataset.ptLvlChar;
+      runLevelUp([id], CHAR_BY_ID[id]?.name || id);
+    });
   }
 
   saveDataBody() {
@@ -2841,23 +3024,24 @@ export class ModalManager {
     const bestId = eligible[0];
     const ch = CHAR_BY_ID[bestId];
     const inst = state.roster[bestId];
-    const cur = (inst.equippedSkills || []).filter(Boolean);
+    const cur = normalizeEquippedSkills(bestId, inst.equippedSkills || []);
     let next = null;
 
     if (cur.length < 4) {
-      const cand = [...cur, skillId];
+      const cand = normalizeEquippedSkills(bestId, [...cur, skillId]);
       if (hasZeroFocusSkill(cand) || !hasZeroFocusSkill(cur)) next = cand;
     } else {
-      // Prefer replacing a non-0-FOC-no-cd slot from the back (slot 3 -> 0) while preserving a 0-FOC basic
+      // Only replace a Flex slot (index >= FIXED_SKILL_SLOTS), preferring the back slot (3 -> 2)
       for (const preferNonBasic of [true, false]) {
-        for (let i = cur.length - 1; i >= 0; i--) {
+        for (let i = cur.length - 1; i >= FIXED_SKILL_SLOTS; i--) {
           const existing = SKILLS[cur[i]];
           const isBasic = !!(existing && existing.cost === 0 && !existing.cooldown);
           if (preferNonBasic && isBasic) continue;
           const cand = [...cur];
           cand[i] = skillId;
-          if (hasZeroFocusSkill(cand)) {
-            next = cand;
+          const normalized = normalizeEquippedSkills(bestId, cand);
+          if (hasZeroFocusSkill(normalized)) {
+            next = normalized;
             break;
           }
         }
@@ -2866,7 +3050,7 @@ export class ModalManager {
     }
 
     if (!next) {
-      this.toast(`Could not slot ${sk.name} without removing a +1 FOC skill`, '#f59e0b');
+      this.toast(`Could not slot ${sk.name} into a Flex slot`, '#f59e0b');
       return;
     }
 
@@ -3042,12 +3226,14 @@ export class ModalManager {
     }
 
     if ((state.silver || 0) >= 400) {
-      const upgrade = TOWN_UPGRADES.find(u => !state.townUpgrades.includes(u.id)
-        && (!u.requires || state.townUpgrades.includes(u.requires))
-        && canAfford(state, u.cost));
+      const upgrade = TOWN_UPGRADES.find(u => {
+        const next = getNextTownUpgradeLevel(state, u.id);
+        return next && canAfford(state, getShopCost(state, next.cost));
+      });
+      const nextUpg = upgrade ? getNextTownUpgradeLevel(state, upgrade.id) : null;
       const emptySlots = activeIds.reduce((n, id) => n + GEAR_SLOTS.filter(s => !state.roster[id].equip?.[s.id]).length, 0);
       const fixes = [
-        upgrade ? `build <strong>${upgrade.name}</strong> under Upgrades` : '',
+        upgrade ? `${nextUpg.level > 1 ? 'upgrade' : 'build'} <strong>${upgrade.name} (Lv.${nextUpg.level})</strong> under Upgrades` : '',
         emptySlots ? `fill ${plural(emptySlots, 'empty gear slot')} under Gear` : '',
       ].filter(Boolean);
       if (fixes.length) {

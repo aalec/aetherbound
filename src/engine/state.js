@@ -6,7 +6,7 @@ import {
   getTierPower,
   getTierUpgradeCost,
 } from '../data/characters.js';
-import { EQUIPMENT, GEAR_SETS, MATERIALS, TOWN_UPGRADES, TOME_PRICES } from '../data/items.js';
+import { EQUIPMENT, GEAR_SETS, LEGACY_TOWN_UPGRADE_MAP, MATERIALS, TOWN_UPGRADES, TOME_PRICES } from '../data/items.js';
 import { BOUNTY_TEMPLATES, QUESTS, getQuestsForMap } from '../data/quests.js';
 import { SKILLS } from '../data/skills.js';
 import { MAPS, MAP_BY_ID, getMap, silverScale } from '../data/world.js';
@@ -32,6 +32,28 @@ export const AI_STANCES = [
 const AI_STANCE_IDS = new Set(AI_STANCES.map(s => s.id));
 const MAX_TEMPER = 5;
 const LOADOUT_SLOTS = 5;
+export const FIXED_SKILL_SLOTS = 2;
+
+export function getFixedSkillsForChar(charId) {
+  const ch = CHAR_BY_ID[charId];
+  return (ch?.startingSkills || []).filter(id => !!SKILLS[id]).slice(0, FIXED_SKILL_SLOTS);
+}
+
+/**
+ * Enforces that every hero keeps their first 2 signature starting skills locked in slots 0–1,
+ * followed by up to 2 unique customizable flex skills in slots 2–3.
+ */
+export function normalizeEquippedSkills(charId, rawEquipped) {
+  const fixed = getFixedSkillsForChar(charId);
+  const fixedSet = new Set(fixed);
+  const flex = [];
+  for (const id of Array.isArray(rawEquipped) ? rawEquipped : []) {
+    if (!id || !SKILLS[id] || fixedSet.has(id) || flex.includes(id)) continue;
+    flex.push(id);
+    if (flex.length >= 4 - fixed.length) break;
+  }
+  return [...fixed, ...flex].slice(0, 4);
+}
 
 /**
  * Companions trail behind the lead hero's facing, so on arrival face them away from the
@@ -66,7 +88,7 @@ function makeFreshHeroInstance(ch) {
     hp: ch.base.hp,
     hpPct: 1.0,
     learnedSkills: [...ch.startingSkills],
-    equippedSkills: [...ch.startingSkills].slice(0, 4),
+    equippedSkills: normalizeEquippedSkills(ch.id, ch.startingSkills),
     unseenSkills: [], // skill ids learned on level-up and not yet viewed ("New" badge)
     equip: { weapon: null, armor: null, accessory: null },
     aiStance: 'balanced',
@@ -87,7 +109,7 @@ function learnEligibleSkills(inst, def, { markUnseen = false } = {}) {
       if (!inst.learnedSkills.includes(skId)) {
         inst.learnedSkills.push(skId);
         if (inst.equippedSkills.length < 4 && !inst.equippedSkills.includes(skId)) {
-          inst.equippedSkills.push(skId);
+          inst.equippedSkills = normalizeEquippedSkills(def.id, [...inst.equippedSkills, skId]);
         }
         if (markUnseen) {
           if (!Array.isArray(inst.unseenSkills)) inst.unseenSkills = [];
@@ -145,6 +167,7 @@ export function createInitialState() {
     ownedEquipment: [], // [ { uid, equipId, temper: 0 } ]
     ownedTomes: [],
     townUpgrades: [],
+    townUpgradeLevels: {},
     defeatedEnemies: {},     // cleared squads remain on the map as Practice/Spar camps
     firstClearedEnemies: {}, // PERMANENT
     defeatCounts: {},        // consecutive losses per squad (cleared on win)
@@ -242,9 +265,10 @@ function migrateState(parsed) {
         ...ch.startingSkills,
         ...(Array.isArray(saved.learnedSkills) ? saved.learnedSkills : []),
       ])).filter(id => !!SKILLS[id]);
-      const equipped = (Array.isArray(saved.equippedSkills) ? saved.equippedSkills : ch.startingSkills)
-        .filter(id => !!SKILLS[id])
-        .slice(0, 4);
+      const equipped = normalizeEquippedSkills(
+        ch.id,
+        Array.isArray(saved.equippedSkills) ? saved.equippedSkills : ch.startingSkills
+      );
       const equip = {
         weapon: ownedUidSet.has(saved.equip?.weapon) ? saved.equip.weapon : null,
         armor: ownedUidSet.has(saved.equip?.armor) ? saved.equip.armor : null,
@@ -258,7 +282,7 @@ function migrateState(parsed) {
         xp: level >= cap ? 0 : Math.max(0, Math.floor(Number(saved.xp) || 0)),
         hpPct: 1.0,
         learnedSkills: learned,
-        equippedSkills: equipped.length ? equipped : [...ch.startingSkills].slice(0, 4),
+        equippedSkills: equipped,
         unseenSkills: Array.isArray(saved.unseenSkills)
           ? Array.from(new Set(saved.unseenSkills)).filter(id => learned.includes(id))
           : [],
@@ -308,14 +332,32 @@ function migrateState(parsed) {
     }
   }
 
-  // Tomes & town upgrades
+  // Tomes & multi-level town upgrades (also migrates legacy flat townUpgrades ids)
   const ownedTomes = Array.from(new Set(
     (Array.isArray(parsed.ownedTomes) ? parsed.ownedTomes : []).filter(id => !!SKILLS[id])
   ));
-  const validUpgIds = new Set(TOWN_UPGRADES.map(u => u.id));
-  const townUpgrades = Array.from(new Set(
-    (Array.isArray(parsed.townUpgrades) ? parsed.townUpgrades : []).filter(id => validUpgIds.has(id))
-  ));
+  const upgById = new Map(TOWN_UPGRADES.map(u => [u.id, u]));
+  const townUpgradeLevels = {};
+  if (parsed.townUpgradeLevels && typeof parsed.townUpgradeLevels === 'object') {
+    for (const [id, lv] of Object.entries(parsed.townUpgradeLevels)) {
+      const def = upgById.get(id);
+      if (!def) continue;
+      const clamped = Math.max(0, Math.min(def.levels.length, Math.floor(Number(lv) || 0)));
+      if (clamped > 0) townUpgradeLevels[id] = clamped;
+    }
+  }
+  if (Array.isArray(parsed.townUpgrades)) {
+    for (const oldId of parsed.townUpgrades) {
+      const mapped = LEGACY_TOWN_UPGRADE_MAP[oldId];
+      if (mapped && upgById.has(mapped.id)) {
+        const maxLv = upgById.get(mapped.id).levels.length;
+        townUpgradeLevels[mapped.id] = Math.max(townUpgradeLevels[mapped.id] || 0, Math.min(maxLv, mapped.level));
+      } else if (upgById.has(oldId)) {
+        townUpgradeLevels[oldId] = Math.max(townUpgradeLevels[oldId] || 0, 1);
+      }
+    }
+  }
+  const townUpgrades = Object.keys(townUpgradeLevels).filter(id => townUpgradeLevels[id] > 0);
 
   // Permanent maps & stats
   const firstClearedEnemies = { ...(parsed.firstClearedEnemies || {}) };
@@ -392,6 +434,7 @@ function migrateState(parsed) {
     ownedEquipment,
     ownedTomes,
     townUpgrades,
+    townUpgradeLevels,
     defeatedEnemies,
     firstClearedEnemies,
     defeatCounts: Object.fromEntries(
@@ -529,11 +572,77 @@ export function getHighestUnlockedMapIndex(state) {
 
 // === GLOBAL BONUSES, RESONANCE, GEAR SETS & STATS ===
 
+export function getTownUpgradeLevel(state, upgradeId) {
+  const upg = TOWN_UPGRADES.find(u => u.id === upgradeId);
+  if (!upg) return 0;
+  const maxLv = upg.levels?.length || 0;
+  let lv = Math.max(0, Math.min(maxLv, Math.floor(Number(state?.townUpgradeLevels?.[upgradeId]) || 0)));
+  if (lv === 0 && Array.isArray(state?.townUpgrades)) {
+    for (const oldId of state.townUpgrades) {
+      if (oldId === upgradeId) lv = Math.max(lv, 1);
+      const mapped = LEGACY_TOWN_UPGRADE_MAP[oldId];
+      if (mapped && mapped.id === upgradeId) lv = Math.max(lv, Math.min(maxLv, mapped.level));
+    }
+  }
+  return lv;
+}
+
+export function getNextTownUpgradeLevel(state, upgradeId) {
+  const upg = TOWN_UPGRADES.find(u => u.id === upgradeId);
+  if (!upg || !Array.isArray(upg.levels)) return null;
+  const lv = getTownUpgradeLevel(state, upgradeId);
+  return upg.levels[lv] || null;
+}
+
+export function getTownUpgradeTotalEffect(upgradeId, level) {
+  const upg = TOWN_UPGRADES.find(u => u.id === upgradeId);
+  const sum = {};
+  if (!upg || !Array.isArray(upg.levels) || level <= 0) return sum;
+  for (let i = 0; i < Math.min(level, upg.levels.length); i++) {
+    for (const [k, v] of Object.entries(upg.levels[i].effect || {})) {
+      sum[k] = (sum[k] || 0) + v;
+    }
+  }
+  return sum;
+}
+
+const BONUS_LABELS = [
+  ['atkPct', 'ATK'],
+  ['defPct', 'DEF'],
+  ['hpPct', 'Max HP'],
+  ['spdPct', 'SPD'],
+  ['critPct', 'Crit'],
+  ['healPct', 'Healing'],
+  ['shieldPct', 'Shields'],
+  ['reactionPct', 'Reactions'],
+  ['weakPct', 'Weakness'],
+  ['xpPct', 'XP'],
+  ['dropPct', 'Drops'],
+  ['moveSpeedPct', 'Move Speed'],
+];
+
+export function formatBonusEffect(effect) {
+  const parts = [];
+  if (!effect) return '';
+  for (const [k, label] of BONUS_LABELS) {
+    const v = effect[k];
+    if (v) parts.push(`+${Math.round(v * 100)}% ${label}`);
+  }
+  if (effect.shopDiscountPct) {
+    parts.push(`-${Math.round(effect.shopDiscountPct * 100)}% Shop Prices`);
+  }
+  if (effect.startFocus) {
+    const f = Math.round(effect.startFocus * 100) / 100;
+    parts.push(`+${f} Focus`);
+  }
+  return parts.join(', ');
+}
+
 /**
  * Aggregates ALL Global Bonuses from:
  * 1) Every unlocked character's Tier Rank-Ups (Tier 2..5 = 1..4 ranks!)
  * 2) Active Squad Leader Perk (+1 bonus Tier of the Leader's Global Bonus!)
- * 3) Purchased Town Upgrades
+ * 3) Purchased Town Upgrades (multi-level Lv.1..5)
  */
 export function computeGlobalBonuses(state) {
   const totals = {
@@ -568,7 +677,7 @@ export function computeGlobalBonuses(state) {
     }
     totals.sources.push({
       charId: ch.id,
-      name: isLeader ? `${ch.name} (Tier ${inst.tier})` : `${ch.name} (Tier ${inst.tier})`,
+      name: `${ch.name} (Tier ${inst.tier})`,
       element: ch.element,
       ranks,
       isLeader,
@@ -577,19 +686,21 @@ export function computeGlobalBonuses(state) {
     });
   }
 
-  for (const upgId of state.townUpgrades || []) {
-    const upg = TOWN_UPGRADES.find(u => u.id === upgId);
-    if (!upg) continue;
-    for (const [k, v] of Object.entries(upg.effect || {})) {
+  for (const upg of TOWN_UPGRADES) {
+    const lv = getTownUpgradeLevel(state, upg.id);
+    if (lv <= 0) continue;
+    const totalEff = getTownUpgradeTotalEffect(upg.id, lv);
+    for (const [k, v] of Object.entries(totalEff)) {
       totals[k] = (totals[k] || 0) + v;
     }
     totals.sources.push({
-      name: upg.name,
+      name: `${upg.name} (Lv.${lv}/${upg.levels.length})`,
       element: 'aether',
       ranks: 1,
       isLeader: false,
-      desc: upg.desc,
-      perRank: upg.effect,
+      isTownUpgrade: true,
+      desc: formatBonusEffect(totalEff),
+      perRank: totalEff,
     });
   }
 
@@ -1472,14 +1583,23 @@ export function buyMaterial(state, matId, qty = 1) {
 
 export function buyTownUpgrade(state, upgradeId) {
   const upg = TOWN_UPGRADES.find(u => u.id === upgradeId);
-  if (!upg || state.townUpgrades.includes(upgradeId)) return { ok: false, reason: 'Already built' };
-  if (upg.requires && !state.townUpgrades.includes(upg.requires)) return { ok: false, reason: 'Requires previous tier' };
-  const cost = getShopCost(state, upg.cost);
+  if (!upg) return { ok: false, reason: 'Invalid upgrade' };
+  const curLv = getTownUpgradeLevel(state, upgradeId);
+  const next = upg.levels?.[curLv];
+  if (!next) return { ok: false, reason: 'Already at max level' };
+  const cost = getShopCost(state, next.cost);
   if (!canAfford(state, cost)) return { ok: false, reason: missingCostReason(state, cost) };
   spendCost(state, cost);
-  state.townUpgrades.push(upgradeId);
+  if (!state.townUpgradeLevels || typeof state.townUpgradeLevels !== 'object') {
+    state.townUpgradeLevels = {};
+  }
+  const newLevel = curLv + 1;
+  state.townUpgradeLevels[upgradeId] = newLevel;
+  if (!Array.isArray(state.townUpgrades)) state.townUpgrades = [];
+  if (!state.townUpgrades.includes(upgradeId)) state.townUpgrades.push(upgradeId);
+  syncAllHeroMaxHp(state, false);
   saveState(state);
-  return { ok: true, cost };
+  return { ok: true, cost, newLevel, maxLevel: upg.levels.length, name: upg.name };
 }
 
 export function sellEquipment(state, uid) {
@@ -1843,7 +1963,10 @@ export function applyLoadout(state, slotIdx) {
     const inst = state.roster?.[charId];
     if (!inst || !inst.unlocked) continue;
     const availIds = new Set(getAvailableSkillsForChar(state, charId).map(s => s.id));
-    const validSkills = (build.equippedSkills || []).filter(sid => availIds.has(sid)).slice(0, 4);
+    const validSkills = normalizeEquippedSkills(
+      charId,
+      (build.equippedSkills || []).filter(sid => availIds.has(sid))
+    );
     if (validSkills.length) inst.equippedSkills = validSkills;
     if (AI_STANCE_IDS.has(build.aiStance)) inst.aiStance = build.aiStance;
 
@@ -1918,4 +2041,45 @@ export function importSaveString(str) {
   } catch {
     return { ok: false, reason: 'Could not decode save code — check for missing characters' };
   }
+}
+
+// === TEMPORARY PLAYTEST HELPERS (remove before final release) ===
+
+export function debugLevelUpHeroes(state, charIds, deltaLevels = 1) {
+  const steps = Math.max(1, Math.floor(Number(deltaLevels) || 1));
+  let leveledCount = 0;
+  let totalLevelsAdded = 0;
+  const newlyLearned = [];
+
+  for (const id of charIds || []) {
+    const inst = state.roster?.[id];
+    const def = CHAR_BY_ID[id];
+    if (!inst || !def || !inst.unlocked) continue;
+    const cap = getTierLevelCap(inst.tier || 1);
+    const before = inst.level || 1;
+    if (before >= cap) continue;
+    const after = Math.min(cap, before + steps);
+    inst.level = after;
+    inst.xp = 0;
+    const learned = learnEligibleSkills(inst, def, { markUnseen: true });
+    if (learned.length) newlyLearned.push(...learned);
+    leveledCount += 1;
+    totalLevelsAdded += (after - before);
+  }
+
+  if (leveledCount > 0) {
+    syncAllHeroMaxHp(state, true);
+    saveState(state);
+  }
+  return { ok: leveledCount > 0, leveledCount, totalLevelsAdded, newlyLearned };
+}
+
+export function debugGrantCurrency(state, { silver = 0, gold = 0 } = {}) {
+  const addS = Math.max(0, Math.floor(Number(silver) || 0));
+  const addG = Math.max(0, Math.floor(Number(gold) || 0));
+  if (addS <= 0 && addG <= 0) return { ok: false };
+  state.silver = (state.silver || 0) + addS;
+  state.gold = (state.gold || 0) + addG;
+  saveState(state);
+  return { ok: true, silver: addS, gold: addG };
 }

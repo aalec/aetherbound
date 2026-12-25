@@ -137,60 +137,94 @@ export const GEAR_SETS = {
   },
 };
 
-/** Town Upgrades: permanent account-wide boosts bought at any town with Silver + Gold. */
+/**
+ * Town Upgrades: 6 permanent account-wide buildings, each upgradeable Lv.1 -> Lv.5
+ * with diminishing returns per level and sharply escalating Silver + Gold costs.
+ */
 export const TOWN_UPGRADES = [
   {
-    id: 'smithy_1',
-    name: 'Town Forge Lv.1',
-    cost: { silver: 200, gold: 60 },
-    effect: { atkPct: 0.06, defPct: 0.06 },
-    desc: '+6% ATK & DEF for your entire roster.',
+    id: 'smithy',
+    name: 'Town Forge',
+    summary: 'Boosts roster ATK, DEF & HP.',
+    levels: [
+      { level: 1, cost: { silver: 180,   gold: 50   }, effect: { atkPct: 0.05, defPct: 0.05 },             desc: '+5% ATK & DEF' },
+      { level: 2, cost: { silver: 650,   gold: 160  }, effect: { atkPct: 0.04, defPct: 0.04, hpPct: 0.04 }, desc: '+4% ATK, DEF & HP' },
+      { level: 3, cost: { silver: 2200,  gold: 450  }, effect: { atkPct: 0.03, defPct: 0.03, hpPct: 0.03 }, desc: '+3% ATK, DEF & HP' },
+      { level: 4, cost: { silver: 6800,  gold: 1100 }, effect: { atkPct: 0.02, defPct: 0.02, hpPct: 0.02 }, desc: '+2% ATK, DEF & HP' },
+      { level: 5, cost: { silver: 18000, gold: 2500 }, effect: { atkPct: 0.02, defPct: 0.02, hpPct: 0.02 }, desc: '+2% ATK, DEF & HP' },
+    ],
   },
   {
-    id: 'apothecary_1',
+    id: 'apothecary',
     name: 'Herbalist Clinic',
-    cost: { silver: 260, gold: 80 },
-    effect: { hpPct: 0.08, healPct: 0.12 },
-    desc: '+8% Max HP & +12% Healing.',
+    summary: 'Boosts roster Max HP & Healing.',
+    levels: [
+      { level: 1, cost: { silver: 220,   gold: 60   }, effect: { hpPct: 0.06, healPct: 0.10 }, desc: '+6% Max HP & +10% Healing' },
+      { level: 2, cost: { silver: 780,   gold: 180  }, effect: { hpPct: 0.05, healPct: 0.08 }, desc: '+5% Max HP & +8% Healing' },
+      { level: 3, cost: { silver: 2500,  gold: 480  }, effect: { hpPct: 0.04, healPct: 0.06 }, desc: '+4% Max HP & +6% Healing' },
+      { level: 4, cost: { silver: 7500,  gold: 1150 }, effect: { hpPct: 0.03, healPct: 0.04 }, desc: '+3% Max HP & +4% Healing' },
+      { level: 5, cost: { silver: 19500, gold: 2600 }, effect: { hpPct: 0.02, healPct: 0.03 }, desc: '+2% Max HP & +3% Healing' },
+    ],
   },
   {
-    id: 'wayfinder_1',
+    id: 'wayfinder',
     name: 'Wayfinder Guild',
-    cost: { silver: 450, gold: 120 },
-    effect: { moveSpeedPct: 0.15, dropPct: 0.15 },
-    desc: '+15% Move Speed & +15% Silver and Material Drops.',
+    summary: 'Boosts Move Speed & Silver/Material Drops.',
+    levels: [
+      { level: 1, cost: { silver: 350,   gold: 90   }, effect: { moveSpeedPct: 0.10, dropPct: 0.12 }, desc: '+10% Move Speed & +12% Drops' },
+      { level: 2, cost: { silver: 1150,  gold: 260  }, effect: { moveSpeedPct: 0.07, dropPct: 0.09 }, desc: '+7% Move Speed & +9% Drops' },
+      { level: 3, cost: { silver: 3400,  gold: 650  }, effect: { moveSpeedPct: 0.05, dropPct: 0.07 }, desc: '+5% Move Speed & +7% Drops' },
+      { level: 4, cost: { silver: 9500,  gold: 1450 }, effect: { moveSpeedPct: 0.03, dropPct: 0.05 }, desc: '+3% Move Speed & +5% Drops' },
+      { level: 5, cost: { silver: 24000, gold: 3000 }, effect: { moveSpeedPct: 0.02, dropPct: 0.04 }, desc: '+2% Move Speed & +4% Drops' },
+    ],
   },
   {
-    id: 'academy_1',
+    id: 'academy',
     name: 'Tactician Academy',
-    cost: { silver: 800, gold: 200 },
-    effect: { xpPct: 0.20, reactionPct: 0.10 },
-    desc: '+20% Action XP & +10% Reaction Damage.',
+    summary: 'Boosts Action XP & Reaction Damage.',
+    levels: [
+      { level: 1, cost: { silver: 550,   gold: 140  }, effect: { xpPct: 0.15, reactionPct: 0.08 }, desc: '+15% XP & +8% Reactions' },
+      { level: 2, cost: { silver: 1750,  gold: 360  }, effect: { xpPct: 0.11, reactionPct: 0.06 }, desc: '+11% XP & +6% Reactions' },
+      { level: 3, cost: { silver: 4800,  gold: 850  }, effect: { xpPct: 0.08, reactionPct: 0.05 }, desc: '+8% XP & +5% Reactions' },
+      { level: 4, cost: { silver: 12500, gold: 1800 }, effect: { xpPct: 0.05, reactionPct: 0.04 }, desc: '+5% XP & +4% Reactions' },
+      { level: 5, cost: { silver: 28000, gold: 3500 }, effect: { xpPct: 0.04, reactionPct: 0.03 }, desc: '+4% XP & +3% Reactions' },
+    ],
   },
   {
-    id: 'exchange_1',
+    id: 'exchange',
     name: 'Silver Exchange',
-    cost: { silver: 1800, gold: 320 },
-    effect: { shopDiscountPct: 0.10, dropPct: 0.10 },
-    desc: '-10% Shop Prices & +10% Silver and Material Drops.',
+    summary: 'Lowers Shop Prices & boosts Drops.',
+    levels: [
+      { level: 1, cost: { silver: 900,   gold: 200  }, effect: { shopDiscountPct: 0.06, dropPct: 0.08 }, desc: '-6% Shop Prices & +8% Drops' },
+      { level: 2, cost: { silver: 2800,  gold: 500  }, effect: { shopDiscountPct: 0.05, dropPct: 0.06 }, desc: '-5% Shop Prices & +6% Drops' },
+      { level: 3, cost: { silver: 7500,  gold: 1150 }, effect: { shopDiscountPct: 0.04, dropPct: 0.05 }, desc: '-4% Shop Prices & +5% Drops' },
+      { level: 4, cost: { silver: 17000, gold: 2200 }, effect: { shopDiscountPct: 0.03, dropPct: 0.04 }, desc: '-3% Shop Prices & +4% Drops' },
+      { level: 5, cost: { silver: 36000, gold: 4200 }, effect: { shopDiscountPct: 0.02, dropPct: 0.03 }, desc: '-2% Shop Prices & +3% Drops' },
+    ],
   },
   {
-    id: 'smithy_2',
-    name: 'Masterwork Forge Lv.2',
-    cost: { silver: 3500, gold: 550 },
-    requires: 'smithy_1',
-    effect: { atkPct: 0.10, defPct: 0.10, hpPct: 0.10 },
-    desc: '+10% ATK, DEF & HP for your entire roster.',
-  },
-  {
-    id: 'sanctum_1',
+    id: 'sanctum',
     name: 'Aether Sanctum',
-    cost: { silver: 9000, gold: 1100 },
-    requires: 'smithy_2',
-    effect: { startFocus: 1, spdPct: 0.06, weakPct: 0.10 },
-    desc: 'Start battles with +1 Focus, +6% SPD & +10% Weakness Damage.',
+    summary: 'Boosts SPD, Weakness Damage & Starting Focus.',
+    levels: [
+      { level: 1, cost: { silver: 1600,  gold: 320  }, effect: { spdPct: 0.04, weakPct: 0.06 },                  desc: '+4% SPD & +6% Weakness' },
+      { level: 2, cost: { silver: 4800,  gold: 780  }, effect: { spdPct: 0.03, weakPct: 0.05, startFocus: 0.5 }, desc: '+3% SPD, +5% Weakness & +0.5 Focus' },
+      { level: 3, cost: { silver: 12000, gold: 1650 }, effect: { spdPct: 0.02, weakPct: 0.04, startFocus: 0.5 }, desc: '+2% SPD, +4% Weakness & +0.5 Focus' },
+      { level: 4, cost: { silver: 26000, gold: 3200 }, effect: { spdPct: 0.02, weakPct: 0.03 },                  desc: '+2% SPD & +3% Weakness' },
+      { level: 5, cost: { silver: 52000, gold: 5800 }, effect: { spdPct: 0.02, weakPct: 0.03, startFocus: 1 },   desc: '+2% SPD, +3% Weakness & +1 Focus' },
+    ],
   },
 ];
+
+export const LEGACY_TOWN_UPGRADE_MAP = {
+  smithy_1:     { id: 'smithy',     level: 1 },
+  smithy_2:     { id: 'smithy',     level: 2 },
+  apothecary_1: { id: 'apothecary', level: 1 },
+  wayfinder_1:  { id: 'wayfinder',  level: 1 },
+  academy_1:    { id: 'academy',    level: 1 },
+  exchange_1:   { id: 'exchange',   level: 1 },
+  sanctum_1:    { id: 'sanctum',    level: 1 },
+};
 
 export const TOME_PRICES = {
   // Early staples: Silver only
