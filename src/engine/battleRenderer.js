@@ -2,7 +2,7 @@ import { ELEMENTS, getElementMultiplier, resolveReaction } from '../data/element
 import { SKILLS } from '../data/skills.js';
 import { GOLD, GOLD_LT, INK, SERIF, TAU, fill, glow, light, mix, rgba, starD } from './artkit.js';
 import { ARENA, drawArena, drawArenaMotes, drawPad } from './battleArena.js';
-import { drawBattleFx } from './battleFx.js';
+import { drawBattleFx, floaterMetrics } from './battleFx.js';
 import { drawCharacterBody, renderCharacterAvatarCanvas } from './sprites.js';
 
 export { drawCharacterBody };
@@ -12,6 +12,25 @@ const UI_FONT = '-apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-
 
 /** Vertical distance from a unit's origin to its feet, before unit scale. */
 const footOf = (layout) => (layout.shortLandscape ? 19 : layout.compact ? 19 : 22);
+
+/** Canvas width from which the arena has room for bigger units and full-name plates. */
+const WIDE_W = 880; // a 900px window, less the page gutter
+
+/** Combat text starts on a unit's torso and drifts up its body, px from the unit's origin before unit scale. */
+const FLOATER_START = 2;
+const FLOATER_RISE = 22;
+/** Lowest a stack may reach: just under the feet, short of the nameplate of the unit below. */
+const FLOATER_FLOOR = 32;
+const FLOATER_MAX_LINES = 5;
+/** Widest a line may be on phones, where columns stand close together. */
+const FLOATER_TIGHT_W = 84;
+
+/** "Roost Lancer" -> "R. Lancer": squads share their first word, so the last one tells them apart. */
+function shortName(name) {
+  const words = name.trim().split(/\s+/);
+  if (words.length < 2) return name;
+  return `${words.slice(0, -1).map(w => `${w[0]}.`).join('')} ${words[words.length - 1]}`;
+}
 
 /** Clean dark-slate rounded plate with a crisp border. */
 function plate(ctx, x, y, w, h, r, border, bw = 1) {
@@ -29,6 +48,57 @@ function primeColor(prime) {
   return key ? ELEMENTS[key].color : '#38bdf8';
 }
 
+const REVIVE_COL = '#e879f9';
+const MIRROR_COL = '#a5f3fc';
+
+/** Bold outlined status pill centered on x. Returns its height. */
+function drawPill(ctx, x, y, text, col, tight, pulse = 1, cracked = false) {
+  ctx.save();
+  ctx.font = `800 ${tight ? 8 : 9.5}px ${UI_FONT}`;
+  const h = tight ? 13 : 16;
+  const icon = cracked ? h - 3 : 0;
+  const w = ctx.measureText(text).width + (tight ? 11 : 15) + icon;
+  const left = x - w / 2;
+  ctx.fillStyle = 'rgba(15, 15, 28, 0.95)';
+  ctx.beginPath();
+  ctx.roundRect(left, y, w, h, h / 2);
+  ctx.fill();
+  ctx.fillStyle = rgba(col, 0.12 + pulse * 0.16);
+  ctx.fill();
+  ctx.strokeStyle = rgba(col, 0.65 + pulse * 0.35);
+  ctx.lineWidth = 1.6;
+  ctx.stroke();
+  if (cracked) {
+    // Shard of ice split by a crack
+    const cx = left + h * 0.72;
+    const cy = y + h / 2;
+    const r = h * 0.3;
+    ctx.fillStyle = '#7dd3fc';
+    ctx.beginPath();
+    ctx.moveTo(cx, cy - r * 1.25); ctx.lineTo(cx + r, cy); ctx.lineTo(cx, cy + r * 1.25); ctx.lineTo(cx - r, cy);
+    ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = '#0f172a';
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.moveTo(cx + r * 0.1, cy - r * 1.2); ctx.lineTo(cx - r * 0.3, cy - r * 0.2); ctx.lineTo(cx + r * 0.35, cy + r * 0.2); ctx.lineTo(cx - r * 0.1, cy + r * 1.2);
+    ctx.stroke();
+  }
+  ctx.fillStyle = mix(col, '#ffffff', 0.25);
+  ctx.textAlign = 'center';
+  ctx.fillText(text, x + icon / 2, y + h / 2 + (tight ? 2.9 : 3.4));
+  ctx.restore();
+  return h;
+}
+
+/** Whether this hit stops the target's charge. Overdrive and regular boss charges break differently. */
+function canInterrupt(battle, target, sk, mult, reaction) {
+  if (battle.squadDef?.mechanic === 'telegraphed_overdrive' && battle._isMechanicHost(target)) {
+    return battle._isOverdriveInterrupt(sk, battle.activeUnit, reaction);
+  }
+  return target.element === 'prism' ? !!reaction : mult > 1 || !!reaction;
+}
+
 export class BattleRenderer {
   constructor() {
     this.unitScreenBounds = {}; // uid -> { x, y, rx, ry, r } in screen CSS pixels
@@ -38,6 +108,7 @@ export class BattleRenderer {
     this.layout = { scale: 1, ox: 0, oy: 0, viewW: 1060, viewH: 520, compact: false, shortLandscape: false };
     this.visualHp = {};         // uid -> smoothly trailing HP value for white damage trail
     this.lastTime = 0;
+    this.dt = 0.016;
   }
 
   computeLayout(viewW, viewH) {
@@ -75,7 +146,8 @@ export class BattleRenderer {
     const scale = Math.min(availW / logicalW, availH / logicalH);
     const ox = (viewW - logicalW * scale) / 2;
     const oy = topMargin + (availH - logicalH * scale) / 2;
-    const spriteBaseScale = Math.max(0.68, Math.min(1.08, scale * (compact ? 1.12 : 1.04)));
+    const wide = viewW >= WIDE_W;
+    const spriteBaseScale = Math.max(0.68, Math.min(wide ? 1.21 : 1.08, scale * (compact ? 1.12 : wide ? 1.165 : 1.04)));
 
     return {
       scale,
@@ -84,6 +156,7 @@ export class BattleRenderer {
       viewW,
       viewH,
       compact,
+      wide,
       shortLandscape: false,
       logicalW,
       logicalH,
@@ -151,10 +224,18 @@ export class BattleRenderer {
     const toScreen = (pts) => pts.map(pt => ({ x: ox + pt.x * scale, y: oy + pt.y * scale }));
 
     if (compact) {
-      const allyBack = toScreen([{ x: 64, y: 92 }, { x: 78, y: 218 }, { x: 64, y: 344 }]);
-      const allyFront = toScreen([{ x: 186, y: 156 }, { x: 186, y: 286 }]);
-      const enemyFront = toScreen([{ x: logicalW - 186, y: 156 }, { x: logicalW - 186, y: 286 }]);
-      const enemyBack = toScreen([{ x: logicalW - 64, y: 92 }, { x: logicalW - 78, y: 218 }, { x: logicalW - 64, y: 344 }]);
+      // Portrait stages are taller than the formation, so the rows spread down into the spare ground
+      const availH = viewH - topMargin - botMargin;
+      const stretch = Math.max(1, Math.min(1.3, availH / (layout.logicalH * scale)));
+      const stageTop = topMargin + 8 + (availH - layout.logicalH * scale * stretch) / 2;
+      const column = (pts) => pts.map(pt => ({ x: ox + pt.x * scale, y: stageTop + pt.y * scale * stretch }));
+      const mirror = (pts) => pts.map(pt => ({ x: logicalW - pt.x, y: pt.y }));
+      const backPts = [{ x: 68, y: 92 }, { x: 80, y: 218 }, { x: 68, y: 344 }];
+      const frontPts = [{ x: 190, y: 156 }, { x: 190, y: 286 }];
+      const allyBack = column(backPts);
+      const allyFront = column(frontPts);
+      const enemyFront = column(mirror(frontPts));
+      const enemyBack = column(mirror(backPts));
       return {
         allyBack,
         allyFront,
@@ -171,15 +252,19 @@ export class BattleRenderer {
           enemyFront: enemyFront[0].x,
           enemyBack: enemyBack[0].x,
         },
-        laneTopY: oy + 58 * scale,
-        laneBotY: oy + (layout.logicalH - 12) * scale,
+        laneTopY: stageTop + 58 * scale,
+        laneBotY: stageTop + (layout.logicalH * stretch - 12) * scale,
       };
     }
 
-    const allyBack = toScreen([{ x: 142, y: 118 }, { x: 174, y: 258 }, { x: 142, y: 398 }]);
-    const allyFront = toScreen([{ x: 374, y: 188 }, { x: 374, y: 334 }]);
-    const enemyFront = toScreen([{ x: logicalW - 374, y: 188 }, { x: logicalW - 374, y: 334 }]);
-    const enemyBack = toScreen([{ x: logicalW - 142, y: 118 }, { x: logicalW - 174, y: 258 }, { x: logicalW - 142, y: 398 }]);
+    // Bigger units spread down into the lower field, which also leaves headroom for combat text
+    const backYs = layout.wide ? [134, 279, 424] : [118, 258, 398];
+    const frontYs = layout.wide ? [204, 356] : [188, 334];
+    const backXs = [142, 174, 142];
+    const allyBack = toScreen(backYs.map((y, i) => ({ x: backXs[i], y })));
+    const allyFront = toScreen(frontYs.map(y => ({ x: 374, y })));
+    const enemyFront = toScreen(frontYs.map(y => ({ x: logicalW - 374, y })));
+    const enemyBack = toScreen(backYs.map((y, i) => ({ x: logicalW - backXs[i], y })));
     return {
       allyBack,
       allyFront,
@@ -253,6 +338,7 @@ export class BattleRenderer {
   render(ctx, battle, viewW, viewH, time) {
     const dt = this.lastTime > 0 ? Math.min(0.05, Math.max(0.001, time - this.lastTime)) : 0.016;
     this.lastTime = time;
+    this.dt = dt;
 
     const biome = ARENA[battle.squadDef?.biome] ? battle.squadDef.biome : 'meadow';
     this.layout = this.computeLayout(viewW, viewH);
@@ -337,11 +423,12 @@ export class BattleRenderer {
       const p = pos[u.uid];
       if (!p) continue;
       if (u.hp <= 0) {
-        this._drawFallenMarker(ctx, p, spriteBaseScale);
+        if (u.reviveCountdown > 0) this._drawRevivingUnit(ctx, u, p, (u.isBoss ? 1.2 : 1) * spriteBaseScale, time);
+        else this._drawFallenMarker(ctx, p, spriteBaseScale);
         continue;
       }
 
-      const unitScale = (u.isBoss ? (shortLandscape ? 1.12 : 1.20) : 1.0) * spriteBaseScale;
+      const unitScale = this._unitScale(u);
       // Generous yet non-overlapping screen-space hitbox
       const hitRx = shortLandscape ? Math.max(24, 38 * unitScale) : Math.max(28, 42 * unitScale);
       const hitRy = shortLandscape ? Math.max(20, 34 * unitScale) : Math.max(34, 48 * unitScale);
@@ -359,6 +446,7 @@ export class BattleRenderer {
         isPreview,
         isPicking,
         sk,
+        battle,
         compact,
         shortLandscape,
         viewW,
@@ -367,7 +455,8 @@ export class BattleRenderer {
     }
 
     // 8. Juicy Combat VFX (Projectiles, Slashes, Rings, Reaction Bursts, Heal Sparks, Floaters)
-    drawBattleFx(ctx, battle, pos, spriteBaseScale, time, viewW);
+    drawBattleFx(ctx, { fx: battle.fx.filter(f => f.type !== 'floater') }, pos, spriteBaseScale, time, viewW);
+    this._drawFloaters(ctx, battle, pos, time);
 
     // 9. Atmospheric ambient battle motes (subtle depth)
     drawArenaMotes(ctx, biome, viewW, viewH, time);
@@ -381,6 +470,70 @@ export class BattleRenderer {
     }
 
     ctx.restore();
+  }
+
+  _unitScale(u) {
+    const { shortLandscape, spriteBaseScale } = this.layout;
+    return (u.isBoss ? (shortLandscape ? 1.12 : 1.20) : 1.0) * spriteBaseScale;
+  }
+
+  /** Top edge and height of a unit's nameplate. */
+  _plateSpan(u, p, s) {
+    const { compact, shortLandscape } = this.layout;
+    const tight = compact || shortLandscape;
+    const height = tight ? 23 : 26;
+    const headLift = u.isBoss ? (tight ? 46 : 56) * s : (tight ? 36 : 41) * s;
+    // Never let a tall unit's plate climb into the turn-order bar. On landscape phones that bar ends
+    // well short of the back rows, so a boss there keeps its plate clear of its head.
+    const minTop = shortLandscape ? (u.isBoss && u.row === 'back' ? 22 : 38) : compact ? 70 : 62;
+    const top = Math.max(minTop, p.y - headLift - height);
+    return { top, height };
+  }
+
+  /**
+   * Combat text rides on the body of the unit it belongs to, always below that unit's own nameplate,
+   * so it can never be read as a hit on the unit standing above. Text that shares a unit stacks with
+   * the oldest line on top, and slides rather than jumps when a line joins or fades.
+   */
+  _drawFloaters(ctx, battle, pos, time) {
+    const { compact, shortLandscape, spriteBaseScale: s, viewW } = this.layout;
+    const tight = compact || shortLandscape;
+    const byUnit = new Map();
+    for (const f of battle.fx) {
+      if (f.type !== 'floater' || !pos[f.uid]) continue;
+      if (!byUnit.has(f.uid)) byUnit.set(f.uid, []);
+      byUnit.get(f.uid).push(f);
+    }
+
+    for (const [uid, all] of byUnit) {
+      const u = battle.allUnits.find(x => x.uid === uid);
+      if (!u) continue;
+      const p = pos[uid];
+      const lines = all.slice(-FLOATER_MAX_LINES);
+      const metrics = lines.map(f => floaterMetrics(f, s));
+      const plateBox = this._plateSpan(u, p, this._unitScale(u));
+      const last = lines.length - 1;
+
+      const ys = lines.map(f => {
+        const k = f.dur > 0 ? Math.min(1, f.t / f.dur) : 0;
+        return p.y + FLOATER_START * s - (1 - Math.pow(1 - k, 2.4)) * FLOATER_RISE * s;
+      });
+      // Older lines make room upward until they meet the plate, then the rest make room downward
+      for (let i = last - 1; i >= 0; i--) ys[i] = Math.min(ys[i], ys[i + 1] - metrics[i + 1].step);
+      const top = plateBox.top + plateBox.height + metrics[0].ascent;
+      ys[0] = Math.max(ys[0], top);
+      for (let i = 1; i <= last; i++) ys[i] = Math.max(ys[i], ys[i - 1] + metrics[i].step);
+      // A burst too tall for the body closes up; the sideways fan keeps its lines apart
+      const floor = Math.max(top, p.y + FLOATER_FLOOR * s);
+      const squeeze = ys[last] > floor ? (floor - ys[0]) / (ys[last] - ys[0] || 1) : 1;
+
+      lines.forEach((f, i) => {
+        const target = ys[0] + (ys[i] - ys[0]) * squeeze - p.y;
+        f.drawY = f.drawY === undefined ? target : f.drawY + (target - f.drawY) * Math.min(1, this.dt * 18);
+        const fx = tight ? { ...f, maxW: FLOATER_TIGHT_W, ox: f.ox * 0.6 } : f;
+        drawBattleFx(ctx, { fx: [fx] }, { [uid]: { ...p, y: p.y + f.drawY } }, s, time, viewW);
+      });
+    }
   }
 
   _drawArenaLanes(ctx, slots, layout) {
@@ -638,8 +791,96 @@ export class BattleRenderer {
     ctx.restore();
   }
 
+  /** A fallen Linked Twin that is coming back: a pulsing ghost with the turns left to finish the other one. */
+  _drawRevivingUnit(ctx, u, p, s, time) {
+    const { compact, shortLandscape } = this.layout;
+    const tight = compact || shortLandscape;
+    const footY = p.y + footOf(this.layout) * s;
+    const pulse = 0.5 + Math.sin(time * 4.6) * 0.5;
+
+    this._groundRing(ctx, p.x, footY, 34 * s, REVIVE_COL, 0.45 + pulse * 0.55, -time * 0.8, 3);
+    ctx.save();
+    ctx.globalAlpha = 0.36 + pulse * 0.24;
+    drawCharacterBody(ctx, p.x, p.y, { ...u, prime: null, shield: 0 }, s, u.side === 'ally', time * 0.5, {});
+    ctx.globalAlpha = 0.5 + pulse * 0.5;
+    ctx.strokeStyle = REVIVE_COL;
+    ctx.lineWidth = 2.4;
+    ctx.setLineDash([6, 4]);
+    ctx.lineDashOffset = -time * 14;
+    ctx.beginPath();
+    ctx.ellipse(p.x, p.y - 6 * s, 27 * s, 34 * s, 0, 0, TAU);
+    ctx.stroke();
+    ctx.restore();
+
+    drawPill(ctx, p.x, footY + (shortLandscape ? 3 : 5), `REVIVE ${u.reviveCountdown}T`, REVIVE_COL, tight, pulse);
+  }
+
+  /** Pulsing amber-to-crimson ring that closes in while a unit charges, readable from the first glance. */
+  _drawChargeRing(ctx, p, s, isBoss, time) {
+    const r = (isBoss ? 45 : 38) * s;
+    const cy = p.y - 6 * s;
+    const t = (time * 1.15) % 1;
+    ctx.save();
+    ctx.lineCap = 'round';
+    ctx.globalAlpha = 0.7 + Math.sin(time * 9) * 0.3;
+    ctx.strokeStyle = mix('#fbbf24', '#ef4444', 0.5 + Math.sin(time * 6) * 0.5);
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    for (let i = 0; i < 4; i++) {
+      const a = time * 1.8 + (i * TAU) / 4;
+      ctx.moveTo(p.x + Math.cos(a) * r, cy + Math.sin(a) * r);
+      ctx.arc(p.x, cy, r, a, a + TAU * 0.19);
+    }
+    ctx.stroke();
+    ctx.globalAlpha = Math.sin(t * Math.PI) * 0.75;
+    ctx.strokeStyle = '#ef4444';
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    ctx.arc(p.x, cy, r * (1.45 - t * 0.45), 0, TAU);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  /** Faceted glass ward: a hexagon with a glint that travels around its edge. */
+  _drawMirrorWard(ctx, p, s, isBoss, time) {
+    const r = (isBoss ? 46 : 39) * s;
+    const cy = p.y - 6 * s;
+    const pts = Array.from({ length: 6 }, (_, i) => {
+      const a = (i * TAU) / 6 - Math.PI / 2;
+      return [p.x + Math.cos(a) * r * 0.9, cy + Math.sin(a) * r];
+    });
+    const hex = new Path2D();
+    pts.forEach(([x, y], i) => (i ? hex.lineTo(x, y) : hex.moveTo(x, y)));
+    hex.closePath();
+
+    ctx.save();
+    ctx.lineJoin = 'round';
+    ctx.fillStyle = `rgba(165, 243, 252, ${0.1 + Math.sin(time * 3) * 0.04})`;
+    ctx.fill(hex);
+    ctx.strokeStyle = 'rgba(8, 47, 73, 0.55)';
+    ctx.lineWidth = 4.5;
+    ctx.stroke(hex);
+    ctx.strokeStyle = MIRROR_COL;
+    ctx.lineWidth = 2;
+    ctx.stroke(hex);
+    // Two facet glints sweep across the glass
+    ctx.clip(hex);
+    const x = p.x - r * 1.6 + ((time * 0.55) % 1) * r * 3.2;
+    ctx.fillStyle = 'rgba(241, 245, 249, 0.3)';
+    for (const [off, w] of [[0, 9], [14, 4]]) {
+      ctx.beginPath();
+      ctx.moveTo(x + (off + 16) * s, cy - r);
+      ctx.lineTo(x + (off + 16 + w) * s, cy - r);
+      ctx.lineTo(x + (off - 16 + w) * s, cy + r);
+      ctx.lineTo(x + (off - 16) * s, cy + r);
+      ctx.closePath();
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
   _drawUnit(ctx, u, p, s, opts) {
-    const { isActive, isValid, isPreview, isPicking, sk, compact, shortLandscape, viewW, time } = opts;
+    const { isActive, isValid, isPreview, isPicking, sk, battle, compact, shortLandscape, viewW, time } = opts;
     const tight = compact || shortLandscape;
     const footY = p.y + (tight ? 19 : 22) * s;
     const elColor = ELEMENTS[u.element]?.color || '#cbd5e1';
@@ -657,19 +898,17 @@ export class BattleRenderer {
       charging: !!u.charging,
     });
 
+    if (u.charging) this._drawChargeRing(ctx, p, s, u.isBoss, time);
+    if (u.mirrorActive) this._drawMirrorWard(ctx, p, s, u.isBoss, time);
+
     // === SLEEK 2-ROW UNIT PLATE (Row 1: Dot + Name left & HP/Shield right; Row 2: Full-width HP + Cyan Shield bar) ===
-    const bw = shortLandscape ? 74 : compact ? 66 : 104;
+    const bw = shortLandscape ? 74 : compact ? 84 : this.layout.wide ? 152 : 104;
     const padX = tight ? 4 : 5;
     const plateW = bw + padX * 2;
-    const plateH = tight ? 23 : 26;
+    const { top: plateY, height: plateH } = this._plateSpan(u, p, s);
     const rawPlateX = p.x - plateW / 2;
     const plateX = viewW ? Math.max(4, Math.min(viewW - plateW - 4, rawPlateX)) : rawPlateX;
     const bx = plateX + padX;
-    const headLift = u.isBoss
-      ? (tight ? 46 : 56) * s
-      : shortLandscape ? 36 * s : compact ? 36 * s : 41 * s;
-    // Never let a tall unit's plate climb into the turn-order bar
-    const plateY = Math.max(shortLandscape ? 38 : compact ? 58 : 62, p.y - headLift - plateH);
 
     ctx.save();
     const edge = isPreview ? '#ffd84a' : isActive ? 'rgba(255, 216, 74, 0.85)' : u.isBoss ? GOLD : u.side === 'ally' ? 'rgba(120, 208, 255, 0.55)' : 'rgba(255, 122, 134, 0.55)';
@@ -684,36 +923,32 @@ export class BattleRenderer {
     ctx.arc(dotX, row1Baseline - 2.8, dotR, 0, Math.PI * 2);
     ctx.fill();
 
-    // Right-aligned HP & Shield readout (always visible on Desktop, Portrait, AND Short Landscape!)
-    let hpTxt = u.shield > 0 ? `${u.hp}+${u.shield}` : `${u.hp}/${u.maxHp}`;
-    ctx.font = tight ? '700 7.5px ui-monospace, SFMono-Regular, system-ui, sans-serif' : '700 8.5px ui-monospace, SFMono-Regular, system-ui, sans-serif';
-    let hpW = ctx.measureText(hpTxt).width;
-    // On phones the name wins over the maximum: the bar already shows the ratio
-    if (tight && !(u.shield > 0)) {
-      const hpFont = ctx.font;
-      ctx.font = '700 8px system-ui, sans-serif';
-      const wantW = ctx.measureText(u.name).width;
-      ctx.font = hpFont;
-      if (wantW > bw - dotR * 2 - 7.5 - hpW) {
-        hpTxt = `${u.hp}`;
-        hpW = ctx.measureText(hpTxt).width;
-      }
-    }
+    // Right-aligned HP & Shield readout and left-aligned name. When both do not fit, the name wins:
+    // first over the maximum (the bar shows the ratio), then as "R. Lancer", then over the Shield
+    // number (the cyan strip shows it). Only a name too long for the whole row is ever cut.
+    const hpFont = `700 ${tight ? 7.5 : 8.5}px ui-monospace, SFMono-Regular, system-ui, sans-serif`;
+    const nameFont = `700 ${tight ? 8 : 9.5}px system-ui, sans-serif`;
+    const nameX = dotX + dotR + 3.5;
+    const rowW = bw - (nameX - bx) - 4;
+    const width = (font, txt) => {
+      ctx.font = font;
+      return ctx.measureText(txt).width;
+    };
+    const short = shortName(u.name);
+    const options = u.shield > 0
+      ? [[u.name, `${u.hp}+${u.shield}`], [short, `${u.hp}+${u.shield}`], [u.name, `${u.hp}`], [short, `${u.hp}`]]
+      : [[u.name, `${u.hp}/${u.maxHp}`], [u.name, `${u.hp}`], [short, `${u.hp}`]];
+    let [dispName, hpTxt] = options.find(([n, h]) => width(nameFont, n) + width(hpFont, h) <= rowW) || options[options.length - 1];
+
     ctx.fillStyle = u.shield > 0 ? '#7dd3fc' : 'rgba(226, 232, 240, 0.88)';
     ctx.textAlign = 'right';
+    const maxNameW = Math.max(18, rowW - width(hpFont, hpTxt));
     ctx.fillText(hpTxt, bx + bw, row1Baseline);
 
-    // Left-aligned Unit Name trimmed cleanly so it NEVER touches HP text
-    const nameX = dotX + dotR + 3.5;
-    const maxNameW = Math.max(18, bw - (nameX - bx) - hpW - 4);
     ctx.fillStyle = '#fdf6e4';
-    ctx.font = tight ? '700 8px system-ui, sans-serif' : '700 9.5px system-ui, sans-serif';
     ctx.textAlign = 'left';
-    let dispName = u.name;
-    if (ctx.measureText(dispName).width > maxNameW) {
-      while (dispName.length > 2 && ctx.measureText(`${dispName}…`).width > maxNameW) {
-        dispName = dispName.slice(0, -1);
-      }
+    if (width(nameFont, dispName) > maxNameW) {
+      while (dispName.length > 2 && width(nameFont, `${dispName}…`) > maxNameW) dispName = dispName.slice(0, -1);
       dispName = `${dispName.trim()}…`;
     }
     ctx.fillText(dispName, nameX, row1Baseline);
@@ -783,9 +1018,13 @@ export class BattleRenderer {
       let callout = null;
       let col = '#facc15';
 
-      if (u.charging && (u.element === 'prism' ? !!rx : (mult > 1.0 || !!rx))) {
+      if (u.charging && canInterrupt(battle, u, sk, mult, rx)) {
         callout = 'BREAK!';
         col = '#38bdf8';
+      } else if (u.mirrorActive) {
+        const safe = battle._isMirrorBreaker(sk, sk.id);
+        callout = safe ? 'SHATTER!' : 'COUNTERED';
+        col = safe ? MIRROR_COL : '#f87171';
       } else if (rx) {
         callout = `${rx.name}!`;
         col = rx.color;
@@ -820,8 +1059,24 @@ export class BattleRenderer {
     }
 
     // === MINI STATUS CHIPS & GLOWING PRIME BADGE BELOW UNIT ===
+    // Mechanic states get their own bold row, so everyday buffs can never crowd them out
+    const states = [];
+    if (u.charging) states.push(['CHARGING!', '#fb7185']);
+    if (u.mirrorActive) states.push(['MIRROR', MIRROR_COL]);
+    if (u.siphonStacks > 0) states.push([`SIPHON ×${u.siphonStacks}`, '#c084fc']);
+    if (u.frostBrokenT > 0) states.push(['THAWED', '#fbbf24', true]);
+    let chipY = footY + (shortLandscape ? 3 : 5);
+    if (states.length) {
+      // Landscape phones have no room under the lowest slot, so lift the stack to keep it on screen
+      const stackH = states.length * ((tight ? 13 : 16) + 2) + (tight ? 12 : 15);
+      chipY = Math.min(chipY, this.layout.viewH - stackH - 2);
+      const pulse = 0.5 + Math.sin(time * 7) * 0.5;
+      for (const [txt, col, cracked] of states) {
+        chipY += drawPill(ctx, p.x, chipY, txt, col, tight, pulse, cracked) + 2;
+      }
+    }
+
     const chips = [];
-    if (u.charging) chips.push({ txt: 'CHARGING!', col: '#ef4444', glow: true });
     if (u.prime) chips.push({ txt: u.prime.toUpperCase(), col: primeColor(u.prime), glow: true });
     if (u.tauntT > 0) chips.push({ txt: 'TAUNT', col: '#f59e0b' });
     if (u.debuffs?.burnT > 0) chips.push({ txt: 'BURN', col: '#fb923c' });
@@ -839,7 +1094,7 @@ export class BattleRenderer {
       const gap = 3;
       const totalW = widths.reduce((a, b) => a + b, 0) + gap * (shown.length - 1);
       let cx = p.x - totalW / 2;
-      const cy = footY + (shortLandscape ? 3 : 5);
+      const cy = chipY;
       const ch = tight ? 11.5 : 14.5;
 
       shown.forEach((chip, ci) => {
@@ -1064,9 +1319,9 @@ export class BattleRenderer {
     ctx.font = `700 ${tight ? 11 : 13.5}px ${UI_FONT}`;
     const tw = ctx.measureText(b.text).width;
     const bw = Math.min(W - 24, tw + 28);
-    const bh = shortLandscape ? 22 : compact ? 25 : 28;
+    const bh = shortLandscape ? 19 : compact ? 22 : 26;
     const bx = (W - bw) / 2;
-    const by = shortLandscape ? 38 : compact ? 50 : 58;
+    const by = shortLandscape ? 36 : compact ? 47 : 53; // just under the turn-order bar
 
     const col = b.color || '#facc15';
     plate(ctx, bx, by, bw, bh, 7, col, 1.5);

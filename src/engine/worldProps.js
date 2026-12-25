@@ -179,28 +179,58 @@ export const DECOR = {
   } },
 };
 
-export function rockSprite(p, ppu) {
+export function rockSprite(p, ppu, style = 'default') {
   const R = p.r;
-  const v = Math.round(p.x + p.y) % 3;
-  return sprite(`rock${R}${v}`, [R * 1.4, R * 1.5, R * 1.4, R * 0.9], ppu, (c) => {
+  const v = Math.abs(Math.round(p.x + p.y)) % 3;
+  const key = style === 'default' ? `rock${R}${v}` : `rock_${style}_${R}_${v}`;
+  return sprite(key, [R * 1.4, R * 1.5, R * 1.4, R * 0.9], ppu, (c) => {
     const s = R / 30;
     c.scale(v === 1 ? -s : s, s);
-    const col = ['#a08a74', '#94867e', '#ab9270'][v];
+    const isBasalt = style === 'basalt';
+    const isPrism = style === 'prism';
+    const col = isBasalt
+      ? ['#3e3138', '#4a3a40', '#332830'][v]
+      : isPrism
+        ? ['#5d547c', '#514970', '#685f8c'][v]
+        : ['#a08a74', '#94867e', '#ab9270'][v];
     part(c, 'M-30 10L-32 -6L-24 -22L-10 -34L6 -36L20 -26L30 -8L30 12L16 20L-8 21L-24 18Z', col, {
       sh: 6, hi: 1.4,
       inside: (k) => {
-        fill(k, 'M-24 -22L-10 -34L6 -36L2 -20L-14 -12Z', light(col, 0.36));
-        fill(k, 'M6 -36L20 -26L12 -14L2 -20Z', light(col, 0.18));
-        fill(k, 'M2 -20L12 -14L16 20L30 14V-10L20 -27Z', dark(col, 0.26));
+        fill(k, 'M-24 -22L-10 -34L6 -36L2 -20L-14 -12Z', light(col, isBasalt ? 0.24 : 0.36));
+        fill(k, 'M6 -36L20 -26L12 -14L2 -20Z', light(col, isBasalt ? 0.12 : 0.18));
+        fill(k, 'M2 -20L12 -14L16 20L30 14V-10L20 -27Z', dark(col, isBasalt ? 0.38 : 0.26));
         fill(k, 'M-14 -12L2 -20L12 -14L10 4L-8 8Z', light(col, 0.06));
-        line(k, 'M-24 -22L-14 -12L2 -20L6 -36M2 -20L12 -14L20 -27M-14 -12L-8 8L10 4L12 -14M-8 8L-10 22M10 4L16 21M-14 -12L-32 -5', dark(col, 0.5), 1.1);
-        line(k, 'M-24 2L-18 -2L-19 6M20 -4L23 2L20 8', dark(col, 0.65), 1.2);
-        for (const [x, y] of [[-20, 12], [18, 4], [-3, -2]]) { fill(k, gemD(x, y, 2, 2.8), '#ffbe4a'); fill(k, gemD(x - 0.4, y - 0.6, 0.8, 1.2), '#fff3c4'); }
+        line(k, 'M-24 -22L-14 -12L2 -20L6 -36M2 -20L12 -14L20 -27M-14 -12L-8 8L10 4L12 -14M-8 8L-10 22M10 4L16 21M-14 -12L-32 -5', dark(col, 0.55), 1.15);
+        line(k, 'M-24 2L-18 -2L-19 6M20 -4L23 2L20 8', dark(col, 0.68), 1.2);
+        if (isBasalt) {
+          // Faint heated ember fissures instead of bright moss/gold
+          line(k, 'M-12 6L-4 2L4 6M10 -12L15 -6', '#f05a24', 1.35);
+          line(k, 'M-10 5L-4 2.3L2 5', '#ffc45c', 0.65);
+        } else if (isPrism) {
+          for (const [x, y] of [[-18, 10], [16, 2], [-3, -4]]) {
+            fill(k, gemD(x, y, 2, 2.8), '#9be8ff');
+            fill(k, gemD(x - 0.4, y - 0.6, 0.8, 1.2), '#ffffff');
+          }
+        } else {
+          for (const [x, y] of [[-20, 12], [18, 4], [-3, -2]]) {
+            fill(k, gemD(x, y, 2, 2.8), '#ffbe4a');
+            fill(k, gemD(x - 0.4, y - 0.6, 0.8, 1.2), '#fff3c4');
+          }
+        }
       },
     });
-    part(c, 'M-24 -22C-20 -30 -14 -31 -10 -35C-4 -37 2 -38 6 -36C6 -32 1 -33 0 -29C-4 -30 -5 -26 -9 -27C-12 -22 -17 -25 -19 -20Z', '#7fa04a', { sh: 1.6, ink: 0.7, inkCol: '#33502c' });
-    part(c, 'M-34 21L-31 12L-24 11L-19 18L-21 22ZM18 23L21 14L29 13L33 21Z', dark(col, 0.08), { sh: 2 });
-    fill(c, 'M-20 23L-18 15L-15 21L-12 14L-10 22ZM6 23L9 16L11 21L14 15L16 23Z', '#7f8a42');
+    if (isBasalt) {
+      // Charred volcanic slag ridge cap & dark obsidian rubble (no green moss or grass)
+      part(c, 'M-24 -22C-20 -30 -14 -31 -10 -35C-4 -37 2 -38 6 -36C6 -32 1 -33 0 -29C-4 -30 -5 -26 -9 -27C-12 -22 -17 -25 -19 -20Z', '#281e26', { sh: 1.4, ink: 0.8, inkCol: '#140c16' });
+      part(c, 'M-34 21L-31 12L-24 11L-19 18L-21 22ZM18 23L21 14L29 13L33 21Z', dark(col, 0.16), { sh: 2 });
+    } else if (isPrism) {
+      part(c, 'M-24 -22C-20 -30 -14 -31 -10 -35C-4 -37 2 -38 6 -36C6 -32 1 -33 0 -29C-4 -30 -5 -26 -9 -27C-12 -22 -17 -25 -19 -20Z', '#473e6c', { sh: 1.4, ink: 0.7, inkCol: '#241d42' });
+      part(c, 'M-34 21L-31 12L-24 11L-19 18L-21 22ZM18 23L21 14L29 13L33 21Z', dark(col, 0.1), { sh: 2 });
+    } else {
+      part(c, 'M-24 -22C-20 -30 -14 -31 -10 -35C-4 -37 2 -38 6 -36C6 -32 1 -33 0 -29C-4 -30 -5 -26 -9 -27C-12 -22 -17 -25 -19 -20Z', '#7fa04a', { sh: 1.6, ink: 0.7, inkCol: '#33502c' });
+      part(c, 'M-34 21L-31 12L-24 11L-19 18L-21 22ZM18 23L21 14L29 13L33 21Z', dark(col, 0.08), { sh: 2 });
+      fill(c, 'M-20 23L-18 15L-15 21L-12 14L-10 22ZM6 23L9 16L11 21L14 15L16 23Z', '#7f8a42');
+    }
   });
 }
 
@@ -545,8 +575,18 @@ export function campSprite(biome, tierCol, boss, ppu) {
 }
 
 // --- Bridge --------------------------------------------------------------------------------
-export function bridgeSprites(b, ppu) {
+export function bridgeSprites(b, ppu, theme = 'meadow', element = '') {
   const { w, h } = b;
+  const style = resolveBridgeStyle(theme, element);
+  if (style !== 'timber') {
+    const deck = sprite(`deck_${style}_${theme}_${w}x${h}`, [24, 34, w + 24, h + 26], ppu, (c) => {
+      paintPassageBridge(c, w, h, true, theme, element);
+    }, null);
+    const front = sprite(`rail_${style}_${theme}_${w}`, [24, 34, w + 24, 14], ppu, (c) => {
+      drawPassageRailHoriz(c, w, 0, style, theme);
+    }, null);
+    return { deck, front };
+  }
   const deck = sprite(`deck${w}x${h}`, [24, 30, w + 24, h + 26], ppu, (c) => {
     const r = rng(w * h);
     for (const x of [-16, w + 2]) part(c, `M${x} -6H${x + 14}V${h + 10}H${x}Z`, '#9c9080', { sh: 3, inside: (k) => { for (let y = -6; y < h + 12; y += 9) line(k, `M${x} ${y}H${x + 14}M${x + 5 + (y % 2) * 3} ${y}V${y + 9}`, '#5e544c', 1); } });
@@ -858,3 +898,1113 @@ export function stallSprite(ppu) {
     crate(c, -26, 11, 0.8, '#e2483a'); barrel(c, 26, 11, 0.7);
   });
 }
+
+// --- Walkable Passages (Bridge, Ramp, Causeway, Archway, Sandbar) -----------------
+function resolveBridgeStyle(theme = 'meadow', element = '') {
+  if (theme === 'sanctum' || theme === 'prism' || theme === 'ruins' || element === 'aether' || element === 'prism') {
+    return 'aether';
+  }
+  if (theme === 'caldera' || theme === 'ember' || element === 'fire') {
+    return 'obsidian';
+  }
+  if (theme === 'trench' || theme === 'cavern' || theme === 'quarry') {
+    return 'stone';
+  }
+  return 'timber';
+}
+
+function passageStonePalette(theme) {
+  if (theme === 'ember' || theme === 'caldera') {
+    return { slab: '#5e4e50', slabHi: '#7d6869', slabDk: '#3c3036', curb: '#4c3d43', mortar: '#211620', accent: '#f08a3e' };
+  }
+  if (theme === 'ruins' || theme === 'prism' || theme === 'sanctum') {
+    return { slab: '#706896', slabHi: '#948cbd', slabDk: '#4a436e', curb: '#595182', mortar: '#251f42', accent: '#9be8ff' };
+  }
+  if (theme === 'trench') {
+    return { slab: '#5f738f', slabHi: '#8098b5', slabDk: '#3d4f6b', curb: '#4c607d', mortar: '#1b2840', accent: '#7cd8e6' };
+  }
+  if (theme === 'cavern') {
+    return { slab: '#68736d', slabHi: '#88948c', slabDk: '#47524f', curb: '#55615c', mortar: '#232a29', accent: '#7ad8b4' };
+  }
+  if (theme === 'quarry') {
+    return { slab: '#998874', slabHi: '#baa892', slabDk: '#706153', curb: '#80705f', mortar: '#3d332d', accent: '#dfb972' };
+  }
+  if (theme === 'shoals' || theme === 'river') {
+    return { slab: '#b5b8ab', slabHi: '#d4d6c8', slabDk: '#838c8a', curb: '#8e9c9b', mortar: '#3b4c54', accent: '#8ad4dc' };
+  }
+  if (theme === 'crags') {
+    return { slab: '#b8c0be', slabHi: '#d6deda', slabDk: '#8a9496', curb: '#96a2a4', mortar: '#434d54', accent: '#cfe8dc' };
+  }
+  return { slab: '#c4b69b', slabHi: '#dfd2b8', slabDk: '#998b74', curb: '#a69882', mortar: '#52473d', accent: '#e0c078' };
+}
+
+function drawAetherCrystalPillar(c, x, y, tall = true) {
+  const h = tall ? 20 : 14;
+  const cw = tall ? 4.4 : 3.4;
+  // Dark slate-violet pillar body
+  part(c, `M${x - cw} ${y + 4}V${y - h}H${x + cw}V${y + 4}Z`, '#36305c', {
+    sh: 1.5, hi: 0.6, ink: 1,
+    inside: (k) => {
+      line(k, `M${x - cw} ${y - h + 3}H${x + cw}`, '#e2be68', 1.6);
+      line(k, `M${x - cw} ${y - 2}H${x + cw}`, '#d4ac54', 1.2);
+    },
+  });
+  // Gold collar & faceted prism/aether crystal finial
+  part(c, `M${x - cw - 1} ${y - h}H${x + cw + 1}V${y - h - 2.6}H${x - cw - 1}Z`, '#dfb964', { sh: 0.7, hi: 0.5, ink: 0.85 });
+  const tipH = tall ? 11 : 7.5;
+  part(c, `M${x - cw + 0.6} ${y - h - 2.4}L${x - cw * 0.9} ${y - h - tipH * 0.6}L${x} ${y - h - tipH}L${x + cw * 0.9} ${y - h - tipH * 0.6}L${x + cw - 0.6} ${y - h - 2.4}Z`, '#8ee8ff', {
+    sh: 1.2, hi: 0.7, light: '#ffffff', dark: '#5e46b5', ink: 0.9,
+    inside: (k) => {
+      fill(k, `M${x} ${y - h - tipH}L${x - cw * 0.9} ${y - h - tipH * 0.6}L${x - 0.4} ${y - h - 2.4}Z`, 'rgba(255,255,255,0.52)');
+      line(k, `M${x} ${y - h - tipH}V${y - h - 2.4}`, 'rgba(255,255,255,0.75)', 0.75);
+    },
+  });
+}
+
+function drawObsidianBollard(c, x, y, large = true) {
+  const bw = large ? 4.4 : 3.5;
+  const bh = large ? 17 : 13;
+  // Scorched forged-iron bollard post
+  part(c, `M${x - bw} ${y + 4}L${x - bw * 0.85} ${y - bh}L${x} ${y - bh - 2.4}L${x + bw * 0.85} ${y - bh}L${x + bw} ${y + 4}Z`, '#332931', {
+    sh: 1.6, hi: 0.6, ink: 1.05,
+    inside: (k) => {
+      line(k, `M${x - bw} ${y - bh + 4}H${x + bw}`, '#665359', 1.3);
+      line(k, `M${x - bw} ${y - 2}H${x + bw}`, '#54434a', 1.1);
+    },
+  });
+  // Recessed glowing ember lantern core
+  const ey = y - bh + 5.5;
+  part(c, `M${x - bw * 0.55} ${ey - 2.6}H${x + bw * 0.55}V${ey + 2.8}H${x - bw * 0.55}Z`, '#ff6a22', {
+    sh: 0, hi: 0, ink: 0.75, inkCol: '#1b0f18',
+    inside: (k) => {
+      fill(k, circleD(x, ey, bw * 0.34, 1.8), '#ffd974');
+    },
+  });
+}
+
+function drawPassageRailHoriz(c, w, y, style = 'timber', theme = 'meadow') {
+  if (style === 'aether') {
+    // Sleek dark slate-violet & gold-inlaid arcane stone rail with glowing rune trim
+    part(c, `M3 ${y - 12}H${w - 3}V${y - 4.5}H3Z`, '#2f2a54', {
+      sh: 1.4, hi: 0.5, ink: 1.05,
+      inside: (k) => {
+        // Gold top inlay band
+        fill(k, `M3 ${y - 12}H${w - 3}V${y - 9.6}H3Z`, '#dfc06d');
+        line(k, `M4 ${y - 11.4}H${w - 4}`, '#fff2be', 0.75);
+        // Faint glowing cyan-violet rune trim along lower rail
+        k.save();
+        k.strokeStyle = 'rgba(138, 232, 255, 0.78)';
+        k.lineWidth = 1.2;
+        k.setLineDash([7, 6]);
+        k.beginPath();
+        k.moveTo(10, y - 6.8);
+        k.lineTo(w - 10, y - 6.8);
+        k.stroke();
+        k.restore();
+      },
+    });
+    const n = Math.max(1, Math.min(5, Math.round(w / 72)));
+    for (let i = 0; i <= n; i++) {
+      const x = 3 + (i * (w - 6)) / n;
+      drawAetherCrystalPillar(c, x, y, i === 0 || i === n);
+    }
+    return;
+  }
+
+  if (style === 'obsidian') {
+    // Heavy forged-iron double rail & ember-lit bollards
+    const n = Math.max(2, Math.min(7, Math.round(w / 46)));
+    for (let i = 0; i < n; i++) {
+      const x0 = 4 + (i * (w - 8)) / n;
+      const x1 = 4 + ((i + 1) * (w - 8)) / n;
+      for (const dy of [-13, -7]) {
+        const d = `M${x0} ${y + dy}Q${(x0 + x1) * 0.5} ${y + dy + 2.4} ${x1} ${y + dy}`;
+        line(c, d, INK, 4.1);
+        line(c, d, '#4b3e46', 2.2);
+        line(c, d, '#7a6870', 0.8);
+      }
+    }
+    for (let i = 0; i <= n; i++) {
+      const x = 4 + (i * (w - 8)) / n;
+      drawObsidianBollard(c, x, y, i === 0 || i === n);
+    }
+    return;
+  }
+
+  if (style === 'stone') {
+    // Low weathered carved stone parapet wall with beveled capstones & corner piers
+    const pal = passageStonePalette(theme);
+    const n = Math.max(2, Math.min(8, Math.round(w / 32)));
+    part(c, `M2 ${y - 12}H${w - 2}V${y + 2}H2Z`, pal.curb, {
+      sh: 1.8, hi: 0.6, ink: 1.1,
+      inside: (k) => {
+        fill(k, `M2 ${y - 12}H${w - 2}V${y - 8.5}H2Z`, pal.slabHi);
+        line(k, `M2 ${y - 8.5}H${w - 2}`, rgba(pal.mortar, 0.72), 1);
+        for (let i = 1; i < n; i++) {
+          const sx = 2 + (i * (w - 4)) / n;
+          line(k, `M${sx} ${y - 12}V${y + 2}`, rgba(pal.mortar, 0.68), 1.1);
+        }
+      },
+    });
+    const piers = w > 150 ? [3, w * 0.5, w - 3] : [3, w - 3];
+    for (const px of piers) {
+      part(c, `M${px - 4.8} ${y + 3}V${y - 15}H${px + 4.8}V${y + 3}Z`, pal.slab, { sh: 1.6, hi: 0.6, ink: 1.05 });
+      part(c, `M${px - 5.6} ${y - 14.5}H${px + 5.6}V${y - 17.6}H${px - 5.6}Z`, pal.slabHi, { sh: 0.9, hi: 0.5, ink: 0.95 });
+    }
+    return;
+  }
+
+  // Classic warm timber plank bridge railing
+  const n = Math.max(2, Math.min(8, Math.round(w / 34)));
+  for (let i = 0; i < n; i++) {
+    const x0 = 3 + (i * (w - 6)) / n;
+    const x1 = 3 + ((i + 1) * (w - 6)) / n;
+    for (const dy of [-14, -7]) {
+      const d = `M${x0} ${y + dy}L${x1} ${y + dy}`;
+      line(c, d, INK, 3.6);
+      line(c, d, '#cfa56c', 1.9);
+    }
+  }
+  for (let i = 0; i <= n; i++) {
+    const x = 3 + (i * (w - 6)) / n;
+    part(c, `M${x - 2.8} ${y + 4}V${y - 17}L${x} ${y - 20}L${x + 2.8} ${y - 17}V${y + 4}Z`, '#7d5233', {
+      sh: 1.6, inside: (k) => line(k, `M${x - 3.2} ${y - 12}H${x + 3.2}`, '#c9a05a', 1.5),
+    });
+  }
+}
+
+function drawPassageRailVert(c, x, h, style = 'timber', theme = 'meadow') {
+  if (style === 'aether') {
+    part(c, `M${x - 4.2} 3H${x + 4.2}V${h - 3}H${x - 4.2}Z`, '#302b56', {
+      sh: 1.2, hi: 0.5, ink: 1,
+      inside: (k) => {
+        line(k, `M${x - 1.8} 4V${h - 4}`, '#dfc06d', 1.5);
+        k.save();
+        k.strokeStyle = 'rgba(138, 232, 255, 0.78)';
+        k.lineWidth = 1.1;
+        k.setLineDash([7, 6]);
+        k.beginPath();
+        k.moveTo(x + 1.4, 8);
+        k.lineTo(x + 1.4, h - 8);
+        k.stroke();
+        k.restore();
+      },
+    });
+    const n = Math.max(1, Math.min(4, Math.round(h / 80)));
+    for (let i = 0; i <= n; i++) {
+      const y = 6 + (i * (h - 12)) / n;
+      drawAetherCrystalPillar(c, x, y, i === 0 || i === n);
+    }
+    return;
+  }
+
+  if (style === 'obsidian') {
+    part(c, `M${x - 3.8} 3H${x + 3.8}V${h - 3}H${x - 3.8}Z`, '#362c34', {
+      sh: 1.2, hi: 0.5, ink: 1.05,
+      inside: (k) => line(k, `M${x - 1.2} 4V${h - 4}`, '#66545a', 1.2),
+    });
+    const n = Math.max(2, Math.min(6, Math.round(h / 52)));
+    for (let i = 0; i <= n; i++) {
+      const y = 6 + (i * (h - 12)) / n;
+      drawObsidianBollard(c, x, y, i === 0 || i === n);
+    }
+    return;
+  }
+
+  if (style === 'stone') {
+    const pal = passageStonePalette(theme);
+    part(c, `M${x - 4.4} 2H${x + 4.4}V${h - 2}H${x - 4.4}Z`, pal.curb, {
+      sh: 1.4, hi: 0.6, ink: 1.05,
+      inside: (k) => {
+        fill(k, `M${x - 3.4} 2H${x - 0.6}V${h - 2}H${x - 3.4}Z`, pal.slabHi);
+        for (let y = 18; y < h - 10; y += 20) line(k, `M${x - 4.4} ${y}H${x + 4.4}`, rgba(pal.mortar, 0.68), 1);
+      },
+    });
+    const piers = h > 150 ? [5, h * 0.5, h - 5] : [5, h - 5];
+    for (const py of piers) {
+      part(c, `M${x - 5.4} ${py - 5}H${x + 5.4}V${py + 5}H${x - 5.4}Z`, pal.slabHi, { sh: 1.2, hi: 0.5, ink: 1 });
+    }
+    return;
+  }
+
+  // Classic warm timber vertical rail
+  const n = Math.max(2, Math.min(8, Math.round(h / 34)));
+  line(c, `M${x} 4V${h - 4}`, INK, 4.4);
+  line(c, `M${x} 4V${h - 4}`, '#cfa56c', 2.4);
+  for (let i = 0; i <= n; i++) {
+    const y = 4 + (i * (h - 8)) / n;
+    part(c, `M${x - 3.6} ${y - 3.6}H${x + 3.6}V${y + 3.6}H${x - 3.6}Z`, '#7d5233', { sh: 1.2, hi: 0.6, ink: 1 });
+    fill(c, circleD(x, y, 1.3), '#d8b474');
+  }
+}
+
+function paintPassageBridge(c, w, h, horiz, theme = 'meadow', element = '') {
+  const style = resolveBridgeStyle(theme, element);
+  const r = rng(Math.round(w * 31 + h * 17 + 9));
+
+  if (style === 'aether') {
+    // Sleek dark slate-violet & gold-inlaid Aether / Prism Stone Bridge (no wood!)
+    if (horiz) {
+      for (const ax of [-10, w - 2]) {
+        part(c, `M${ax} -4H${ax + 12}V${h + 4}H${ax}Z`, '#3c3666', {
+          sh: 2, hi: 0.6, ink: 1.1,
+          inside: (k) => {
+            line(k, `M${ax + 6} -2V${h + 2}`, '#dfc06d', 1.3);
+            fill(k, gemD(ax + 6, h * 0.5, 2.6, 4), '#9be8ff');
+          },
+        });
+      }
+    } else {
+      for (const ay of [-10, h - 2]) {
+        part(c, `M-4 ${ay}H${w + 4}V${ay + 12}H-4Z`, '#3c3666', {
+          sh: 2, hi: 0.6, ink: 1.1,
+          inside: (k) => {
+            line(k, `M-2 ${ay + 6}H${w + 2}`, '#dfc06d', 1.3);
+            fill(k, gemD(w * 0.5, ay + 6, 4, 2.6), '#9be8ff');
+          },
+        });
+      }
+    }
+
+    part(c, `M0 0H${w}V${h}H0Z`, '#2f2a52', {
+      sh: 1.8, hi: 0.6, ink: 1.3,
+      inside: (k) => {
+        const slabs = ['#2b264c', '#35305c', '#3c3668', '#272245'];
+        const step = 18;
+        if (horiz) {
+          for (let x = 0; x < w; x += step) {
+            const sw = Math.min(step, w - x);
+            k.fillStyle = slabs[(r() * slabs.length) | 0];
+            k.fillRect(x + 0.5, 2, sw - 1, h - 4);
+            k.strokeStyle = 'rgba(20, 16, 42, 0.72)';
+            k.lineWidth = 1;
+            k.strokeRect(x + 0.5, 2, sw - 1, h - 4);
+            k.fillStyle = 'rgba(130, 126, 186, 0.16)';
+            k.fillRect(x + 1.5, 3, sw - 3, 2);
+          }
+          // Gold inlay side trims + central faint glowing rune channel
+          line(k, `M2 8.5H${w - 2}M2 ${h - 8.5}H${w - 2}`, '#d8b562', 1.8);
+          line(k, `M2 7.8H${w - 2}M2 ${h - 9.2}H${w - 2}`, 'rgba(255, 244, 198, 0.55)', 0.7);
+          line(k, `M6 ${h * 0.5}H${w - 6}`, 'rgba(126, 224, 255, 0.34)', 2.4);
+          line(k, `M6 ${h * 0.5}H${w - 6}`, 'rgba(206, 182, 255, 0.68)', 1);
+          for (let x = 22; x < w - 16; x += 34) {
+            fill(k, gemD(x, h * 0.5, 4.4, 3), '#dfc06d');
+            fill(k, gemD(x, h * 0.5, 2.5, 1.7), '#9be8ff');
+          }
+        } else {
+          for (let y = 0; y < h; y += step) {
+            const sh = Math.min(step, h - y);
+            k.fillStyle = slabs[(r() * slabs.length) | 0];
+            k.fillRect(2, y + 0.5, w - 4, sh - 1);
+            k.strokeStyle = 'rgba(20, 16, 42, 0.72)';
+            k.lineWidth = 1;
+            k.strokeRect(2, y + 0.5, w - 4, sh - 1);
+            k.fillStyle = 'rgba(130, 126, 186, 0.16)';
+            k.fillRect(3, y + 1.5, w - 6, 2);
+          }
+          line(k, `M9.5 2V${h - 2}M${w - 9.5} 2V${h - 2}`, '#d8b562', 1.8);
+          line(k, `M8.8 2V${h - 2}M${w - 10.2} 2V${h - 2}`, 'rgba(255, 244, 198, 0.55)', 0.7);
+          line(k, `M${w * 0.5} 6V${h - 6}`, 'rgba(126, 224, 255, 0.34)', 2.4);
+          line(k, `M${w * 0.5} 6V${h - 6}`, 'rgba(206, 182, 255, 0.68)', 1);
+          for (let y = 22; y < h - 16; y += 34) {
+            fill(k, gemD(w * 0.5, y, 3, 4.4), '#dfc06d');
+            fill(k, gemD(w * 0.5, y, 1.7, 2.5), '#9be8ff');
+          }
+        }
+      },
+    });
+
+    if (horiz) {
+      drawPassageRailHoriz(c, w, 2, 'aether', theme);
+    } else {
+      drawPassageRailVert(c, 3, h, 'aether', theme);
+      drawPassageRailVert(c, w - 3, h, 'aether', theme);
+    }
+    return;
+  }
+
+  if (style === 'obsidian') {
+    // Scorched dark Obsidian / Basalt Stone Bridge with ember-lit iron bollards
+    if (horiz) {
+      for (const ax of [-10, w - 2]) {
+        part(c, `M${ax} -4H${ax + 12}V${h + 4}H${ax}Z`, '#2e232b', {
+          sh: 2.2, hi: 0.5, ink: 1.15,
+          inside: (k) => {
+            for (let y = 2; y < h; y += 11) line(k, `M${ax} ${y}H${ax + 12}`, '#140c16', 1.1);
+            line(k, `M${ax + 6} -2V${h + 2}`, '#5a464e', 1.4);
+          },
+        });
+      }
+    } else {
+      for (const ay of [-10, h - 2]) {
+        part(c, `M-4 ${ay}H${w + 4}V${ay + 12}H-4Z`, '#2e232b', {
+          sh: 2.2, hi: 0.5, ink: 1.15,
+          inside: (k) => {
+            for (let x = 2; x < w; x += 11) line(k, `M${x} ${ay}V${ay + 12}`, '#140c16', 1.1);
+            line(k, `M-2 ${ay + 6}H${w + 2}`, '#5a464e', 1.4);
+          },
+        });
+      }
+    }
+
+    part(c, `M0 0H${w}V${h}H0Z`, '#332830', {
+      sh: 2, hi: 0.5, ink: 1.3,
+      inside: (k) => {
+        const blocks = ['#2b2029', '#382c34', '#43343b', '#31252e'];
+        const tile = 16;
+        for (let row = 0, y = 0; y < h; y += tile, row++) {
+          const off = (row & 1) ? tile * 0.5 : 0;
+          for (let x = -off; x < w; x += tile) {
+            k.fillStyle = blocks[(r() * blocks.length) | 0];
+            k.fillRect(x + 0.6, y + 0.6, tile - 1.2, tile - 1.2);
+            k.strokeStyle = 'rgba(18, 10, 20, 0.8)';
+            k.lineWidth = 1.05;
+            k.strokeRect(x + 0.6, y + 0.6, tile - 1.2, tile - 1.2);
+            k.fillStyle = 'rgba(130, 102, 108, 0.16)';
+            k.fillRect(x + 1.5, y + 1.4, tile - 4, 1.5);
+          }
+        }
+        // Forged iron deck bands + warm ember edge sheen
+        if (horiz) {
+          line(k, `M2 5.5H${w - 2}M2 ${h - 5.5}H${w - 2}`, 'rgba(255, 126, 48, 0.34)', 1.8);
+          for (let x = 28; x < w - 18; x += 44) {
+            k.fillStyle = 'rgba(28, 22, 28, 0.72)';
+            k.fillRect(x - 2, 2, 4, h - 4);
+            fill(k, circleD(x, 10, 1.2), '#76636b');
+            fill(k, circleD(x, h - 10, 1.2), '#76636b');
+          }
+        } else {
+          line(k, `M6.5 2V${h - 2}M${w - 6.5} 2V${h - 2}`, 'rgba(255, 126, 48, 0.34)', 1.8);
+          for (let y = 28; y < h - 18; y += 44) {
+            k.fillStyle = 'rgba(28, 22, 28, 0.72)';
+            k.fillRect(2, y - 2, w - 4, 4);
+            fill(k, circleD(10, y, 1.2), '#76636b');
+            fill(k, circleD(w - 10, y, 1.2), '#76636b');
+          }
+        }
+      },
+    });
+
+    if (horiz) {
+      drawPassageRailHoriz(c, w, 2, 'obsidian', theme);
+    } else {
+      drawPassageRailVert(c, 3, h, 'obsidian', theme);
+      drawPassageRailVert(c, w - 3, h, 'obsidian', theme);
+    }
+    return;
+  }
+
+  if (style === 'stone') {
+    // Weathered Carved Stone Arch Bridge with low stone parapets
+    const pal = passageStonePalette(theme);
+    if (horiz) {
+      for (const ax of [-10, w - 2]) {
+        part(c, `M${ax} -5H${ax + 12}V${h + 5}H${ax}Z`, pal.slabDk, {
+          sh: 2.2, hi: 0.6, ink: 1.1,
+          inside: (k) => {
+            for (let y = -4; y < h + 4; y += 10) line(k, `M${ax} ${y}H${ax + 12}`, rgba(pal.mortar, 0.7), 1);
+          },
+        });
+      }
+    } else {
+      for (const ay of [-10, h - 2]) {
+        part(c, `M-5 ${ay}H${w + 5}V${ay + 12}H-5Z`, pal.slabDk, {
+          sh: 2.2, hi: 0.6, ink: 1.1,
+          inside: (k) => {
+            for (let x = -4; x < w + 4; x += 10) line(k, `M${x} ${ay}V${ay + 12}`, rgba(pal.mortar, 0.7), 1);
+          },
+        });
+      }
+    }
+
+    part(c, `M0 0H${w}V${h}H0Z`, pal.slab, {
+      sh: 1.8, hi: 0.7, ink: 1.25,
+      inside: (k) => {
+        const tile = 16;
+        for (let row = 0, y = 0; y < h; y += tile, row++) {
+          const off = (row & 1) ? tile * 0.5 : 0;
+          for (let x = -off; x < w; x += tile) {
+            const t = r();
+            k.fillStyle = t < 0.28 ? pal.slabDk : t > 0.72 ? pal.slabHi : pal.slab;
+            k.fillRect(x + 0.6, y + 0.6, tile - 1.2, tile - 1.2);
+            k.strokeStyle = rgba(pal.mortar, 0.58);
+            k.lineWidth = 0.95;
+            k.strokeRect(x + 0.6, y + 0.6, tile - 1.2, tile - 1.2);
+            k.fillStyle = 'rgba(255, 248, 232, 0.18)';
+            k.fillRect(x + 1.5, y + 1.4, tile - 4, 1.4);
+          }
+        }
+        // Subtle carved keystone band across the center of the arch
+        if (horiz) {
+          k.fillStyle = rgba(pal.slabHi, 0.35);
+          k.fillRect(w * 0.5 - 6, 2, 12, h - 4);
+          line(k, `M${w * 0.5 - 6} 2V${h - 2}M${w * 0.5 + 6} 2V${h - 2}`, rgba(pal.mortar, 0.65), 1.1);
+        } else {
+          k.fillStyle = rgba(pal.slabHi, 0.35);
+          k.fillRect(2, h * 0.5 - 6, w - 4, 12);
+          line(k, `M2 ${h * 0.5 - 6}H${w - 2}M2 ${h * 0.5 + 6}H${w - 2}`, rgba(pal.mortar, 0.65), 1.1);
+        }
+      },
+    });
+
+    if (horiz) {
+      drawPassageRailHoriz(c, w, 2, 'stone', theme);
+    } else {
+      drawPassageRailVert(c, 3, h, 'stone', theme);
+      drawPassageRailVert(c, w - 3, h, 'stone', theme);
+    }
+    return;
+  }
+
+  // Classic warm timber plank bridge (meadow, shoals, gale, crags, river)
+  const planks = ['#a8713f', '#9a6436', '#b57e4a', '#8f5c32'];
+  const abut = passageStonePalette(theme).curb;
+
+  if (horiz) {
+    // Stone abutments on left & right ends
+    for (const ax of [-11, w - 1]) {
+      part(c, `M${ax} -4H${ax + 12}V${h + 4}H${ax}Z`, abut, {
+        sh: 2.4, inside: (k) => {
+          for (let y = -4; y < h + 6; y += 9) line(k, `M${ax} ${y}H${ax + 12}`, dark(abut, 0.45), 0.9);
+        },
+      });
+    }
+    // Timber deck planks
+    const step = 10.2;
+    for (let x = 0; x < w; x += step) {
+      const col = planks[(r() * planks.length) | 0];
+      const pw = Math.min(step - 0.8, w - x);
+      const j = (r() - 0.5) * 2.2;
+      part(c, `M${x} ${1 + j}H${x + pw}V${h - 1 + j}H${x}Z`, col, {
+        sh: 1.3, hi: 0.6, ink: 0.85,
+        inside: (k) => {
+          line(k, `M${x + pw * 0.35} ${h * 0.14}V${h * 0.52}M${x + pw * 0.68} ${h * 0.44}V${h * 0.86}`, dark(col, 0.38), 0.75);
+          fill(k, circleD(x + pw * 0.5, 6, 0.9), '#362218');
+          fill(k, circleD(x + pw * 0.5, h - 6, 0.9), '#362218');
+        },
+      });
+    }
+    drawPassageRailHoriz(c, w, 2, 'timber', theme);
+  } else {
+    // Stone abutments on top & bottom ends
+    for (const ay of [-11, h - 1]) {
+      part(c, `M-4 ${ay}H${w + 4}V${ay + 12}H-4Z`, abut, {
+        sh: 2.4, inside: (k) => {
+          for (let x = -4; x < w + 6; x += 10) line(k, `M${x} ${ay}V${ay + 12}`, dark(abut, 0.45), 0.9);
+        },
+      });
+    }
+    // Horizontal timber planks along vertical bridge
+    const step = 10.2;
+    for (let y = 0; y < h; y += step) {
+      const col = planks[(r() * planks.length) | 0];
+      const ph = Math.min(step - 0.8, h - y);
+      const j = (r() - 0.5) * 2.2;
+      part(c, `M${1 + j} ${y}H${w - 1 + j}V${y + ph}H${1 + j}Z`, col, {
+        sh: 1.3, hi: 0.6, ink: 0.85,
+        inside: (k) => {
+          line(k, `M${w * 0.14} ${y + ph * 0.4}H${w * 0.55}M${w * 0.45} ${y + ph * 0.7}H${w * 0.86}`, dark(col, 0.38), 0.75);
+          fill(k, circleD(6, y + ph * 0.5, 0.9), '#362218');
+          fill(k, circleD(w - 6, y + ph * 0.5, 0.9), '#362218');
+        },
+      });
+    }
+    drawPassageRailVert(c, 2, h, 'timber', theme);
+    drawPassageRailVert(c, w - 2, h, 'timber', theme);
+  }
+}
+
+function paintPassageRamp(c, w, h, horiz, theme) {
+  const pal = passageStonePalette(theme);
+  const r = rng(Math.round(w * 19 + h * 43 + 3));
+  const curb = 7;
+
+  // Carved stone floor base
+  part(c, `M0 0H${w}V${h}H0Z`, pal.slab, {
+    sh: 1.8, hi: 0.6, ink: 1.2,
+    inside: (k) => {
+      const step = 11;
+      if (horiz) {
+        for (let x = step; x < w; x += step) {
+          k.fillStyle = (Math.floor(x / step) & 1) ? rgba(pal.slabHi, 0.32) : rgba(pal.slabDk, 0.2);
+          k.fillRect(x - step, curb, step, h - curb * 2);
+          line(k, `M${x} ${curb}V${h - curb}`, rgba(pal.mortar, 0.65), 1.4);
+          line(k, `M${x + 1.4} ${curb + 1}V${h - curb - 1}`, 'rgba(255, 245, 220, 0.42)', 1);
+          // Occasional carved stone joint across step
+          const j = curb + 8 + r() * Math.max(4, h - curb * 2 - 16);
+          line(k, `M${x - step} ${j}H${x}`, rgba(pal.mortar, 0.38), 0.9);
+        }
+      } else {
+        for (let y = step; y < h; y += step) {
+          k.fillStyle = (Math.floor(y / step) & 1) ? rgba(pal.slabHi, 0.32) : rgba(pal.slabDk, 0.2);
+          k.fillRect(curb, y - step, w - curb * 2, step);
+          line(k, `M${curb} ${y}H${w - curb}`, rgba(pal.mortar, 0.65), 1.4);
+          line(k, `M${curb + 1} ${y + 1.4}H${w - curb - 1}`, 'rgba(255, 245, 220, 0.42)', 1);
+          const j = curb + 8 + r() * Math.max(4, w - curb * 2 - 16);
+          line(k, `M${j} ${y - step}V${y}`, rgba(pal.mortar, 0.38), 0.9);
+        }
+      }
+    },
+  });
+
+  // Guiding stone edge curbs along both sides
+  if (horiz) {
+    for (const cy of [-1, h - curb + 1]) {
+      part(c, `M-2 ${cy}H${w + 2}V${cy + curb}H-2Z`, pal.curb, {
+        sh: 1.8, hi: 0.7, ink: 1.1,
+        inside: (k) => {
+          for (let x = 14; x < w; x += 18) line(k, `M${x} ${cy}V${cy + curb}`, rgba(pal.mortar, 0.6), 1);
+        },
+      });
+    }
+  } else {
+    for (const cx of [-1, w - curb + 1]) {
+      part(c, `M${cx} -2H${cx + curb}V${h + 2}H${cx}Z`, pal.curb, {
+        sh: 1.8, hi: 0.7, ink: 1.1,
+        inside: (k) => {
+          for (let y = 14; y < h; y += 18) line(k, `M${cx} ${y}H${cx + curb}`, rgba(pal.mortar, 0.6), 1);
+        },
+      });
+    }
+  }
+}
+
+function paintPassageCauseway(c, w, h, horiz, theme) {
+  const pal = passageStonePalette(theme);
+  const r = rng(Math.round(w * 29 + h * 13 + 7));
+  const curb = 6.5;
+
+  // Raised paved flagstone deck
+  part(c, `M0 0H${w}V${h}H0Z`, pal.slab, {
+    sh: 2, hi: 0.7, ink: 1.3,
+    inside: (k) => {
+      const tile = 16;
+      for (let row = 0, y = 0; y < h; y += tile, row++) {
+        const off = (row & 1) ? tile * 0.5 : 0;
+        for (let x = -off; x < w; x += tile) {
+          const t = r();
+          k.fillStyle = t < 0.28 ? pal.slabDk : t > 0.7 ? pal.slabHi : pal.slab;
+          k.fillRect(x + 0.6, y + 0.6, tile - 1.2, tile - 1.2);
+          k.strokeStyle = rgba(pal.mortar, 0.5);
+          k.lineWidth = 0.95;
+          k.strokeRect(x + 0.6, y + 0.6, tile - 1.2, tile - 1.2);
+          k.fillStyle = 'rgba(255, 246, 224, 0.22)';
+          k.fillRect(x + 1.5, y + 1.4, tile - 4, 1.4);
+        }
+      }
+    },
+  });
+
+  // Low border parapet blocks flanking the causeway
+  if (horiz) {
+    for (const cy of [-2, h - curb + 2]) {
+      for (let x = 2; x < w - 6; x += 22) {
+        const bw = Math.min(15, w - x - 2);
+        part(c, `M${x} ${cy}H${x + bw}V${cy + curb}H${x}Z`, pal.curb, { sh: 1.5, hi: 0.6, ink: 1 });
+      }
+    }
+  } else {
+    for (const cx of [-2, w - curb + 2]) {
+      for (let y = 2; y < h - 6; y += 22) {
+        const bh = Math.min(15, h - y - 2);
+        part(c, `M${cx} ${y}H${cx + curb}V${y + bh}H${cx}Z`, pal.curb, { sh: 1.5, hi: 0.6, ink: 1 });
+      }
+    }
+  }
+}
+
+function paintPassageArchwayThreshold(c, w, h, horiz, theme) {
+  const pal = passageStonePalette(theme);
+  const r = rng(Math.round(w * 23 + h * 37 + 11));
+
+  part(c, `M0 0H${w}V${h}H0Z`, pal.slab, {
+    sh: 1.6, hi: 0.7, ink: 1.2,
+    inside: (k) => {
+      const tile = 18;
+      for (let row = 0, y = 0; y < h; y += tile, row++) {
+        const off = (row & 1) ? tile * 0.5 : 0;
+        for (let x = -off; x < w; x += tile) {
+          const t = r();
+          k.fillStyle = t < 0.25 ? pal.slabDk : t > 0.72 ? pal.slabHi : pal.slab;
+          k.fillRect(x + 0.6, y + 0.6, tile - 1.2, tile - 1.2);
+          k.strokeStyle = rgba(pal.mortar, 0.52);
+          k.lineWidth = 1;
+          k.strokeRect(x + 0.6, y + 0.6, tile - 1.2, tile - 1.2);
+        }
+      }
+      // Subtle carved threshold guide lines
+      if (horiz) {
+        line(k, `M6 5H${w - 6}M6 ${h - 5}H${w - 6}`, rgba(pal.accent, 0.55), 1.4);
+      } else {
+        line(k, `M5 6V${h - 6}M${w - 5} 6V${h - 6}`, rgba(pal.accent, 0.55), 1.4);
+      }
+    },
+  });
+}
+
+// --- Organic Blended Shoal Sandbars -----------------------------------------------
+function sandbarSideY(t, halfW, sideSign, pinch, amp, seed) {
+  // Smooth hourglass taper (wider at island connections t=0/1, gently pinched in mid-channel)
+  // plus gentle multi-harmonic scalloped coastline waves
+  const waist = Math.sin(t * Math.PI) * pinch;
+  const wave = (Math.sin(t * Math.PI * 3 + seed) * 0.62
+    + Math.sin(t * Math.PI * 5 + seed * 1.7 + sideSign) * 0.38) * amp * Math.sin(t * Math.PI);
+  return sideSign * (halfW - waist + wave);
+}
+
+function buildOrganicShoalPath(w, h, horiz, expandSide, expandEnd, pinch, amp, seed) {
+  const L = horiz ? w : h;
+  const W = horiz ? h : w;
+  const halfW = Math.max(8, W * 0.5 + expandSide);
+  const uMin = -expandEnd;
+  const uMax = L + expandEnd;
+  const span = Math.max(12, uMax - uMin);
+  const capR = Math.min(halfW * 0.78, span * 0.26);
+  const sideStart = uMin + capR * 0.55;
+  const sideEnd = uMax - capR * 0.55;
+  const pts = [];
+  const push = (u, v) => {
+    const cv = W * 0.5 + v;
+    pts.push(horiz ? [u, cv] : [cv, u]);
+  };
+
+  // Top/Left outer coastline side
+  const steps = Math.max(8, Math.round(span / 14));
+  for (let i = 0; i <= steps; i++) {
+    const t = i / steps;
+    const u = sideStart + (sideEnd - sideStart) * t;
+    push(u, sandbarSideY(t, halfW, -1, pinch, amp, seed));
+  }
+  // Smooth rounded organic right/bottom island cap
+  const endU = sideEnd;
+  const capSteps = 6;
+  for (let i = 1; i < capSteps; i++) {
+    const a = -Math.PI * 0.5 + (i / capSteps) * Math.PI;
+    push(endU + Math.cos(a) * (uMax - endU), Math.sin(a) * halfW);
+  }
+  // Bottom/Right outer coastline side
+  for (let i = steps; i >= 0; i--) {
+    const t = i / steps;
+    const u = sideStart + (sideEnd - sideStart) * t;
+    push(u, sandbarSideY(t, halfW, 1, pinch, amp, seed + 2.3));
+  }
+  // Smooth rounded organic left/top island cap
+  const startU = sideStart;
+  for (let i = 1; i < capSteps; i++) {
+    const a = Math.PI * 0.5 + (i / capSteps) * Math.PI;
+    push(startU + Math.cos(a) * (startU - uMin), Math.sin(a) * halfW);
+  }
+
+  // Trace silky smooth closed curve via midpoint quadratic Beziers
+  const p = new Path2D();
+  const n = pts.length;
+  if (!n) return p;
+  const m0x = (pts[n - 1][0] + pts[0][0]) * 0.5;
+  const m0y = (pts[n - 1][1] + pts[0][1]) * 0.5;
+  p.moveTo(m0x, m0y);
+  for (let i = 0; i < n; i++) {
+    const curr = pts[i];
+    const next = pts[(i + 1) % n];
+    p.quadraticCurveTo(curr[0], curr[1], (curr[0] + next[0]) * 0.5, (curr[1] + next[1]) * 0.5);
+  }
+  p.closePath();
+  return p;
+}
+
+function buildShoalSideRipple(w, h, horiz, sideSign, offsetSide, pinch, amp, seed, t0 = 0.1, t1 = 0.9) {
+  const L = horiz ? w : h;
+  const W = horiz ? h : w;
+  const halfW = W * 0.5 + offsetSide;
+  const p = new Path2D();
+  const steps = Math.max(8, Math.round(L / 12));
+  const pts = [];
+  for (let i = 0; i <= steps; i++) {
+    const t = t0 + (t1 - t0) * (i / steps);
+    const u = t * L;
+    const v = W * 0.5 + sandbarSideY(t, halfW, sideSign, pinch, amp, seed + (sideSign > 0 ? 2.3 : 0));
+    pts.push(horiz ? [u, v] : [v, u]);
+  }
+  p.moveTo(pts[0][0], pts[0][1]);
+  for (let i = 1; i < pts.length - 1; i++) {
+    const mx = (pts[i][0] + pts[i + 1][0]) * 0.5;
+    const my = (pts[i][1] + pts[i + 1][1]) * 0.5;
+    p.quadraticCurveTo(pts[i][0], pts[i][1], mx, my);
+  }
+  const last = pts[pts.length - 1];
+  p.lineTo(last[0], last[1]);
+  return p;
+}
+
+function paintPassageSandbar(c, w, h, horiz) {
+  const seed = ((w * 41 + h * 29) % 100) * 0.13 + 0.7;
+  const r = rng(Math.round(w * 41 + h * 29 + 5));
+  const W = horiz ? h : w;
+  const pinch = Math.min(11, W * 0.11);
+  const amp = Math.min(4.6, W * 0.055);
+
+  // 1. Soft semi-transparent turquoise-to-wet-sand outer shoal halo
+  const haloOuter = buildOrganicShoalPath(w, h, horiz, 15, 7, pinch * 0.7, amp * 1.15, seed);
+  c.fillStyle = 'rgba(72, 198, 206, 0.22)';
+  c.fill(haloOuter);
+
+  const haloMid = buildOrganicShoalPath(w, h, horiz, 9, 5, pinch * 0.85, amp * 1.05, seed);
+  c.fillStyle = 'rgba(128, 214, 202, 0.34)';
+  c.fill(haloMid);
+
+  // 2. Wet coastal sand transition shoulder (blends naturally into island beaches)
+  const wet = buildOrganicShoalPath(w, h, horiz, 3, 4, pinch, amp, seed);
+  c.fillStyle = 'rgba(186, 172, 128, 0.72)';
+  c.fill(wet);
+
+  const damp = buildOrganicShoalPath(w, h, horiz, -0.5, 3, pinch * 1.05, amp * 0.9, seed);
+  c.fillStyle = '#cbb884';
+  c.fill(damp);
+
+  // 3. Warm sandy shoal interior + sunlit crown
+  const dry = buildOrganicShoalPath(w, h, horiz, -Math.min(6, W * 0.08), 1, pinch * 1.1, amp * 0.78, seed);
+  c.fillStyle = '#e0cfa0';
+  c.fill(dry);
+
+  c.save();
+  c.clip(dry);
+  const crown = buildOrganicShoalPath(w, h, horiz, -Math.min(13, W * 0.18), -3, pinch * 1.15, amp * 0.65, seed);
+  c.fillStyle = '#ece0b8';
+  c.fill(crown);
+
+  const innerCrown = buildOrganicShoalPath(w, h, horiz, -Math.min(20, W * 0.28), -8, pinch, amp * 0.5, seed);
+  c.fillStyle = 'rgba(246, 238, 208, 0.72)';
+  c.fill(innerCrown);
+
+  // Scattered fine pebbles, delicate shells & gentle sand ripples
+  const count = Math.min(48, Math.max(12, Math.round((w * h) / 360)));
+  for (let i = 0; i < count; i++) {
+    const px = 8 + r() * Math.max(4, w - 16);
+    const py = 8 + r() * Math.max(4, h - 16);
+    const tone = r();
+    if (tone < 0.22) {
+      // Delicate coral/ivory sea shell
+      const shCol = r() < 0.5 ? '#e69d88' : '#f3e1cc';
+      fill(c, circleD(px, py, 1.9, 1.35), shCol);
+      fill(c, circleD(px - 0.5, py - 0.3, 0.7), 'rgba(255,252,244,0.75)');
+    } else if (tone < 0.62) {
+      // Fine warm coastal pebble
+      const pbCol = ['#bda980', '#cbb992', '#9fb0a8'][(r() * 3) | 0];
+      fill(c, circleD(px, py, 1.4 + r() * 1.1, 0.9 + r() * 0.6), pbCol);
+    } else {
+      // Subtle wind/tide sand ripple arc
+      line(c, `M${px - 5.5} ${py}Q${px} ${py - 1.6} ${px + 5.5} ${py}`, 'rgba(255, 250, 232, 0.52)', 1);
+      line(c, `M${px - 4.5} ${py + 1.6}Q${px} ${py + 0.3} ${px + 4.5} ${py + 1.6}`, 'rgba(176, 154, 110, 0.26)', 0.85);
+    }
+  }
+  c.restore();
+
+  // 4. Subtle broken seafoam ripples ONLY along the two water-facing outer sides
+  // (entry/exit island ends remain open & seamlessly blended!)
+  c.save();
+  c.lineCap = 'round';
+  for (const sideSign of [-1, 1]) {
+    const outerWave = buildShoalSideRipple(w, h, horiz, sideSign, 8.5, pinch * 0.88, amp, seed, 0.14, 0.86);
+    c.strokeStyle = 'rgba(220, 250, 255, 0.34)';
+    c.lineWidth = 1.6;
+    c.setLineDash([12, 11, 6, 12]);
+    c.stroke(outerWave);
+
+    const innerWave = buildShoalSideRipple(w, h, horiz, sideSign, 2.8, pinch, amp * 0.95, seed, 0.11, 0.89);
+    c.strokeStyle = 'rgba(246, 254, 255, 0.54)';
+    c.lineWidth = 1.45;
+    c.setLineDash([10, 9, 5, 10]);
+    c.stroke(innerWave);
+  }
+  c.restore();
+}
+
+export function archwayPillarSprite(theme = 'meadow', ppu = 2) {
+  const pal = passageStonePalette(theme);
+  return sprite(`archPillar_${theme}`, [18, 44, 18, 14], ppu, (c) => {
+    // Plinth base
+    part(c, 'M-13 6V0H13V6Q0 9 -13 6Z', pal.slabDk, { sh: 2.2 });
+    // Carved stone shaft
+    part(c, 'M-9 1V-29H9V1Q0 3.5 -9 1Z', pal.slab, {
+      sh: 3.6, hi: 0.9,
+      inside: (k) => {
+        line(k, 'M-9 -10H9M-9 -20H9', rgba(pal.mortar, 0.65), 1.1);
+        line(k, 'M-3 -26V-3M3 -26V-3', rgba(pal.mortar, 0.35), 1);
+      },
+    });
+    // Capital cap with subtle inset crest gem
+    part(c, 'M-12 -28V-35H12V-28Q0 -25.5 -12 -28Z', pal.slabHi, { sh: 1.8, hi: 0.7 });
+    part(c, 'M-8 -35L0 -40L8 -35Z', pal.curb, { sh: 1.1, hi: 0.5 });
+    fill(c, gemD(0, -15, 2.1, 3.2), pal.accent);
+  }, { rim: '#fff3d6', rimA: 0.38 });
+}
+
+/**
+ * Draw a walkable passage (bridge, ramp, causeway, archway, or sandbar) cleanly on top
+ * of obstacles & rivers. Returns an array of Y-sorted upright drawables (e.g. front bridge
+ * railing or archway pillars) for the caller to push into its Y-sorted layer.
+ * Accepts either a `map` object or a `theme` string as the 3rd argument.
+ */
+export function drawPassage(ctx, p, themeOrMap = 'meadow', time = 0, ppu = 2) {
+  if (!p) return [];
+  const theme = (themeOrMap && typeof themeOrMap === 'object') ? (themeOrMap.theme || 'meadow') : (themeOrMap || 'meadow');
+  const element = (themeOrMap && typeof themeOrMap === 'object') ? (themeOrMap.element || '') : '';
+  const kind = p.kind || 'bridge';
+  const style = kind === 'bridge' ? resolveBridgeStyle(theme, element) : 'default';
+  const w = Math.max(8, Math.round(p.w || 64));
+  const h = Math.max(8, Math.round(p.h || 64));
+  const horiz = p.orientation ? p.orientation === 'h' : w >= h;
+  const lifted = [];
+
+  // Grounded drop shadows for elevated passages spanning water/lava/chasm
+  if (kind === 'bridge') {
+    ctx.fillStyle = style === 'aether' ? 'rgba(10, 6, 30, 0.48)' : 'rgba(10, 18, 38, 0.42)';
+    if (horiz) ctx.fillRect(p.x + 8, p.y + h - 3, Math.max(8, w - 16), 15);
+    else ctx.fillRect(p.x + 6, p.y + 8, w + 4, Math.max(8, h - 14));
+  } else if (kind === 'causeway' || kind === 'ramp') {
+    ctx.fillStyle = 'rgba(16, 12, 32, 0.30)';
+    ctx.fillRect(p.x + 4, p.y + 6, w + 2, h + 3);
+  }
+
+  const useCache = w <= 640 && h <= 640;
+  if (useCache) {
+    const padL = kind === 'bridge' ? 18 : kind === 'sandbar' ? 22 : 10;
+    const padT = kind === 'bridge' ? 34 : kind === 'sandbar' ? 22 : 10;
+    const padR = w + (kind === 'bridge' ? 18 : kind === 'sandbar' ? 22 : 10);
+    const padB = h + (kind === 'bridge' ? 18 : kind === 'sandbar' ? 22 : 10);
+    const key = `psg_${kind}_${style}_${theme}_${horiz ? 'h' : 'v'}_${w}x${h}`;
+    const spr = sprite(key, [padL, padT, padR, padB], ppu, (c) => {
+      if (kind === 'bridge') paintPassageBridge(c, w, h, horiz, theme, element);
+      else if (kind === 'ramp') paintPassageRamp(c, w, h, horiz, theme);
+      else if (kind === 'causeway') paintPassageCauseway(c, w, h, horiz, theme);
+      else if (kind === 'archway') paintPassageArchwayThreshold(c, w, h, horiz, theme);
+      else paintPassageSandbar(c, w, h, horiz);
+    }, null);
+    put(ctx, spr, p.x, p.y);
+  } else {
+    ctx.save();
+    ctx.translate(p.x, p.y);
+    if (kind === 'bridge') paintPassageBridge(ctx, w, h, horiz, theme, element);
+    else if (kind === 'ramp') paintPassageRamp(ctx, w, h, horiz, theme);
+    else if (kind === 'causeway') paintPassageCauseway(ctx, w, h, horiz, theme);
+    else if (kind === 'archway') paintPassageArchwayThreshold(ctx, w, h, horiz, theme);
+    else paintPassageSandbar(ctx, w, h, horiz);
+    ctx.restore();
+  }
+
+  // Subtle animated seafoam ripples along outer water-facing sides of sandbar (open at island ends)
+  if (kind === 'sandbar') {
+    const seed = ((w * 41 + h * 29) % 100) * 0.13 + 0.7;
+    const W = horiz ? h : w;
+    const pinch = Math.min(11, W * 0.11);
+    const amp = Math.min(4.6, W * 0.055);
+    const pulse = 0.28 + Math.sin(time * 2.0 + p.x * 0.03) * 0.14;
+    ctx.save();
+    ctx.translate(p.x, p.y);
+    ctx.lineCap = 'round';
+    ctx.strokeStyle = `rgba(238, 253, 255, ${pulse})`;
+    ctx.lineWidth = 1.4;
+    ctx.setLineDash([11, 13, 6, 11]);
+    ctx.lineDashOffset = -time * 6;
+    for (const sideSign of [-1, 1]) {
+      const ripple = buildShoalSideRipple(w, h, horiz, sideSign, 5.2, pinch * 0.94, amp, seed, 0.13, 0.87);
+      ctx.stroke(ripple);
+    }
+    ctx.restore();
+  }
+
+  // Subtle animated crystal / ember corner glow on vertical Aether & Obsidian bridges
+  if (kind === 'bridge' && !horiz && (style === 'aether' || style === 'obsidian')) {
+    const pulse = 0.72 + Math.sin(time * 2.6 + p.x * 0.02) * 0.28;
+    const gCol = style === 'aether' ? '#8ee8ff' : '#ff7b28';
+    const gYOff = style === 'aether' ? -24 : -12;
+    for (const cx of [p.x + 3, p.x + w - 3]) {
+      for (const cy of [p.y + 6 + gYOff, p.y + h - 6 + gYOff]) {
+        glow(ctx, cx, cy, style === 'aether' ? 14 : 15, gCol, 0.22 * pulse);
+      }
+    }
+  }
+
+  // Front bridge railing pushed to Y-sorted layer for 2.5D overlap
+  if (kind === 'bridge' && horiz) {
+    const frontSpr = useCache
+      ? sprite(`psgRail_${style}_${theme}_${w}`, [18, 34, w + 18, 12], ppu, (c) => drawPassageRailHoriz(c, w, 0, style, theme), null)
+      : null;
+    lifted.push({
+      y: p.y + h - 2,
+      draw: () => {
+        if (frontSpr) put(ctx, frontSpr, p.x, p.y + h);
+        else {
+          ctx.save();
+          ctx.translate(p.x, p.y + h);
+          drawPassageRailHoriz(ctx, w, 0, style, theme);
+          ctx.restore();
+        }
+        if (style === 'aether' || style === 'obsidian') {
+          const pulse = 0.72 + Math.sin(time * 2.6 + p.x * 0.02) * 0.28;
+          const gCol = style === 'aether' ? '#8ee8ff' : '#ff7b28';
+          const gYOff = style === 'aether' ? -24 : -12;
+          for (const cx of [p.x + 3, p.x + w - 3]) {
+            glow(ctx, cx, p.y + 2 + gYOff, style === 'aether' ? 14 : 15, gCol, 0.22 * pulse);
+            glow(ctx, cx, p.y + h + gYOff, style === 'aether' ? 14 : 15, gCol, 0.22 * pulse);
+          }
+        }
+      },
+    });
+  }
+
+  // Twin flanking stone pillar caps for archway passages
+  if (kind === 'archway') {
+    const pillar = archwayPillarSprite(theme, ppu);
+    const positions = horiz
+      ? [[p.x + w * 0.5, p.y + 1], [p.x + w * 0.5, p.y + h - 1]]
+      : [[p.x + 1, p.y + h * 0.5], [p.x + w - 1, p.y + h * 0.5]];
+    for (const [px, py] of positions) {
+      lifted.push({
+        y: py + 4,
+        draw: () => {
+          shadow(ctx, px + 3, py + 6, 14, 4.8, 0.32);
+          put(ctx, pillar, px, py);
+        },
+      });
+    }
+  }
+
+  return lifted;
+}
+
+// --- Cleared Camp / Spar Banner Markers (Phase E1) --------------------------------
+export function sparBannerSprite(variant = 'patrol', ppu = 2) {
+  return sprite(`sparBanner_${variant}`, [26, 56, 26, 16], ppu, (c) => {
+    const isBoss = variant === 'boss';
+    const isGuard = variant === 'guardian';
+    const wood = '#755338';
+    const blade = isBoss ? '#cfc6b0' : '#a8b3c2';
+    const hilt = isBoss ? '#b89b5e' : isGuard ? '#9c8bb8' : '#7b8796';
+    const finial = isBoss ? '#c9ad6c' : isGuard ? '#a896c8' : '#8b99ab';
+
+    // Grounded stone base socket
+    part(c, 'M-11 6L-8 0H8L11 6Q0 9 -11 6Z', '#686b75', { sh: 1.6, hi: 0.5, ink: 1 });
+
+    // Wooden banner signpost
+    part(c, 'M-2.4 4V-42H2.4V4Z', wood, {
+      sh: 1.2, hi: 0.4, ink: 1,
+      inside: (k) => line(k, 'M-0.4 3V-40', dark(wood, 0.45), 0.7),
+    });
+    // Small top crossbar
+    part(c, 'M-7 -38H10V-35H-7Z', wood, { sh: 0.8, hi: 0.3, ink: 0.9 });
+
+    // Finial spear/crest tip (distinct silhouette for boss / guardian / patrol)
+    if (isBoss) {
+      part(c, 'M-4.5 -42L-3 -49L0 -45.5L3 -49L4.5 -42Z', finial, { sh: 0.9, hi: 0.5, ink: 0.95 });
+    } else if (isGuard) {
+      part(c, gemD(0, -45.5, 3.6, 5.2), finial, { sh: 0.9, hi: 0.5, ink: 0.95 });
+    } else {
+      part(c, 'M-2.6 -42L0 -47.5L2.6 -42Z', finial, { sh: 0.8, hi: 0.4, ink: 0.9 });
+    }
+
+    // Crossed training swords mounted on the post
+    const drawSword = (dir) => {
+      c.save();
+      c.translate(0, -14);
+      c.rotate(dir * 0.66);
+      // Blade
+      part(c, 'M-1.8 4L-1.4 -13L0 -17L1.4 -13L1.8 4Z', blade, { sh: 0.7, hi: 0.4, ink: 0.9 });
+      // Crossguard & leather grip
+      part(c, 'M-4.4 3.4H4.4V5.6H-4.4Z', hilt, { sh: 0.6, hi: 0.3, ink: 0.8 });
+      part(c, 'M-1.3 5.6H1.3V10.6H-1.3Z', '#4d3528', { sh: 0.5, hi: 0, ink: 0.8 });
+      fill(c, circleD(0, 11, 1.5), hilt);
+      c.restore();
+    };
+    drawSword(-1);
+    drawSword(1);
+    // Center wooden shield boss / rivet tying the crossed blades
+    part(c, circleD(0, -14, 3.2), hilt, { sh: 0.7, hi: 0.4, ink: 0.85 });
+  }, { rim: '#e8e4dc', rimA: 0.28, shade: 0.2 });
+}
+
+/**
+ * Render a quiet, dimmed Cleared Camp / Spar Banner marker at (x, y).
+ * Much calmer than active undefeated squads so players never confuse cleared camps with live threats.
+ */
+export function drawSparBanner(ctx, x, y, variant = 'patrol', time = 0, ppu = 2) {
+  const isBoss = variant === 'boss';
+  const isGuard = variant === 'guardian';
+
+  // 1. Subdued dashed ground camp ring (much quieter than active threat sigil)
+  const rx = isBoss ? 36 : isGuard ? 32 : 28;
+  const ringCol = isBoss
+    ? 'rgba(212, 186, 128, 0.36)'
+    : isGuard
+      ? 'rgba(182, 160, 214, 0.34)'
+      : 'rgba(148, 163, 184, 0.28)';
+  const fillCol = isBoss
+    ? 'rgba(196, 170, 114, 0.08)'
+    : isGuard
+      ? 'rgba(164, 144, 198, 0.07)'
+      : 'rgba(148, 163, 184, 0.06)';
+
+  ctx.save();
+  ctx.translate(x, y + 9);
+  ctx.scale(1, 0.38);
+  ctx.fillStyle = fillCol;
+  ctx.beginPath();
+  ctx.arc(0, 0, rx, 0, TAU);
+  ctx.fill();
+  ctx.setLineDash([7, 6]);
+  ctx.strokeStyle = ringCol;
+  ctx.lineWidth = 2.2;
+  ctx.beginPath();
+  ctx.arc(0, 0, rx, 0, TAU);
+  ctx.stroke();
+  ctx.setLineDash([]);
+  ctx.restore();
+
+  // 2. Grounded shadow & wooden spar signpost + crossed training swords
+  shadow(ctx, x + 2, y + 6, 14, 4.6, 0.24);
+  put(ctx, sparBannerSprite(variant, ppu), x, y);
+
+  // 3. Gently fluttering muted spar pennant
+  const cloth = isBoss ? '#a88d56' : isGuard ? '#706090' : '#5b7692';
+  const clothLight = isBoss ? '#c9b17b' : isGuard ? '#8f7eb0' : '#7a96b3';
+  const trim = isBoss ? '#dfd0a8' : isGuard ? '#cbb88e' : '#b8c8d8';
+  const w1 = Math.sin(time * 2.6 + x * 0.04) * 2.1;
+  const w2 = Math.sin(time * 2.6 + x * 0.04 - 1.3) * 3.4;
+  const px = x + 2;
+  const py = y - 36;
+  const len = isBoss ? 25 : isGuard ? 23 : 20;
+
+  ctx.save();
+  ctx.beginPath();
+  ctx.moveTo(px, py);
+  ctx.quadraticCurveTo(px + len * 0.5, py - 1.2 + w1, px + len, py + 2.2 + w2);
+  if (isBoss) {
+    // Subtle swallowtail cut for cleared Boss spar banner
+    ctx.lineTo(px + len * 0.78, py + 6.8 + w2 * 0.75);
+    ctx.lineTo(px + len, py + 11.2 + w2);
+  } else {
+    ctx.lineTo(px + len * 0.88, py + 6.6 + w2 * 0.85);
+  }
+  ctx.quadraticCurveTo(px + len * 0.45, py + 11.4 + w1, px, py + 11.8);
+  ctx.closePath();
+  ctx.fillStyle = cloth;
+  ctx.fill();
+
+  // Gentle upper highlight band
+  ctx.save();
+  ctx.clip();
+  ctx.fillStyle = clothLight;
+  ctx.fillRect(px, py - 2, len, 5.2);
+  ctx.strokeStyle = trim;
+  ctx.lineWidth = 1.1;
+  ctx.beginPath();
+  ctx.moveTo(px + 2, py + 3.2);
+  ctx.quadraticCurveTo(px + len * 0.45, py + 2.5 + w1 * 0.6, px + len * 0.72, py + 5.5 + w2 * 0.6);
+  ctx.stroke();
+  ctx.restore();
+
+  ctx.strokeStyle = rgba(INK, 0.82);
+  ctx.lineWidth = 1.15;
+  ctx.stroke();
+  ctx.restore();
+}
+

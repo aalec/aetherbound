@@ -4,6 +4,7 @@ import { EQUIPMENT, GEAR_SETS, MATERIALS, TOWN_UPGRADES, TOME_PRICES } from '../
 import { QUESTS, getQuestsForMap } from '../data/quests.js';
 import { SKILLS, TOME_SHOP_IDS } from '../data/skills.js';
 import { MAPS, MAP_BY_ID, getMap } from '../data/world.js';
+import { BATTLE_MODIFIERS } from '../engine/battle.js';
 import { renderCharacterAvatarDataUrl } from '../engine/sprites.js';
 import {
   AI_STANCES,
@@ -25,6 +26,7 @@ import {
   computeGlobalBonuses,
   computeTeamResonance,
   deleteLoadout,
+  dismissLegacyPrompt,
   ensureBounties,
   exportSaveString,
   getActivePartyIds,
@@ -33,6 +35,7 @@ import {
   getEquipmentStats,
   getHighestUnlockedMapIndex,
   getMapExploration,
+  getPartyAvgLevel,
   getQuestProgress,
   getShopCost,
   getTemperCost,
@@ -42,16 +45,17 @@ import {
   missingCostReason,
   performRankUp,
   resetState,
+  resetToFreshStoryState,
   restAtTown,
   saveLoadout,
   saveState,
   sellEquipment,
   sellJunkEquipment,
   temperEquipment,
-  travelToMap,
   xpNeededForLevel,
 } from '../engine/state.js';
 import { sfx } from '../engine/sfx.js';
+import { injectWorldMapStyles, mountWorldMap, renderWorldMapMarkup } from './worldMap.js';
 
 const avatarCache = new Map();
 
@@ -101,6 +105,74 @@ const GEAR_SORTS = [
   { id: 'spd', label: 'SPD' },
 ];
 
+/**
+ * What each enemy mechanic does and which skills answer it, best first. A squad's own name and tip
+ * win over the text here; the skills back up whatever its tip already names.
+ */
+const MECHANICS = {
+  stone_shell: {
+    name: 'Stone Shell',
+    effect: 'Raises a Shell every 2 turns that shrugs off normal hits',
+    counter: 'shatter it with Crag Breaker (4×) or crack it with Wind (1.5×)',
+    skills: ['crag_breaker', 'gale_slash', 'updraft_gust', 'cyclone_rend', 'sky_flurry', 'shatter_nova'],
+  },
+  tide_mend: {
+    name: 'Tide Mend',
+    effect: 'Heals its squad every 2 turns',
+    counter: 'reach the back row and burst the healer first',
+    skills: ['tide_lance', 'tidal_surge', 'cinder_pierce', 'riptide_pull', 'cyclone_rend'],
+  },
+  ember_thorns: {
+    name: 'Ember Thorns',
+    effect: 'Burns melee attackers and resists melee hits',
+    counter: 'stay ranged (+20% damage) and keep heals ready',
+    skills: ['tide_lance', 'aether_pulse', 'tidal_surge', 'flame_sweep'],
+  },
+  gale_tempo: {
+    name: 'Gale Tempo',
+    effect: 'Gains Speed every cycle',
+    counter: 'Taunt, hit the whole row and push its turns back',
+    skills: ['frost_shackle', 'quake_slam', 'updraft_gust', 'sky_flurry', 'bulwark_stance'],
+  },
+  prism_shift: {
+    name: 'Prism Shift',
+    effect: 'Changes element every 2 turns',
+    counter: 'carry several elements and check its color before you swing',
+    skills: ['tide_lance', 'ember_bolt', 'gale_slash', 'quake_slam'],
+  },
+  frost_lock: {
+    name: 'Frost Lock',
+    effect: 'Its hits drain 16% of a hero\'s Turn Gauge',
+    counter: 'any Fire hit or Cleanse shatters the frost for 2 turns and gives +20% Turn Gauge',
+    skills: ['flame_sweep', 'ember_bolt', 'cinder_pierce', 'spring_mend', 'soothing_rain', 'null_barrier'],
+  },
+  mirror_counter: {
+    name: 'Mirror Counter',
+    effect: 'Raises a Mirror every 2 turns that strikes back at single-target hits',
+    counter: 'break it safely with row, all-enemy or Pierce skills, Crag Breaker or a Cleanse',
+    skills: ['flame_sweep', 'tidal_surge', 'quake_slam', 'cinder_pierce', 'crag_breaker', 'spring_mend'],
+  },
+  linked_twins: {
+    name: 'Linked Twins',
+    effect: 'A fallen twin revives at 35% HP after 2 turns while the other still stands',
+    counter: 'wear both down together with row and all-enemy skills, then finish them back to back',
+    skills: ['flame_sweep', 'tidal_surge', 'quake_slam', 'inferno_nova', 'tidal_detonate'],
+  },
+  focus_siphon: {
+    name: 'Focus Siphon',
+    effect: 'Steals 1 Focus each turn and gains +12% ATK per stack, up to 3',
+    counter: 'spend Focus before it acts, and push its turns back',
+    skills: ['frost_shackle', 'updraft_gust', 'quake_slam', 'sky_flurry'],
+  },
+  telegraphed_overdrive: {
+    name: 'Overdrive',
+    effect: 'Charges every 3rd turn, then blasts your whole squad',
+    counter: 'interrupt the charge with a Reaction, Pushback or Crag Breaker',
+    skills: ['frost_shackle', 'quake_slam', 'updraft_gust', 'sky_flurry', 'crag_breaker'],
+  },
+};
+const MAX_COUNTER_SKILLS = 4;
+
 /** Dragging: pointer distance from the list edge that scrolls it, and speed in px per 60Hz frame. */
 const EDGE_ZONE = 56;
 const EDGE_SPEED = { min: 4, max: 12 };
@@ -128,8 +200,6 @@ const ICONS = {
   grip: '<svg class="ui-icon grip-icon" width="12" height="14" viewBox="0 0 12 14" fill="currentColor" aria-hidden="true"><circle cx="3.5" cy="3" r="1.25"/><circle cx="8.5" cy="3" r="1.25"/><circle cx="3.5" cy="7" r="1.25"/><circle cx="8.5" cy="7" r="1.25"/><circle cx="3.5" cy="11" r="1.25"/><circle cx="8.5" cy="11" r="1.25"/></svg>',
   check: svgIcon('<path d="M20 6 9 17l-5-5"/>'),
   map: svgIcon('<path d="M9 4 3 6.5v13.5l6-2.5 6 2.5 6-2.5V4l-6 2.5z"/><path d="M9 4v13.5"/><path d="M15 6.5V20"/>'),
-  anvil: svgIcon('<path d="M7 6h14c0 4-3 6-7 6v3h2v4H7v-4h2v-3C5 12 3 9.5 3 7h4z"/>'),
-  crown: svgIcon('<path d="M3 7l4.5 4L12 5l4.5 6L21 7l-2 12H5z"/>'),
   chest: svgIcon('<rect x="3" y="7" width="18" height="13" rx="2"/><path d="M3 12h18"/><path d="M12 10.5v4"/>'),
   book: svgIcon('<path d="M4 19.5V5a2 2 0 0 1 2-2h14v18H6a2 2 0 0 1-2-1.5zm0 0A2 2 0 0 1 6 17h14"/>'),
   save: svgIcon('<path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M4 20h16"/>'),
@@ -280,6 +350,20 @@ function lootChips(r = {}) {
     ${rewardChips(r)}
   `;
 }
+
+// === BATTLE RULES ===
+
+/** Name, effect and color of a regional battle rule given as an id or a full object, or null. */
+export function battleModifierInfo(mod) {
+  if (!mod) return null;
+  const own = typeof mod === 'string' ? { id: mod } : mod;
+  const known = BATTLE_MODIFIERS[own.id] || {};
+  const name = own.name || known.name;
+  if (!name) return null;
+  return { name, desc: own.desc || known.desc || '', color: own.color || known.color || '#94a3b8' };
+}
+
+const PRACTICE_TAG = '<span class="practice-pill">PRACTICE</span>';
 
 // === GEAR ===
 
@@ -473,7 +557,9 @@ export class ModalManager {
     this.squadTab = 'formation'; // 'formation' | 'build'
     this.townTab = 'quests'; // 'quests' | 'gear' | 'tomes' | 'mats' | 'upgrades' | 'inn'
     this.guideTab = 'guide'; // 'guide' | 'save'
-    this.atlasAct = 1;
+    this.worldUi = {}; // World Map: { actTab, selectedMapId }
+    this.previewPractice = false;
+    this.legacyPrompt = null;
     this.loadoutSlot = 0;
     this.filters = {
       gearView: 'buy', gearRole: 'all', gearSlot: 'all', bagSlot: 'all',
@@ -495,7 +581,7 @@ export class ModalManager {
       this.root.addEventListener('click', (e) => {
         // Letting go of a dragged hero over the backdrop is not a click on it
         if (performance.now() < this._ignoreClickUntil) return;
-        if (e.target === this.root && this.activeModal && this.activeModal !== 'summary') {
+        if (e.target === this.root && this.activeModal && !['summary', 'legacy'].includes(this.activeModal)) {
           sfx.tap();
           this.close();
         }
@@ -564,6 +650,13 @@ export class ModalManager {
     this.onStateChanged();
   }
 
+  /** Escape: closes the window, except where leaving has to go through one of its buttons. */
+  dismiss() {
+    if (this.activeModal === 'legacy') return;
+    if (this.activeModal === 'summary') this._leaveSummary(this.onSummaryContinue);
+    else this.close();
+  }
+
   isOpen() {
     return !!this.activeModal;
   }
@@ -590,7 +683,7 @@ export class ModalManager {
   }
 
   openAtlas(onDismiss = null) {
-    this.atlasAct = getMap(this.getState().currentMapId).act;
+    this.worldUi = {}; // opens on the player's own act and map
     this.activeModal = 'atlas';
     this.onDismissCallback = onDismiss;
     this.render();
@@ -609,18 +702,33 @@ export class ModalManager {
     this.render();
   }
 
-  openEncounterPreview(squadDef, onFight, onDismiss = null) {
+  openEncounterPreview(squadDef, onFight, onDismiss = null, { practice = false } = {}) {
     this.activeModal = 'encounter';
     this.previewSquad = squadDef;
+    this.previewPractice = practice;
     this.onFightCallback = onFight;
     this.onDismissCallback = onDismiss;
     this.render();
   }
 
-  openBattleSummary(summary, onContinue) {
+  /**
+   * `onRematch` runs Spar Again after a win and Try Again after a defeat. `onChangeLoadout` runs
+   * Change Loadout after a defeat, and is expected to lead back to the same fight.
+   */
+  openBattleSummary(summary, onContinue, onRematch = null, onChangeLoadout = null) {
     this.activeModal = 'summary';
     this.battleSummary = summary;
     this.onSummaryContinue = onContinue;
+    this.onRematch = onRematch;
+    this.onChangeLoadout = onChangeLoadout;
+    this.onDismissCallback = null;
+    this.render();
+  }
+
+  /** One-time choice for saves made before the overhaul. It stays up until the player picks. */
+  openLegacyPrompt() {
+    this.legacyPrompt = { code: exportSaveString(this.getState()), copyFailed: false, busy: false };
+    this.activeModal = 'legacy';
     this.onDismissCallback = null;
     this.render();
   }
@@ -643,6 +751,7 @@ export class ModalManager {
     else if (this.activeModal === 'guide') this.renderGuideModal();
     else if (this.activeModal === 'encounter') this.renderEncounterModal();
     else if (this.activeModal === 'summary') this.renderSummaryModal();
+    else if (this.activeModal === 'legacy') this.renderLegacyModal();
   }
 
   /**
@@ -716,52 +825,41 @@ export class ModalManager {
     `;
   }
 
-  // === WORLD ATLAS ===
+  // === WORLD MAP ===
 
   renderAtlasModal() {
     const state = this.getState();
     const open = MAPS.filter(m => isMapUnlocked(state, m.id)).length;
-    const acts = [1, 2].map(act => {
-      const maps = MAPS.filter(m => m.act === act);
-      return { id: act, icon: ICONS.map, label: `Act ${act === 1 ? 'I' : 'II'} · Maps ${maps[0].index}–${maps[maps.length - 1].index}` };
-    });
+    injectWorldMapStyles();
 
     this.mount(`
-      <div class="modal-card wide tall" role="dialog" aria-modal="true" aria-label="World Atlas">
+      <div class="modal-card modal-worldmap" role="dialog" aria-modal="true" aria-label="World Map">
         <div class="modal-head">
           <div class="modal-title">
-            <h2><span>World Atlas</span></h2>
+            <h2><span>World Map</span></h2>
             <div class="modal-sub">${open} of ${MAPS.length} maps open · Story quests open the next</div>
           </div>
           ${CLOSE_BUTTON}
         </div>
-        ${this.tabBar(acts, this.atlasAct, 'atlas-act')}
-        <div class="modal-body" data-scroll="atlas-${this.atlasAct}">
-          <div class="atlas-grid">
-            ${MAPS.filter(m => m.act === this.atlasAct).map(m => this.atlasCard(state, m)).join('')}
-          </div>
-        </div>
+        <div class="modal-body wm-body" data-scroll="worldmap">${renderWorldMapMarkup(state, this.worldUi)}</div>
       </div>
     `);
 
-    this.on('[data-atlas-act]', (el) => {
-      sfx.tap();
-      this.atlasAct = Number(el.dataset.atlasAct);
-      this.render();
-    });
-
-    this.on('[data-claim-map]', (el) => this._claimExploration(state, el.dataset.claimMap));
-
-    this.on('[data-travel]', (el) => {
-      const res = travelToMap(state, el.dataset.travel);
-      if (!res.ok) {
-        this.toast(res.reason || 'That map is not open yet', '#f59e0b');
-        return;
-      }
-      sfx.tap();
-      this.onDismissCallback = null;
-      this.callbacks?.onTravelMap?.(el.dataset.travel);
-      if (this.activeModal === 'atlas') this.close();
+    mountWorldMap(this.root.querySelector('.wm-body'), state, this.worldUi, {
+      onTravel: (mapId) => {
+        sfx.tap();
+        // The game travels, closes this window and shows the toast
+        this.callbacks?.onTravelMap?.(mapId);
+      },
+      onClaimExploration: (mapId) => this._claimExploration(state, mapId),
+      onSelectMap: (mapId) => {
+        sfx.tap();
+        this.worldUi.selectedMapId = mapId;
+      },
+      onSwitchAct: (actNum) => {
+        sfx.tap();
+        this.worldUi.actTab = actNum;
+      },
     });
   }
 
@@ -774,75 +872,6 @@ export class ModalManager {
     sfx.rankUp();
     this.toast(`${getMap(mapId).name} exploration bonus claimed`, '#f59e0b');
     this._changed();
-  }
-
-  atlasCard(state, map) {
-    const unlocked = isMapUnlocked(state, map.id);
-    const here = state.currentMapId === map.id;
-    const quests = getQuestsForMap(map.id);
-    const count = (kind) => {
-      const list = quests.filter(q => q.kind === kind);
-      return { done: list.filter(q => state.completedQuests[q.id]).length, total: list.length };
-    };
-    const story = count('story');
-    const optional = count('optional');
-    const explored = getMapExploration(state, map.id);
-    const exploredPct = barPct(explored.found, explored.total);
-
-    const reward = map.unlockReward;
-    const hero = CHAR_BY_ID[reward?.charId];
-    const earned = isMapStoryComplete(state, map.id);
-    const rewardText = hero ? `${hero.name}, ${ROLE_LABEL[hero.role]}` : reward?.system === 'resonance_forge' ? 'Resonance Forge' : 'Convergence Crown';
-    const rewardIcon = hero
-      ? renderAvatar(hero, 1, 36)
-      : `<span class="avatar-thumb system-thumb">${reward?.system === 'resonance_forge' ? ICONS.anvil : ICONS.crown}</span>`;
-
-    let action = `<button class="btn-primary btn-sm" data-travel="${map.id}" aria-label="Travel to ${map.name}">Travel</button>`;
-    if (here) action = '<span class="here-tag">You are here</span>';
-    else if (!unlocked) action = `<span class="lock-note">${ICONS.lock}<span>Locked</span></span>`;
-
-    return `
-      <div class="atlas-card ${here ? 'is-here' : ''} ${unlocked ? '' : 'is-locked'}">
-        <div class="atlas-head">
-          <span class="atlas-num">${map.index}</span>
-          <div class="atlas-id">
-            <div class="atlas-name"><strong>${map.name}</strong>${elBadge(map.element)}</div>
-            <div class="atlas-meta">Tier ${map.recTier} · Lv.${map.recLevel} · ${map.targetMins}</div>
-          </div>
-          <div class="atlas-action">${action}</div>
-        </div>
-        <div class="atlas-unlock" title="${reward?.label || ''}">
-          ${rewardIcon}
-          <div>
-            <span class="xs muted">${earned ? 'Unlocked' : 'Story reward'}</span>
-            <strong>${rewardText}</strong>
-          </div>
-          ${unlocked && explored.complete && !explored.claimed
-            ? `<button class="btn-gold btn-sm" data-claim-map="${map.id}" aria-label="Claim the 100% exploration bonus for ${map.name}">Claim 100% Bonus</button>`
-            : earned ? `<span class="done-mark">${ICONS.check}</span>` : ''}
-        </div>
-        ${unlocked ? `
-          <div class="atlas-stats">
-            <span class="${story.done === story.total ? 'is-done' : ''}">${story.done}/${story.total} Story</span>
-            <span class="${optional.done === optional.total ? 'is-done' : ''}">${optional.done}/${optional.total} Optional</span>
-            <span class="${explored.complete ? 'is-done' : ''}">${exploredPct}% explored</span>
-          </div>
-          ${progBar(explored.found, explored.total, explored.complete ? 'is-full' : '')}
-        ` : `<div class="atlas-lock">${this.atlasLockReason(state, map)}</div>`}
-      </div>
-    `;
-  }
-
-  /** Names the Story quests still standing between the player and this map. */
-  atlasLockReason(state, map) {
-    const prev = MAPS.find(m => m.unlocksNext === map.id);
-    if (!prev) return 'Not open yet';
-    const where = `Map ${prev.index} (${prev.name})`;
-    if (!isMapUnlocked(state, prev.id)) return `Finish ${where} first`;
-    const left = getQuestsForMap(prev.id).filter(q => q.kind === 'story' && !state.completedQuests[q.id]);
-    const ready = left.filter(q => getQuestProgress(state, q).ready);
-    if (left.length && ready.length === left.length) return `Claim your Story rewards from ${where} in Town`;
-    return `Finish Story on ${where}: ${listNames(left.map(q => q.title))}`;
   }
 
   // === SQUAD (TEAM SETUP + HERO BUILD) ===
@@ -2022,7 +2051,7 @@ export class ModalManager {
         <span class="section-note">${storyNote}</span>
         ${allReady.length
           ? `<button class="btn-gold btn-sm" id="btnClaimAll">Claim All (${allReady.length})</button>`
-          : `<button class="btn-ghost btn-sm" id="btnOpenAtlas">${ICONS.map}Atlas</button>`}
+          : `<button class="btn-ghost btn-sm" id="btnOpenAtlas">${ICONS.map}World Map</button>`}
       </div>
       ${otherReady.length ? `
         <div class="other-ready-box">
@@ -2060,6 +2089,7 @@ export class ModalManager {
         <span>Bounty Board</span>
         <span class="section-note">Repeatable contracts, refilled as you claim</span>
       </div>
+      <p class="bounty-note">Bounties progress on full (rested) battles — Practice spars award XP, Silver &amp; materials.</p>
       <div class="bounty-grid">${ensureBounties(state).map((b, i) => this.bountyCard(b, i)).join('')}</div>
 
       ${others.length ? `
@@ -2365,7 +2395,7 @@ export class ModalManager {
         .filter(Boolean);
       const parts = [claimed.length === 1 ? `${claimed[0].quest.title} complete` : `${claimed.length} quests complete`];
       if (joined.length) parts.push(`${listNames(joined)} joined`);
-      if (opened.length) parts.push(`${listNames(opened)} opened on the Atlas`);
+      if (opened.length) parts.push(`${listNames(opened)} opened on the World Map`);
       this.toast(parts.join('. '), '#f59e0b');
       this._changed();
     };
@@ -2486,9 +2516,10 @@ export class ModalManager {
     const caps = [1, 2, 3, 4, 5].map(getTierLevelCap).join(' / ');
     const entries = [
       ['Moving', 'Tap the map or use <kbd>WASD</kbd>. Walk over Silver caches, material nodes, and open chests to collect them. Each one is a one-time find.'],
-      ['World Atlas', 'Finish both Story quests on a map to open the next. Travel is free, and older maps stay open for farming.'],
+      ['World Map', 'Finish both Story quests on a map to open the next. Travel is free, and older maps stay open for farming.'],
       ['Silver', 'Comes from every battle, ground caches, and selling gear. Patrols pay about 20% more on each new map, so farm the newest one you can clear safely.'],
       ['Gold', 'Comes from quests, bounties, Guardians, and bosses. For a steady loop, rest in Town, then rematch the boss and Guardian on your newest map with bounties active.'],
+      ['Practice', 'A beaten squad leaves a cleared camp. Tap it, or press <kbd>E</kbd> beside it, to spar again without resting. Spars pay about 50% XP, 40% Silver, some materials, and no Gold, and do not count for bounties. Resting in Town brings back the full fights.'],
       ['Tiers', `Level caps are ${caps}. At the cap a hero stops earning XP and can Ascend: back to Lv.1 of the next Tier, a higher cap, and a permanent Global Bonus. They start a little weaker and pass their old peak within 8 to 14 levels.`],
       ['Chest Guardians', 'Each map has a Guardian protecting its best chest. Every one has a mechanic, and the preview screen tells you what counters it.'],
       ['Loadouts', 'Save up to five teams with their skills, gear, and stances in Team Setup. Useful sets are one for farming, one for bosses, and one for leveling the bench.'],
@@ -2499,7 +2530,7 @@ export class ModalManager {
       ['Elements', 'Water beats Fire, Fire beats Wind, Wind beats Earth, Earth beats Water. Weakness hits deal 1.5× and resisted hits 0.75×. Aether is neutral. Prism deals and takes 1.5×. A skill matching its hero\'s element is 15% stronger.'],
       ['Reactions', 'Elemental hits can prime a target. Hit a primed target with a different element to set off a reaction.'],
       ['Bosses', 'Interrupt a charging boss with its weakness or a reaction. Prism bosses need a reaction.'],
-      ['Shortcuts', '<kbd>P</kbd> Squad, <kbd>T</kbd> Town, <kbd>M</kbd> Atlas, <kbd>G</kbd> Global bonuses, <kbd>A</kbd> Auto-Battle, <kbd>S</kbd> Speed, <kbd>Esc</kbd> Close'],
+      ['Shortcuts', '<kbd>P</kbd> Squad, <kbd>T</kbd> Town, <kbd>M</kbd> World Map, <kbd>G</kbd> Global bonuses, <kbd>A</kbd> Auto-Battle, <kbd>S</kbd> Speed, <kbd>Esc</kbd> Close'],
     ];
     return `<dl class="guide-list">${entries.map(([term, text]) => `<dt>${term}</dt><dd>${text}</dd>`).join('')}</dl>`;
   }
@@ -2538,28 +2569,32 @@ export class ModalManager {
     this.toast(message, '#4ade80');
   }
 
+  /** Resolves to true only once the text really is on the clipboard. */
+  async _copyText(text) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch {
+      // No clipboard API over plain http (a phone on the local network), so copy a selection instead
+      const field = document.createElement('textarea');
+      field.value = text;
+      field.readOnly = true;
+      field.className = 'copy-source';
+      this.root.appendChild(field);
+      field.select();
+      field.setSelectionRange(0, text.length);
+      const copied = document.execCommand('copy');
+      field.remove();
+      return copied;
+    }
+  }
+
   wireSaveData() {
     const input = this.root.querySelector('#saveCodeInput');
 
     this.on('#btnCopySave', async () => {
       const code = exportSaveString(this.getState());
-      let copied = false;
-      try {
-        await navigator.clipboard.writeText(code);
-        copied = true;
-      } catch {
-        // No clipboard API over plain http (a phone on the local network), so copy a selection instead
-        const field = document.createElement('textarea');
-        field.value = code;
-        field.readOnly = true;
-        field.className = 'copy-source';
-        this.root.appendChild(field);
-        field.select();
-        field.setSelectionRange(0, code.length);
-        copied = document.execCommand('copy');
-        field.remove();
-      }
-      if (copied) {
+      if (await this._copyText(code)) {
         sfx.pickup();
         this.toast('Save code copied', '#4ade80');
       } else if (input) {
@@ -2590,6 +2625,80 @@ export class ModalManager {
     });
   }
 
+  // === LEGACY SAVE PROMPT ===
+
+  renderLegacyModal() {
+    const { code, copyFailed } = this.legacyPrompt;
+    this.mount(`
+      <div class="modal-card legacy-card" role="dialog" aria-modal="true" aria-label="Aetherbound has been overhauled">
+        <div class="modal-head">
+          <div class="modal-title">
+            <h2><span>Welcome back</span></h2>
+            <div class="modal-sub">Choose how to continue. You will only be asked once.</div>
+          </div>
+        </div>
+        <div class="modal-body" data-scroll="legacy">
+          <p>Aetherbound has been overhauled with illustrated world regions, sculpted labyrinth maps, denser encounters, and new tactical mechanics. Starting a fresh Story Mode gives you the intended experience — your current save backup code will be copied automatically.</p>
+          ${copyFailed ? `
+            <p class="legacy-warn" role="alert">Your browser blocked the copy, so nothing has been changed yet. Copy the code below yourself, then start fresh.</p>
+          ` : ''}
+          <details class="legacy-backup" ${copyFailed ? 'open' : ''}>
+            <summary>Backup code for your current save</summary>
+            <textarea id="legacyCode" rows="3" readonly spellcheck="false" aria-label="Backup code"></textarea>
+            <div class="legacy-backup-foot">
+              <button class="btn-ghost btn-sm" id="btnLegacyCopy">Copy Backup</button>
+              <span class="xs muted">Load it any time from ? → Save Data</span>
+            </div>
+          </details>
+        </div>
+        <div class="legacy-actions">
+          <button class="btn-primary" id="btnLegacyFresh">${copyFailed ? 'I Saved My Code — Start Fresh' : 'Start Fresh Story Mode (Recommended)'}</button>
+          <button class="btn-ghost" id="btnLegacyKeep">Keep Existing Roster</button>
+        </div>
+      </div>
+    `);
+
+    const field = this.root.querySelector('#legacyCode');
+    field.value = code;
+    field.onclick = () => field.select();
+
+    this.on('#btnLegacyCopy', async () => {
+      if (await this._copyText(code)) {
+        sfx.pickup();
+        this.toast('Backup code copied', '#4ade80');
+      } else {
+        field.select();
+        this.toast('Copy was blocked. The code is selected, so copy it by hand.', '#f59e0b');
+      }
+    });
+
+    this.on('#btnLegacyFresh', async () => {
+      const prompt = this.legacyPrompt;
+      if (prompt.busy) return;
+      prompt.busy = true;
+      sfx.tap();
+      const copied = copyFailed || await this._copyText(code);
+      prompt.busy = false;
+      if (!copied) {
+        // Never wipe a roster whose backup did not reach the clipboard without saying so
+        prompt.copyFailed = true;
+        this.render();
+        return;
+      }
+      this._replaceState(
+        resetToFreshStoryState(),
+        copyFailed ? 'Starting Fresh Story Mode.' : 'Backup copied! Starting Fresh Story Mode.'
+      );
+    });
+
+    this.on('#btnLegacyKeep', () => {
+      sfx.tap();
+      dismissLegacyPrompt(this.getState());
+      this.close();
+      this.toast('Keeping your existing roster', '#4ade80');
+    });
+  }
+
   // === ENCOUNTER ===
 
   encounterHint(units) {
@@ -2608,13 +2717,18 @@ export class ModalManager {
 
   /** The gimmick a Guardian or Boss brings, and what to change before fighting it. */
   mechanicCard(state, sq) {
-    if (!sq.mechanicName && !sq.mechanicTip) return '';
-    const [effect, counter] = (sq.mechanicTip || '').split(' — ');
+    const known = MECHANICS[sq.mechanic];
+    if (!known && !sq.mechanicName && !sq.mechanicTip) return '';
+    const [tipEffect, tipCounter] = (sq.mechanicTip || '').split(' — ');
+    const effect = tipEffect || known?.effect || '';
+    const counter = tipCounter || known?.counter || '';
     const chest = sq.guardsChest && getMap(state.currentMapId).chests.find(c => c.id === sq.guardsChest);
     const activeIds = getActivePartyIds(state);
     const mentioned = findMentionedSkills(sq.mechanicTip);
+    const backups = (known?.skills || []).map(id => SKILLS[id]).filter(sk => sk && !mentioned.includes(sk));
     const counterActions = [];
-    for (const sk of mentioned) {
+    for (const sk of [...mentioned, ...backups]) {
+      if (counterActions.length >= MAX_COUNTER_SKILLS) break;
       const equippedBy = activeIds.find(id => (state.roster[id]?.equippedSkills || []).includes(sk.id));
       if (equippedBy) {
         counterActions.push(`<span class="counter-pill is-equipped">✓ ${esc(sk.name)} equipped</span>`);
@@ -2630,13 +2744,33 @@ export class ModalManager {
     return `
       <div class="mechanic-card">
         <div class="mechanic-head">
-          <span class="mechanic-badge">${sq.mechanicName || 'Special mechanic'}</span>
+          <span class="mechanic-badge">${sq.mechanicName || known?.name || 'Special mechanic'}</span>
           <span>${effect}</span>
         </div>
         ${counter ? `<p><strong>Counter</strong> ${counter.charAt(0).toUpperCase()}${counter.slice(1)}</p>` : ''}
         ${chest ? `<p><strong>Guards</strong> ${chest.label}${state.openedChests?.[chest.id] ? ' (opened)' : ''}</p>` : ''}
         ${counterActions.length ? `<div class="mechanic-actions">${counterActions.join('')}</div>` : ''}
       </div>
+    `;
+  }
+
+  /** The regional rule both sides fight under here, if any. */
+  modifierLine(state, sq) {
+    const mod = battleModifierInfo(sq.battleModifier || getMap(state.currentMapId).battleModifier);
+    if (!mod) return '';
+    return `
+      <div class="mod-line" style="--mod:${mod.color}">
+        <span class="mod-pill"><span>${mod.name}</span></span>
+        <span>${mod.desc}</span>
+      </div>
+    `;
+  }
+
+  /** What a spar pays. Mirrors the practice branch of BattleEngine.finishBattle(). */
+  practicePayout(sq) {
+    return `
+      <p class="practice-note">~50% XP · 40% Silver · ~45% Material chance · 0 Gold <span class="muted">(Full battles &amp; Bounties reset on Town Rest)</span></p>
+      <div class="reward-row enc-rewards">${rewardChips({ silver: Math.max(1, Math.round((sq.silver || 0) * 0.4)) }, {})}</div>
     `;
   }
 
@@ -2658,7 +2792,7 @@ export class ModalManager {
       return;
     }
 
-    const isSupportSkill = sk.target === 'ally' || sk.target === 'all_allies' || sk.target === 'self';
+    const isSupportSkill = sk.targetType === 'self' || sk.targetType.startsWith('ally');
     const scoreHero = (id) => {
       const ch = CHAR_BY_ID[id];
       const inst = state.roster[id];
@@ -2666,8 +2800,8 @@ export class ModalManager {
       if (ch?.element === sk.element) score += 30;
       if ((inst.learnedSkills || []).includes(skillId)) score += 25;
       if ((inst.equippedSkills || []).filter(Boolean).length < 4) score += 15;
-      if (isSupportSkill && ch?.role === 'support') score += 10;
-      if (!isSupportSkill && ch?.role === 'dps') score += 10;
+      if (isSupportSkill && ['support', 'healer'].includes(ch?.role)) score += 10;
+      if (!isSupportSkill && ch?.role === 'carry') score += 10;
       return score;
     };
 
@@ -2728,7 +2862,8 @@ export class ModalManager {
   renderEncounterModal() {
     const state = this.getState();
     const sq = this.previewSquad;
-    const tag = sq.isBoss ? 'Map Boss' : sq.isGuardian ? 'Chest Guardian' : sq.isElite ? 'Elite' : '';
+    const practice = this.previewPractice;
+    const tag = sq.isBoss ? 'Map Boss' : sq.isGuardian ? 'Chest Guardian' : sq.isGatekeeper ? 'Gatekeeper' : sq.isElite ? 'Elite' : '';
     const saved = (state.loadouts || []).map((slot, i) => ({ slot, i })).filter(({ slot }) => slot);
     const activeIds = getActivePartyIds(state);
     const hasUnfilledGear = activeIds.some(id => {
@@ -2764,13 +2899,14 @@ export class ModalManager {
       <div class="modal-card mid" role="dialog" aria-modal="true" aria-label="${sq.name}">
         <div class="modal-head">
           <div class="modal-title">
-            <h2><span>${sq.name}</span>${tag ? `<span class="boss-tag">${tag}</span>` : ''}</h2>
-            <div class="modal-sub">Tier ${sq.tier}, Lv.${sq.level}</div>
+            <h2><span>${sq.name}</span>${tag ? `<span class="boss-tag">${tag}</span>` : ''}${practice ? '<span class="practice-pill">PRACTICE / SPAR</span>' : ''}</h2>
+            <div class="modal-sub">Tier ${sq.tier}, Lv.${sq.level}${practice ? ' · Cleared camp' : ''}</div>
           </div>
           ${CLOSE_BUTTON}
         </div>
         <div class="modal-body" data-scroll="encounter">
           ${this.mechanicCard(state, sq)}
+          ${this.modifierLine(state, sq)}
           <div class="enc-hint">${this.encounterHint(sq.units)}</div>
           <div class="enc-rows">
             ${row('Front', sq.units.filter(u => u.row === 'front'))}
@@ -2804,12 +2940,14 @@ export class ModalManager {
             </div>
           ` : ''}
           <div class="section-lbl">Rewards</div>
-          ${this.goldPayout(state, sq)}
-          <div class="reward-row enc-rewards">${rewardChips({ silver: sq.silver }, sq.mats)}</div>
+          ${practice ? this.practicePayout(sq) : `
+            ${this.goldPayout(state, sq)}
+            <div class="reward-row enc-rewards">${rewardChips({ silver: sq.silver }, sq.mats)}</div>
+          `}
         </div>
         <div class="modal-foot">
           <button class="btn-ghost" id="btnSwapSquad">Loadouts &amp; Team</button>
-          <button class="btn-primary" id="btnStartBattle">Fight</button>
+          <button class="btn-primary" id="btnStartBattle">${practice ? 'Start Practice Spar' : 'Fight'}</button>
         </div>
       </div>
     `);
@@ -2826,7 +2964,7 @@ export class ModalManager {
       sfx.tap();
       // Closing the squad window returns here, ready to fight
       const { onFightCallback, onDismissCallback } = this;
-      this.openSquad(null, () => this.openEncounterPreview(sq, onFightCallback, onDismissCallback));
+      this.openSquad(null, () => this.openEncounterPreview(sq, onFightCallback, onDismissCallback, { practice }));
     });
     this.on('#btnStartBattle', () => {
       sfx.tap();
@@ -2839,20 +2977,107 @@ export class ModalManager {
 
   // === BATTLE SUMMARY ===
 
+  /** Where to get a counter skill, nearest first: the active squad, then the bench, then somewhere new. */
+  counterSkillAdvice(state, activeIds, counters) {
+    const strong = (sid) => `<strong>${SKILLS[sid].name}</strong>`;
+    const knows = (id, sid) => getAvailableSkillsForChar(state, id).some(sk => sk.id === sid);
+
+    const known = counters.find(sid => activeIds.some(id => knows(id, sid)));
+    if (known) return `You already know ${strong(known)} — equip it via Change Loadout!`;
+
+    const bench = CHARACTERS.filter(c => state.roster[c.id]?.unlocked && !activeIds.includes(c.id));
+    for (const sid of counters) {
+      const hero = bench.find(c => knows(c.id, sid));
+      if (hero) return `<strong>${hero.name}</strong> already knows ${strong(sid)} — swap them in via Change Loadout!`;
+    }
+
+    const names = counters.slice(0, 3).map(strong);
+    return `No counter-skill equipped yet. Look for ${names.length > 1 ? `${names.slice(0, -1).join(', ')} or ${names.at(-1)}` : names[0]}.`;
+  }
+
+  /** One thing worth changing before a rematch: the enemy gimmick, then unspent power, then the matchup. */
+  defeatAdvice(state, sq) {
+    const activeIds = getActivePartyIds(state);
+    const known = MECHANICS[sq.mechanic];
+    if (known || sq.mechanicTip) {
+      const counters = [...new Set([...findMentionedSkills(sq.mechanicTip).map(sk => sk.id), ...(known?.skills || [])])];
+      const hasCounter = activeIds.some(id => (state.roster[id].equippedSkills || []).some(sid => counters.includes(sid)));
+      return {
+        badge: sq.mechanicName || known.name,
+        text: sq.mechanicTip || `${known.effect} — ${known.counter}`,
+        note: counters.length && !hasCounter ? this.counterSkillAdvice(state, activeIds, counters) : '',
+      };
+    }
+
+    if ((state.silver || 0) >= 400) {
+      const upgrade = TOWN_UPGRADES.find(u => !state.townUpgrades.includes(u.id)
+        && (!u.requires || state.townUpgrades.includes(u.requires))
+        && canAfford(state, u.cost));
+      const emptySlots = activeIds.reduce((n, id) => n + GEAR_SLOTS.filter(s => !state.roster[id].equip?.[s.id]).length, 0);
+      const fixes = [
+        upgrade ? `build <strong>${upgrade.name}</strong> under Upgrades` : '',
+        emptySlots ? `fill ${plural(emptySlots, 'empty gear slot')} under Gear` : '',
+      ].filter(Boolean);
+      if (fixes.length) {
+        return {
+          badge: 'Unspent Silver',
+          text: `You have ${num(state.silver)} Silver. In Town, ${fixes.join(' and ')}.`,
+          note: 'Then move your sturdiest heroes to the Front row and keep healers in the Back.',
+        };
+      }
+    }
+
+    const avgLevel = getPartyAvgLevel(state);
+    const avgTier = activeIds.reduce((n, id) => n + state.roster[id].tier, 0) / Math.max(1, activeIds.length);
+    const outTiered = avgTier < (sq.tier || 1) - 0.5;
+    const best = bestElementsAgainst(sq.units);
+    const matchup = best.length
+      ? `This squad is weak to ${listNames(best.map(el => `<strong>${ELEMENTS[el].name}</strong>`))} skills (1.5× damage).`
+      : 'This squad has no elemental weakness, so lean on Reactions and Shields.';
+    if (outTiered || (avgTier < (sq.tier || 1) + 0.5 && avgLevel < sq.level)) {
+      return {
+        badge: outTiered ? 'Out-tiered' : 'Under-leveled',
+        text: `Tier ${sq.tier} Lv.${sq.level} foes against your average Lv.${avgLevel}. Spar at cleared camps for XP${outTiered ? ' and Ascend a hero' : ''} first.`,
+        note: matchup,
+      };
+    }
+    return {
+      badge: 'Matchup',
+      text: matchup,
+      note: 'Keep tanks in the Front row to draw hits, and healers and carries in the Back.',
+    };
+  }
+
+  adviceCard(state, sq) {
+    const { badge, text, note } = this.defeatAdvice(state, sq);
+    return `
+      <div class="mechanic-card advice-card">
+        <div class="section-lbl">Tactical Advice</div>
+        <div class="mechanic-head">
+          <span class="mechanic-badge">${badge}</span>
+          <span>${text}</span>
+        </div>
+        ${note ? `<p>${note}</p>` : ''}
+      </div>
+    `;
+  }
+
   renderSummaryModal() {
     const state = this.getState();
     const s = this.battleSummary;
     const town = getMap(state.currentMapId).town.name;
+    const title = !s.won ? 'Defeat' : s.practice ? 'Practice Spar Complete' : 'Victory';
+    const canRematch = !!this.onRematch;
     const readyId = s.xpReports.find(r => canRankUp(state, r.charId).ok)?.charId;
     const statChip = (icon, label, val) =>
       `<span class="${val > 0 ? '' : 'zero'}" title="${label}">${icon}<span class="word">${label}</span> ${num(val)}</span>`;
 
     this.mount(`
-      <div class="modal-card mid" role="dialog" aria-modal="true" aria-label="${s.won ? 'Victory' : 'Defeat'}">
+      <div class="modal-card mid" role="dialog" aria-modal="true" aria-label="${title}">
         <div class="modal-head">
           <div class="modal-title">
-            <h2><span class="${s.won ? 'won-text' : 'lost-text'}">${s.won ? 'Victory' : 'Defeat'}</span></h2>
-            <div class="modal-sub">${s.won ? s.squadName : `Back in ${town}, fully healed`}</div>
+            <h2><span class="${s.won ? 'won-text' : 'lost-text'}">${title}</span>${s.practice ? PRACTICE_TAG : ''}</h2>
+            <div class="modal-sub${s.won ? '' : ' is-wrap'}">${s.won ? s.squadName : `Retry here, adjust your squad, or return to ${town} with pre-battle HP`}</div>
           </div>
         </div>
         <div class="modal-body" data-scroll="summary">
@@ -2862,8 +3087,10 @@ export class ModalManager {
               ${s.goldEarned > 0 ? `<span class="reward">${currencyChip('gold', s.goldEarned, { full: true })}${s.isFirstClear ? '<span class="first-tag">First Clear!</span>' : ''}</span>` : ''}
               ${rewardChips({}, s.matsEarned)}
             </div>
-          ` : ''}
+          ` : this.adviceCard(state, s.squadDef)}
+          ${s.practice ? '<p class="practice-note">Reduced rewards (~50% XP, 40% Silver, 0 Gold). Rest at Town for full respawns &amp; Boss/Guardian Gold.</p>' : ''}
           ${s.newlyReadyQuests?.length ? `<p class="quest-ready">Ready to claim in Town: ${listNames(s.newlyReadyQuests.map(q => `<strong>${q.title}</strong>`))}</p>` : ''}
+          ${!s.won && s.repeatDefeat ? '<p class="repeat-note">Repeat defeat against this squad pays 0 XP — adjust your loadout or spar at cleared camps to grow stronger.</p>' : ''}
           <div class="row-list">
             ${s.xpReports.map(r => {
               const def = CHAR_BY_ID[r.charId] || { id: r.charId, name: r.name, element: r.element };
@@ -2897,23 +3124,41 @@ export class ModalManager {
             }).join('')}
           </div>
         </div>
-        <div class="modal-foot">
-          ${readyId ? '<button class="btn-ghost" id="btnSummarySquad">Ascend</button>' : ''}
-          <button class="btn-primary" id="btnContinueWorld">Continue</button>
-        </div>
+        ${s.won ? `
+          <div class="modal-foot summary-foot">
+            ${readyId ? '<button class="btn-ghost" id="btnSummarySquad">Ascend</button>' : ''}
+            ${canRematch ? '<button class="btn-ghost" id="btnRematch">Spar Again <span class="spar-word">(Practice)</span></button>' : ''}
+            <button class="btn-primary" id="btnContinueWorld">Continue</button>
+          </div>
+        ` : `
+          <div class="modal-foot summary-foot is-defeat">
+            <button class="btn-ghost" id="btnContinueWorld">Return to World</button>
+            <button class="btn-ghost" id="btnChangeLoadout">Change Loadout</button>
+            ${canRematch ? '<button class="btn-primary" id="btnRematch">Try Again</button>' : ''}
+          </div>
+        `}
       </div>
     `);
 
-    const leave = () => {
-      sfx.tap();
-      const fn = this.onSummaryContinue;
-      this.close();
-      if (fn) fn();
-    };
-    this.on('#btnContinueWorld', leave);
+    this.on('#btnContinueWorld', () => this._leaveSummary(this.onSummaryContinue));
+    this.on('#btnRematch', () => this._leaveSummary(this.onRematch));
+    this.on('#btnChangeLoadout', () => {
+      if (this.onChangeLoadout) {
+        this._leaveSummary(this.onChangeLoadout);
+        return;
+      }
+      this._leaveSummary(this.onSummaryContinue);
+      this.openSquad();
+    });
     this.on('#btnSummarySquad', () => {
-      leave();
+      this._leaveSummary(this.onSummaryContinue);
       this.openSquad(readyId);
     });
+  }
+
+  _leaveSummary(next) {
+    sfx.tap();
+    this.close();
+    if (next) next();
   }
 }

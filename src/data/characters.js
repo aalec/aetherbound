@@ -14,9 +14,9 @@ export const TIER_LEVEL_CAPS = { 1: 20, 2: 40, 3: 60, 4: 80, 5: 100 };
 /** Keyed by TARGET tier. minLevel is always the previous tier's level cap. */
 export const TIER_REQUIREMENTS = {
   2: { minLevel: 20, elemMats: 10, aether: 0,  prism: 0,  apex: 0, cost: { silver: 300,   gold: 110  }, label: 'Tier 2' },
-  3: { minLevel: 40, elemMats: 20, aether: 8,  prism: 0,  apex: 0, cost: { silver: 1100,  gold: 300  }, label: 'Tier 3' },
-  4: { minLevel: 60, elemMats: 36, aether: 18, prism: 10, apex: 0, cost: { silver: 4000,  gold: 750  }, label: 'Tier 4' },
-  5: { minLevel: 80, elemMats: 60, aether: 30, prism: 20, apex: 8, cost: { silver: 12000, gold: 1500 }, label: 'Tier 5' },
+  3: { minLevel: 40, elemMats: 30, aether: 8,  prism: 0,  apex: 0, cost: { silver: 1100,  gold: 300  }, label: 'Tier 3' },
+  4: { minLevel: 60, elemMats: 80, aether: 18, prism: 10, apex: 0, cost: { silver: 5000,  gold: 750  }, label: 'Tier 4' },
+  5: { minLevel: 80, elemMats: 160, aether: 30, prism: 20, apex: 8, cost: { silver: 18000, gold: 1500 }, label: 'Tier 5' },
 };
 
 /** Shop discounts from every source combined never exceed this. */

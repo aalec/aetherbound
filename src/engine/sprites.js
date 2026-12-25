@@ -2,7 +2,7 @@ import { ELEMENTS } from '../data/elements.js';
 import {
   GOLD, GOLD_LT, INK, finishSprite, flameD, gemD, glow, light, makeCanvas, pixelScale, rgba, starD,
 } from './artkit.js';
-import { FOE_PAL, archon, beast, boss, golem, knight, spirit } from './foeArt.js';
+import { FOES, FOE_PAL } from './foeArt.js';
 import { HERO_ART } from './heroArt.js';
 
 /**
@@ -36,61 +36,131 @@ const TAU = Math.PI * 2;
 const IDLE_FRAMES = 20;
 const IDLE_PERIOD = 2.6;
 const WALK_FRAMES = 12;
-const FOE_ART = { golem, beast, spirit, knight, archon, boss };
 
 // ---------------------------------------------------------------------------
 // Enemy archetypes
 // ---------------------------------------------------------------------------
-function classifyEnemy(unit) {
-  const n = (unit.name || '').toLowerCase();
-  if (unit.isBoss) {
-    return {
-      kind: 'boss',
-      isPrism: unit.element === 'prism' || n.includes('prism') || n.includes('sovereign'),
-      isApex: n.includes('apex') || n.includes('conduit'),
-    };
+/**
+ * A follower's last word says what it is and its first only whom it serves ("Hydra Caller",
+ * "Phoenix Knight"), so creatures match on the last word. These few names don't end that way.
+ */
+const EPITHET = /salamander beast|\bmaw of\b|lantern leviathan|talon alpha|star conduit|owl oracle|mirrorwing duelist/;
+/** Creatures met in packs, drawn smaller than the guardians and bosses that share their shape. */
+const LESSER = /\b(crab|beetle|eel|leech|falcon|raven|shrike|kite|dustwing|fledgling|broodling|skitterer|magma drake|undertow serpent|ledge siren|aether sovereign)$/;
+
+/** Tall silhouettes are drawn a touch smaller so crowns and horns stay clear of the unit's HP plate. */
+const STATURE = { boss: 1, drake: 1, avian: 0.94, sovereign: 0.92, serpent: 0.87 };
+
+/** First matching style wins; each list runs from the specific to the general. */
+const pickStyle = (n, table) => table.find(([re]) => re.test(n))?.[1];
+const AVIAN_STYLE = [
+  [/phoenix/, 'phoenix'], [/seraph/, 'seraph'], [/wyvern/, 'wyvern'], [/gryphon|griffin/, 'gryphon'], [/\bowl\b/, 'owl'],
+  [/mirrorwing/, 'mirror'], [/matriarch|storm(drinker|lord)/, 'storm'], [/sovereign/, 'regent'], [/talon/, 'talon'],
+  [/rimefeather/, 'frost'], [/hawk|falcon|kite/, 'hawk'], [/raven|shrike|dustwing/, 'raven'], [/./, 'roc'],
+];
+const SOVEREIGN_STYLE = [
+  [/warlord/, 'warlord'], [/monarch/, 'monarch'], [/arbiter/, 'arbiter'], [/paragon/, 'paragon'], [/queen/, 'queen'], [/siren/, 'siren'],
+  [/matriarch|matron/, 'matron'], [/refraction/, 'mirror'], [/conduit|star\b|aether sovereign/, 'star'], [/shattered|apex|convergence/, 'crystal'],
+];
+const DRAKE_STYLE = [
+  [/salamander/, 'salamander'], [/basilisk/, 'basilisk'], [/manticore/, 'manticore'], [/sphinx/, 'sphinx'], [/chimera/, 'chimera'],
+  [/thornback/, 'thornback'], [/tortoise/, 'tortoise'], [/crab|beetle|skitterer/, 'crab'], [/./, 'drake'],
+];
+const TITAN_STYLE = [
+  [/obsidian|monolith/, 'obsidian'], [/moss/, 'moss'], [/grave/, 'grave'], [/tyrant|ashrift/, 'magma'], [/fourfold/, 'fourfold'], [/deepdelve/, 'deep'],
+];
+
+/** Named monsters: bosses, chest guardians and the creatures that roam with them. */
+function classifyMonster(unit, n, last) {
+  const rank = unit.isBoss ? 1 : LESSER.test(n) ? 0.66 : 0.8;
+  const as = (kind, look) => ({ kind, size: rank * STATURE[kind], ...look });
+  const named = unit.isBoss || EPITHET.test(n) ? n : last;
+  const is = (re) => re.test(named);
+
+  if (/moss-crowned|gravewarden behemoth|fourfold sentinel/.test(n) || is(/behemoth|monolith$|tyrant|earthshaker/)) return as('boss', { style: pickStyle(n, TITAN_STYLE) });
+  if (is(/leviathan|kraken|hydra|worldserpent|\bserpent|\beel\b|leech|\bmaw of\b|broodling/)) {
+    return as('serpent', {
+      isKraken: n.includes('kraken'),
+      isHydra: n.includes('hydra'),
+      isMaw: /\bmaw of\b/.test(n),
+      isCosmic: n.includes('worldserpent'),
+      isLantern: n.includes('lantern'),
+      isStill: n.includes('stillwater'),
+      isScylla: n.includes('scylla'),
+      isUmbra: /umbra|broodling/.test(n),
+      isEel: /\beel\b|leech|broodling/.test(n),
+    });
   }
-  if (/juggernaut/.test(n)) return { kind: 'golem', isMagma: true, hasHorns: true };
-  if (/reaver|corsair|raider|duelist|vanguard/.test(n)) return { kind: 'knight' };
-  if (/assassin|shade|phantom|wraith/.test(n)) return { kind: 'spirit', isWraith: true };
-  if (/fox|hound|wolf|stalker|beast|crawler|crab|serpent|drake|hydra|leviathan|beetle|boar/.test(n)) {
+  const windborne = unit.element === 'wind' && is(/matriarch|sovereign/);
+  if (windborne || is(/mirrorwing|\bowl\b|\broc\b|phoenix|seraph|\bhawk\b|\bfalcon\b|gryphon|griffin|wyvern|\braven\b|shrike|\bkite\b|dustwing|talon alpha/)) {
+    return as('avian', { style: pickStyle(n, AVIAN_STYLE), isBoss: !!unit.isBoss });
+  }
+  if (is(/warlord|sovereign|arbiter|monarch|\bqueen\b|paragon|siren|refraction|convergence|matriarch|matron|star conduit/)) {
+    const style = pickStyle(n, SOVEREIGN_STYLE) || (unit.element === 'prism' ? 'crystal' : 'arbiter');
+    return as('sovereign', { style, isApex: n.includes('apex') });
+  }
+  if (is(/drake|salamander|basilisk|manticore|sphinx|chimera|thornback|tortoise|\bcrab\b|beetle|skitterer/)) {
+    return as('drake', { style: pickStyle(n, DRAKE_STYLE), isBeetle: /beetle|skitterer/.test(n), isRime: n.includes('rime') });
+  }
+  return null;
+}
+
+/** Rank-and-file archetypes. `w` is the text to match; flags always read the whole name. */
+function classifyRank(w, n, unit) {
+  if (/juggernaut/.test(w)) return { kind: 'golem', isMagma: true, hasHorns: true };
+  if (/reaver|corsair|raider|duelist|vanguard/.test(w)) return { kind: 'knight' };
+  if (/assassin|shade|phantom|wraith/.test(w)) return { kind: 'spirit', isWraith: true };
+  if (/fox|hound|wolf|howler|stalker|beast|crawler|boar/.test(w)) {
     return {
       kind: 'beast',
       isFox: n.includes('fox'),
-      isHound: n.includes('hound') || n.includes('wolf') || n.includes('stalker'),
+      isHound: /hound|wolf|howler|stalker/.test(n),
       isPrism: n.includes('prism') || unit.element === 'prism',
     };
   }
-  if (/imp|sprite|harpy|harrier|skywing|wisp|scout|gale|zephyr/.test(n)) {
+  if (/imp\b|sprite|harpy|harrier|skywing|wisp|scout|gale|zephyr/.test(w)) {
     return {
       kind: 'spirit',
-      isBird: /harrier|skywing|harpy/.test(n),
-      isImp: n.includes('imp'),
-      isWraith: /scout|wisp/.test(n),
+      isBird: /harrier|skywing|harpy/.test(w),
+      isImp: /imp\b/.test(w),
+      isWraith: /scout|wisp/.test(w),
       isDust: n.includes('dust'),
     };
   }
-  if (/golem|colossus|hulk|wall|craghorn|bruiser|titan|bulwark|bastion|guard|sentinel|guardian|fortress/.test(n)) {
+  if (/golem|colossus|hulk|wall|craghorn|bruiser|titan|bulwark|bastion|guard|sentinel|guardian|fortress|crusher|driller/.test(w)) {
     return {
       kind: 'golem',
       hasMoss: n.includes('moss'),
-      hasHorns: n.includes('craghorn') || n.includes('titan') || n.includes('bulwark') || n.includes('guardian'),
-      isMonolith: n.includes('obsidian') || n.includes('aether') || n.includes('wall') || n.includes('bastion') || n.includes('sentinel') || n.includes('fortress'),
+      hasHorns: /craghorn|titan|bulwark|guardian/.test(w),
+      isMonolith: /obsidian|aether/.test(n) || /wall|bastion|sentinel|fortress/.test(w),
     };
   }
-  if (/knight|lancer|blade|striker/.test(n)) {
+  if (/knight|lancer|blade|striker|champion|halberdier|headsman|skirmisher|cutpurse/.test(w)) {
     return {
       kind: 'knight',
-      isLancer: n.includes('lancer'),
+      isLancer: /lancer|halberdier/.test(w),
     };
   }
-  if (/weaver|acolyte|mender|adept|caller|herald|slinger|priest|oracle|scribe|chanter|arcanist|sage|archon|sovereign|warden|binder|mystic/.test(n)) {
+  if (/weaver|acolyte|mender|adept|caller|herald|slinger|priest|oracle|scribe|chanter|arcanist|sage|archon|sovereign|warden|binder|mystic/.test(w)) {
     return {
       kind: 'archon',
-      isGrand: /archon|sovereign|oracle|sage|warden/.test(n),
-      isMender: /mender|priest|adept/.test(n),
+      isGrand: /archon|sovereign|oracle|sage|warden/.test(w),
+      isMender: /mender|priest|adept/.test(w),
     };
   }
+  return null;
+}
+
+export function classifyEnemy(unit) {
+  const n = (unit.name || '').toLowerCase().trim();
+  const last = n.split(/\s+/).pop();
+  const monster = classifyMonster(unit, n, last);
+  if (monster) return monster;
+  if (unit.isBoss) {
+    return { kind: 'boss', size: 1, style: pickStyle(n, TITAN_STYLE), isPrism: unit.element === 'prism' || n.includes('prism'), isApex: n.includes('conduit') };
+  }
+  const rank = classifyRank(last, n, unit) || classifyRank(n, n, unit);
+  if (rank) return rank;
   // Fallback by shape if no name was supplied
   if (unit.shape === 'bulwark') return { kind: 'golem', hasMoss: false, hasHorns: true, isMonolith: false };
   if (unit.shape === 'winged') return { kind: 'spirit', isBird: true };
@@ -115,10 +185,11 @@ const frameCache = new Map();
 let framePx = 0;
 
 const BOX = { l: 48, t: 58, r: 48, b: 30 };
-const BOX_BOSS = { l: 60, t: 84, r: 60, b: 38 };
+const BOX_BOSS = { l: 66, t: 84, r: 66, b: 38 };
 
 function paintFrame(look, frame, moving, ppu, flash, noGlow) {
-  const box = look.kind === 'boss' ? BOX_BOSS : BOX;
+  const size = look.info?.size || 0;
+  const box = size > 0.8 ? BOX_BOSS : BOX;
   const canvas = makeCanvas((box.l + box.r) * ppu, (box.t + box.b) * ppu);
   const c = canvas.getContext('2d');
   c.setTransform(ppu, 0, 0, ppu, box.l * ppu, box.t * ppu);
@@ -144,7 +215,12 @@ function paintFrame(look, frame, moving, ppu, flash, noGlow) {
     charging: look.charging,
     glow: { push: (fn) => lights.push([c.getTransform(), fn]) },
   };
-  (look.hero ? HERO_ART[look.hero] : FOE_ART[look.kind])(c, rig);
+  if (size && size !== 1) {
+    // Boss-scale art worn by a smaller unit: shrink about the feet
+    c.translate(0, 20 * (1 - size));
+    c.scale(size, size);
+  }
+  (look.hero ? HERO_ART[look.hero] : FOES[look.kind])(c, rig);
   finishSprite(canvas, ppu, box.t, look.hero ? light(rig.acc.bright, 0.35) : light(rig.pal.core, 0.45));
   if (!noGlow) {
     for (const [m, fn] of lights) {
@@ -440,12 +516,13 @@ export function drawCharacterBody(ctx, x, y, unit = {}, scale = 1, facingRight =
   if (isEnemy) {
     look.info = classifyEnemy(unit);
     look.kind = look.info.kind;
-    look.key = `f|${(unit.name || unit.shape || '').toLowerCase()}|${el}|${unit.isBoss ? 1 : 0}${look.kind === 'boss' && look.charging ? 1 : 0}`;
+    look.key = `f|${(unit.name || unit.shape || '').toLowerCase()}|${el}|${unit.isBoss ? 1 : 0}${look.kind === 'sovereign' && look.charging ? 1 : 0}`;
   } else {
     look.hero = resolveHeroKey(unit);
     look.key = `h|${look.hero}|${el}|${tier}`;
   }
-  const isBossLook = look.kind === 'boss';
+  const size = look.info?.size || 0;
+  const isBossLook = !!unit.isBoss;
 
   ctx.save();
   ctx.translate(x, y);
@@ -455,7 +532,7 @@ export function drawCharacterBody(ctx, x, y, unit = {}, scale = 1, facingRight =
 
   // Contact shadow, cast down-right by the shared key light
   if (!isPortrait) {
-    const sw = isBossLook ? 30 : 19;
+    const sw = size ? 31 * size : 19;
     ctx.fillStyle = 'rgba(16,8,30,.24)';
     ctx.beginPath();
     ctx.ellipse(3, 20.6, sw * 1.12, 6.6, 0, 0, TAU);
@@ -537,6 +614,10 @@ const PORTRAIT = {
   spirit: { cx: 2, cy: -12, span: 50 },
   knight: { cx: 3, cy: -14, span: 42 },
   archon: { cx: 4, cy: -15, span: 45 },
+  serpent: { cx: 9, cy: -28, span: 66 },
+  avian: { cx: 9, cy: -27, span: 52 },
+  sovereign: { cx: 3, cy: -25, span: 54 },
+  drake: { cx: 21, cy: -16, span: 60 },
   hero: { cx: 1.4, cy: -15, span: 35 },
 };
 const HERO_FRAME = {
@@ -614,8 +695,14 @@ export function renderCharacterAvatarCanvas(charDef, tier = 1, size = 48, opts =
     slot: 0,
     hitFlash: 0,
   };
-  const kind = meta.isEnemy ? classifyEnemy(unitProxy).kind : 'hero';
-  const fr = { ...PORTRAIT[kind], ...(meta.isEnemy ? null : HERO_FRAME[resolveHeroKey(unitProxy)]) };
+  const info = meta.isEnemy ? classifyEnemy(unitProxy) : null;
+  const fr = { ...PORTRAIT[info ? info.kind : 'hero'], ...(info ? null : HERO_FRAME[resolveHeroKey(unitProxy)]) };
+  if (info?.size) {
+    // The same crop, following art that was shrunk about its feet
+    fr.cx *= info.size;
+    fr.cy = 20 + (fr.cy - 20) * info.size;
+    fr.span *= info.size;
+  }
   if (!meta.isEnemy && unitProxy.tier >= 5) { fr.cy -= 2.6; fr.span += 5; }
   if (meta.silhouette) Object.assign(fr, { cx: 0, cy: -7, span: 62 }); // whole figure, so the outline reads
   const s = size / fr.span;

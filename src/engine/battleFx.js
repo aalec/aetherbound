@@ -303,18 +303,32 @@ function heal(ctx, fx, p, k, s, time) {
   ctx.globalAlpha = 1;
 }
 
-function floater(ctx, fx, p, k, s, W) {
-  const pop = k < 0.12 ? 0.5 + (k / 0.12) * 0.95 : k < 0.26 ? 1.45 - ((k - 0.12) / 0.14) * 0.45 : 1;
-  const col = fx.color || '#ffffff';
+const FLOATER_POP = 1.24;
+
+/** Font size of a floater, its line height when stacked, and how far its ink reaches above the baseline at full pop. */
+export function floaterMetrics(fx, s) {
   const size = Math.round((fx.big ? 21 : 16) * Math.max(0.82, s));
+  return { size, step: size * 0.74 + 4, ascent: size * 0.74 * FLOATER_POP + 3 };
+}
+
+/** Combat text with its baseline at p.y. battleRenderer.js decides where that is. */
+function floater(ctx, fx, p, k, s, W) {
+  const pop = k < 0.12 ? 0.5 + (k / 0.12) * (FLOATER_POP - 0.5) : k < 0.26 ? FLOATER_POP - ((k - 0.12) / 0.14) * (FLOATER_POP - 1) : 1;
+  const col = fx.color || '#ffffff';
+  const { size } = floaterMetrics(fx, s);
   ctx.save();
   ctx.font = `900 ${size}px "Avenir Next", system-ui, sans-serif`;
-  const half = ctx.measureText(fx.text).width / 2 + 6;
-  const x = Math.max(half, Math.min(W - half, p.x + (fx.ox || 0) * s));
-  ctx.translate(x, p.y - 60 * s - (1 - Math.pow(1 - k, 2.4)) * 48 * s);
+  // Long text shrinks to the room its column has, so it never reads as the neighbor's
+  const textW = ctx.measureText(fx.text).width;
+  const fit = Math.min(1, (fx.maxW || Infinity) / textW);
+  const half = (textW * fit) / 2 + 6;
+  const sway = fx.maxW ? Math.max(0, (fx.maxW - textW) / 2) : Infinity;
+  const ox = Math.max(-sway, Math.min(sway, (fx.ox || 0) * s));
+  const x = Math.max(half, Math.min(W - half, p.x + ox));
+  ctx.translate(x, p.y);
   ctx.globalAlpha = k > 0.74 ? 1 - (k - 0.74) / 0.26 : 1;
   if (fx.big) glow(ctx, 0, -size * 0.35, size * 2.6, col, 0.45);
-  ctx.scale(pop, pop);
+  ctx.scale(pop * fit, pop * fit);
   ctx.textAlign = 'center';
   ctx.lineJoin = 'round';
   ctx.strokeStyle = INK;

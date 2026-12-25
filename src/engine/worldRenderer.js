@@ -8,10 +8,13 @@ import { drawCharacterBody } from './sprites.js';
 import * as StateMod from './state.js';
 import {
   COTTAGES, DECOR, RUNES, TOWN_R, bridgeSprites, campSprite, cottageSprite, drawChest, drawCrystal,
-  drawTidePool, drawWindSpire, fountainSprite, gateTowerSprite, nodeSprite, pillarSprite, put,
-  rockSprite, shadow, sprite, stallSprite, townFrontSprite, townGroundSprite, treeSprites,
+  drawPassage, drawSparBanner, drawTidePool, drawWindSpire, fountainSprite, gateTowerSprite, nodeSprite,
+  pillarSprite, put, rockSprite, shadow, sprite, stallSprite, townFrontSprite, townGroundSprite, treeSprites,
 } from './worldProps.js';
-import { biomeIdAt, drawTerrain, drawTerrainMinimap, isOpenGround, riverShape, surfacePattern } from './worldTerrain.js';
+import {
+  biomeIdAt, drawTerrain, drawTerrainMinimap, getObstacleShapes, isInsideObstacle, isOpenGround, nearRiver,
+  onPassage, riverShape, surfacePattern,
+} from './worldTerrain.js';
 
 const TIER_COLORS = {
   1: '#5fdc8a',
@@ -131,6 +134,8 @@ function buildDecor(map) {
     const pick = r();
     const v = r() < 0.5 ? 0 : 1;
     if (!isOpenGround(x, y, 24, map)) continue;
+    if (isInsideObstacle(x, y, map, 24)) continue;
+    if (onPassage(x, y, 20, map)) continue;
     if (busy.some(([bx, by, br]) => Math.hypot(x - bx, y - by) < br)) continue;
     if (out.some((d) => Math.hypot(d.x - x, d.y - y) < 62)) continue;
     const biome = biomeIdAt(x, y, map);
@@ -241,6 +246,29 @@ export class WorldRenderer {
     return squads.some((sq) => sq.isGuardian && sq.guardsChest === ch.id && !this._isEnemyDefeated(state, sq.id));
   }
 
+  _isCompanionBlocked(x, y, map, pad = 6, avoidTown = false) {
+    if (!map) return false;
+    const mapW = map.width || 1800;
+    const mapH = map.height || 1300;
+    if (x < 24 || x > mapW - 24 || y < 24 || y > mapH - 24) return true;
+    const onWalkablePassage = onPassage(x, y, 0, map);
+    if (!onWalkablePassage) {
+      if (isInsideObstacle(x, y, map, pad)) return true;
+      if (nearRiver(x, y, pad, map)) return true;
+    }
+    const props = map.props || [];
+    for (let i = 0; i < props.length; i++) {
+      const pr = props[i];
+      if (!pr) continue;
+      if (pr.type === 'lava_pool' && Math.hypot(x - pr.x, (y - pr.y) * 1.4) < (pr.r || 40) + pad + 4) return true;
+      if (pr.type === 'tide_pool' && Math.hypot(x - pr.x, (y - pr.y) * 1.35) < (pr.r || 36) + pad + 2) return true;
+    }
+    if (avoidTown && map.town && map.town.radius) {
+      if (Math.hypot(x - map.town.x, y - map.town.y) < map.town.radius + 14) return true;
+    }
+    return false;
+  }
+
   _updateTrailAndDust(state, map, dt, moveMeta) {
     const px = state.player.x;
     const py = state.player.y;
@@ -252,9 +280,41 @@ export class WorldRenderer {
 
     if (jumped) {
       this.trail = [];
-      for (let i = 0; i < 36; i++) {
-        this.trail.push({ x: px - facing * i * 3.5, y: py, facing });
+      const outsideTown = !!(map?.town?.radius && Math.hypot(px - map.town.x, py - map.town.y) > map.town.radius + 8);
+      const dirs = [
+        [-facing, 0],
+        [0, -1],
+        [facing, 0],
+        [0, 1],
+        [-facing * 0.707, -0.707],
+        [facing * 0.707, -0.707],
+        [-facing * 0.707, 0.707],
+        [facing * 0.707, 0.707],
+      ];
+      let bestPts = null;
+      let bestCount = -1;
+      for (const [dx, dy] of dirs) {
+        const pts = [{ x: px, y: py, facing }];
+        let validSteps = 0;
+        for (let i = 1; i < 36; i++) {
+          const tx = px + dx * i * 3.5;
+          const ty = py + dy * i * 3.5;
+          if (!this._isCompanionBlocked(tx, ty, map, 6, outsideTown)) {
+            pts.push({ x: tx, y: ty, facing });
+            validSteps = i;
+          } else {
+            break;
+          }
+        }
+        if (validSteps > bestCount) {
+          bestCount = validSteps;
+          bestPts = pts;
+        }
+        if (validSteps >= 28) break;
       }
+      this.trail = bestPts || [{ x: px, y: py, facing }];
+      const tail = this.trail[this.trail.length - 1];
+      while (this.trail.length < 36) this.trail.push({ x: tail.x, y: tail.y, facing });
     } else if (movedDist > 2.2) {
       this.trail.unshift({ x: px, y: py, facing });
       if (this.trail.length > 96) this.trail.length = 96;
@@ -295,25 +355,37 @@ export class WorldRenderer {
     return { isMoving, jumped };
   }
 
-  _sampleTrailAtDistance(targetDist, fallbackX, fallbackY, fallbackFacing) {
+  _sampleTrailAtDistance(targetDist, fallbackX, fallbackY, fallbackFacing, map = null) {
     if (!this.trail.length) return { x: fallbackX, y: fallbackY, facing: fallbackFacing };
     let acc = 0;
+    let chosenIdx = this.trail.length - 1;
+    let res = { ...this.trail[chosenIdx] };
     for (let i = 1; i < this.trail.length; i++) {
       const a = this.trail[i - 1];
       const b = this.trail[i];
       const seg = Math.hypot(b.x - a.x, b.y - a.y);
       if (acc + seg >= targetDist && seg > 0.001) {
         const k = (targetDist - acc) / seg;
-        return {
+        chosenIdx = i;
+        res = {
           x: a.x + (b.x - a.x) * k,
           y: a.y + (b.y - a.y) * k,
           facing: b.facing,
         };
+        break;
       }
       acc += seg;
     }
-    const last = this.trail[this.trail.length - 1];
-    return { x: last.x, y: last.y, facing: last.facing };
+    if (map && this._isCompanionBlocked(res.x, res.y, map, 4)) {
+      for (let j = chosenIdx - 1; j >= 0; j--) {
+        const pt = this.trail[j];
+        if (!this._isCompanionBlocked(pt.x, pt.y, map, 4)) {
+          return { x: pt.x, y: pt.y, facing: pt.facing };
+        }
+      }
+      return { x: this.trail[0].x, y: this.trail[0].y, facing: this.trail[0].facing };
+    }
+    return res;
   }
 
   render(ctx, state, viewW, viewH, time, moveTarget, nearbyPrompt, moveMeta = {}) {
@@ -360,9 +432,10 @@ export class WorldRenderer {
     ctx.save();
     ctx.translate(-Math.round(this.camX), -Math.round(this.camY));
 
-    // 1. Painted ground (per-map cached chunks), then rivers, pools & bridges
+    // 1. Painted ground (per-map cached chunks), animated rivers/obstacles, pools, bridges & passages
     drawTerrain(ctx, this.camX, this.camY, viewW, viewH, map, ppu);
     this._drawRivers(ctx, map, viewW, viewH, time);
+    this._drawObstacleEffects(ctx, map, viewW, viewH, time);
 
     const lifted = [];
     for (const p of props) {
@@ -376,8 +449,11 @@ export class WorldRenderer {
         p.x + p.w > this.camX - 40 && p.x < this.camX + viewW + 40 &&
         p.y + p.h > this.camY - 40 && p.y < this.camY + viewH + 40
       ) {
-        lifted.push(this._drawBridge(ctx, p, time, ppu));
+        lifted.push(this._drawBridge(ctx, p, time, ppu, map));
       }
+    }
+    for (const item of this._drawPassages(ctx, map, viewW, viewH, time, ppu)) {
+      lifted.push(item);
     }
 
     // 2. Base Camp / Town courtyard (buildings join the Y-sorted layer below)
@@ -412,7 +488,7 @@ export class WorldRenderer {
         y: p.y + (p.type === 'tree' ? 16 : 12),
         draw: () => {
           if (p.type === 'tree') this._drawTree(ctx, p, time, ppu);
-          else if (p.type === 'rock') this._drawRock(ctx, p, ppu);
+          else if (p.type === 'rock') this._drawRock(ctx, p, ppu, map);
           else if (p.type === 'pillar') this._drawPillar(ctx, p, time, ppu);
           else if (p.type === 'crystal') drawCrystal(ctx, p.x, p.y, p.r || 24, time, ppu);
           else drawWindSpire(ctx, p.x, p.y, p.r || 24, time, ppu);
@@ -446,10 +522,11 @@ export class WorldRenderer {
     }
 
     for (const sq of enemySquads) {
+      if (sq.isHidden) continue;
       if (!inView(sq.x, sq.y, 160)) continue;
       const defeated = this._isEnemyDefeated(state, sq.id);
       drawables.push({ y: sq.y - 30, draw: () => this._drawCamp(ctx, sq, defeated, time, ppu) });
-      drawables.push({ y: sq.y + 12, draw: () => this._drawEnemySquad(ctx, sq, defeated, time, mmRect) });
+      drawables.push({ y: sq.y + 12, draw: () => this._drawEnemySquad(ctx, sq, defeated, time, mmRect, state.player, ppu) });
     }
 
     // Player + up to 2 trailing squad companions
@@ -466,17 +543,39 @@ export class WorldRenderer {
       const staggerY = idx === 0 ? -10 : 10;
       const sample = this._sampleTrailAtDistance(
         distBack,
-        state.player.x - faceSign * distBack,
+        state.player.x,
         state.player.y,
-        state.player.facing
+        state.player.facing,
+        map
       );
-      const drawY = sample.y + staggerY;
+      let drawX = sample.x;
+      let drawY = sample.y + staggerY;
+      if (this._isCompanionBlocked(drawX, drawY, map, 4)) {
+        if (!this._isCompanionBlocked(drawX, sample.y + staggerY * 0.4, map, 4)) {
+          drawY = sample.y + staggerY * 0.4;
+        } else if (!this._isCompanionBlocked(drawX, sample.y, map, 4)) {
+          drawY = sample.y;
+        } else {
+          // Pull cleanly toward the leader's exact position if trail edge grazes an obstacle
+          drawX = state.player.x;
+          drawY = state.player.y;
+          for (const k of [0.7, 0.45, 0.25]) {
+            const tx = state.player.x + (sample.x - state.player.x) * k;
+            const ty = state.player.y + (sample.y - state.player.y) * k;
+            if (!this._isCompanionBlocked(tx, ty, map, 4)) {
+              drawX = tx;
+              drawY = ty;
+              break;
+            }
+          }
+        }
+      }
       const cDef = CHAR_BY_ID[cid];
       const cInst = state.roster[cid];
       drawables.push({
         y: drawY + 10,
         draw: () => {
-          drawCharacterBody(ctx, sample.x, drawY - 1, {
+          drawCharacterBody(ctx, drawX, drawY - 1, {
             id: cid,
             charId: cid,
             name: cDef.name,
@@ -700,8 +799,114 @@ export class WorldRenderer {
     });
   }
 
-  _drawBridge(ctx, p, time, ppu) {
-    const s = bridgeSprites(p, ppu);
+  /** Subtle animated overlays for water, lava, and chasm obstacles (drawn below passages). */
+  _drawObstacleEffects(ctx, map, viewW, viewH, time) {
+    const shapes = getObstacleShapes(map);
+    if (!shapes.length) return;
+    const vx0 = this.camX - 30;
+    const vy0 = this.camY - 30;
+    const vx1 = this.camX + viewW + 30;
+    const vy1 = this.camY + viewH + 30;
+
+    let waterPat = null;
+    let lavaPat = null;
+
+    for (const info of shapes) {
+      if (info.kind !== 'water' && info.kind !== 'lava' && info.kind !== 'chasm') continue;
+      const b = info.bbox;
+      if (b.x1 < vx0 || b.x0 > vx1 || b.y1 < vy0 || b.y0 > vy1) continue;
+      const rx0 = Math.max(b.x0 - 8, vx0);
+      const ry0 = Math.max(b.y0 - 8, vy0);
+      const rw = Math.min(b.x1 + 8, vx1) - rx0;
+      const rh = Math.min(b.y1 + 8, vy1) - ry0;
+      if (rw <= 0 || rh <= 0) continue;
+
+      if (info.kind === 'water') {
+        if (!waterPat) waterPat = surfacePattern(ctx, 'water');
+        ctx.save();
+        ctx.clip(info.path);
+        for (const [sx, sy, sc, a] of [[18, 8, 1.05, 0.22], [-11, 14, 1.48, 0.14]]) {
+          waterPat.setTransform(new DOMMatrix([sc, 0, 0, sc * 0.85, (time * sx) % (192 * sc), (time * sy) % (192 * sc * 0.85)]));
+          ctx.globalAlpha = a;
+          ctx.fillStyle = waterPat;
+          ctx.fillRect(rx0, ry0, rw, rh);
+        }
+        ctx.globalAlpha = 1;
+        const foamPulse = 0.28 + Math.sin(time * 1.8 + info.seed) * 0.12;
+        ctx.strokeStyle = `rgba(240, 253, 255, ${foamPulse})`;
+        ctx.lineWidth = 3.2 + Math.sin(time * 1.8 + info.seed) * 0.9;
+        ctx.setLineDash([20, 9, 10, 8]);
+        ctx.lineDashOffset = -time * 9;
+        ctx.stroke(info.path);
+        ctx.setLineDash([]);
+        ctx.restore();
+      } else if (info.kind === 'lava') {
+        if (!lavaPat) lavaPat = surfacePattern(ctx, 'lava');
+        ctx.save();
+        ctx.clip(info.path);
+        for (const [sc, a, dir] of [[0.72, 0.56, 1], [1.1, 0.3, -1]]) {
+          lavaPat.setTransform(new DOMMatrix([sc, 0, 0, sc * 0.72, dir * time * 6, dir * time * 3.5]));
+          ctx.globalAlpha = a;
+          ctx.fillStyle = lavaPat;
+          ctx.fillRect(rx0, ry0, rw, rh);
+        }
+        ctx.globalAlpha = 1;
+        const heat = 0.35 + Math.sin(time * 2.1 + info.seed) * 0.14;
+        ctx.strokeStyle = `rgba(255, 198, 98, ${heat})`;
+        ctx.lineWidth = 2.2;
+        ctx.stroke(info.path);
+        ctx.restore();
+      } else if (info.kind === 'chasm') {
+        const isPrism = info.biome === 'ruins' || info.biome === 'prism' || info.biome === 'sanctum';
+        ctx.save();
+        ctx.clip(info.path);
+        const drift = (time * 9 + info.seed * 7) % 140;
+        ctx.fillStyle = isPrism ? 'rgba(176, 152, 224, 0.08)' : 'rgba(182, 198, 224, 0.07)';
+        const step = 110;
+        const gx0 = Math.floor(rx0 / step) - 1;
+        const gx1 = Math.ceil((rx0 + rw) / step) + 1;
+        const gy0 = Math.floor(ry0 / step) - 1;
+        const gy1 = Math.ceil((ry0 + rh) / step) + 1;
+        for (let gy = gy0; gy <= gy1; gy++) {
+          for (let gx = gx0; gx <= gx1; gx++) {
+            const wx = gx * step + ((drift + gy * 37) % step);
+            const wy = gy * step + 40;
+            ctx.beginPath();
+            ctx.ellipse(wx, wy, 36, 11, 0.08, 0, TAU);
+            ctx.fill();
+          }
+        }
+        ctx.restore();
+      }
+    }
+  }
+
+  /** Render walkable passages (bridge, ramp, causeway, archway, sandbar) on top of obstacles & rivers. */
+  _drawPassages(ctx, map, viewW, viewH, time, ppu) {
+    const passages = map.passages;
+    if (!Array.isArray(passages) || !passages.length) return [];
+    const lifted = [];
+    for (const p of passages) {
+      if (!p) continue;
+      const w = p.w || 64;
+      const h = p.h || 64;
+      if (
+        p.x + w < this.camX - 60 || p.x > this.camX + viewW + 60 ||
+        p.y + h < this.camY - 60 || p.y > this.camY + viewH + 60
+      ) continue;
+      const items = drawPassage(ctx, p, map, time, ppu);
+      for (const it of items) lifted.push(it);
+    }
+    return lifted;
+  }
+
+  _drawBridge(ctx, p, time, ppu, map = null) {
+    const theme = map?.theme || 'meadow';
+    const element = map?.element || '';
+    const s = bridgeSprites(p, ppu, theme, element);
+    const isTimber =
+      !['sanctum', 'prism', 'ruins', 'caldera', 'ember', 'trench', 'cavern', 'quarry'].includes(theme) &&
+      !['aether', 'prism', 'fire'].includes(element);
     ctx.fillStyle = 'rgba(8, 26, 52, 0.42)';
     ctx.fillRect(p.x + 18, p.y + p.h - 4, p.w - 36, 20);
     put(ctx, s.deck, p.x, p.y);
@@ -709,8 +914,10 @@ export class WorldRenderer {
       y: p.y + p.h - 2,
       draw: () => {
         put(ctx, s.front, p.x, p.y + p.h);
-        for (const lx of [p.x + 2, p.x + p.w - 2]) {
-          for (const ly of [p.y - 22, p.y + p.h - 24]) this._lantern(ctx, lx, ly, time);
+        if (isTimber) {
+          for (const lx of [p.x + 2, p.x + p.w - 2]) {
+            for (const ly of [p.y - 22, p.y + p.h - 24]) this._lantern(ctx, lx, ly, time);
+          }
         }
       },
     };
@@ -835,9 +1042,15 @@ export class WorldRenderer {
     }
   }
 
-  _drawRock(ctx, p, ppu) {
+  _drawRock(ctx, p, ppu, map = null) {
+    const biome = map ? biomeIdAt(p.x, p.y, map) : null;
+    const style = (biome === 'ember' || biome === 'caldera' || map?.element === 'fire')
+      ? 'basalt'
+      : (biome === 'prism' || biome === 'sanctum' || biome === 'ruins')
+        ? 'prism'
+        : 'default';
     shadow(ctx, p.x + 3, p.y + 15, p.r * 1.22, p.r * 0.42, 0.34);
-    put(ctx, rockSprite(p, ppu), p.x, p.y);
+    put(ctx, rockSprite(p, ppu, style), p.x, p.y);
   }
 
   _drawPillar(ctx, p, time, ppu) {
@@ -952,11 +1165,22 @@ export class WorldRenderer {
       ctx.font = `700 9.5px ${UI_FONT}`;
       const label = guarded ? 'Warded Chest' : 'Treasure';
       const w = Math.ceil(ctx.measureText(label).width) + 14;
-      if (!this._overlapsMinimap(ch.x, ch.y, w / 2, -48, -33, mmRect)) {
+      const cyAbove = ch.y - 48;
+      const cyBelow = ch.y + 18;
+      let cy = null;
+      if (!this._overlapsMinimap(ch.x, cyAbove, w / 2 + 2, -2, 17, mmRect)) {
+        cy = cyAbove;
+      } else if (
+        !this._overlapsMinimap(ch.x, cyBelow, w / 2 + 2, -2, 17, mmRect) &&
+        cyBelow + 15 - Math.round(this.camY) <= (mmRect?.viewH || 9999) - 6
+      ) {
+        cy = cyBelow;
+      }
+      if (cy !== null) {
         this._plate(
           ctx,
           ch.x - w / 2,
-          ch.y - 48,
+          cy,
           w,
           15,
           guarded ? 'rgba(192, 132, 252, 0.65)' : 'rgba(245, 196, 81, 0.55)',
@@ -964,18 +1188,19 @@ export class WorldRenderer {
         );
         ctx.fillStyle = guarded ? '#e9d5ff' : '#fde68a';
         ctx.textAlign = 'center';
-        ctx.fillText(label, ch.x, ch.y - 37.3);
+        ctx.fillText(label, ch.x, cy + 10.7);
       }
       ctx.restore();
     });
   }
 
   _drawCamp(ctx, sq, cooling, time, ppu) {
+    if (sq.isHidden) return;
     const isBoss = !!(sq.isBoss || sq.boss);
     const col = sq.isGuardian ? '#c084fc' : (TIER_COLORS[sq.tier] || '#ff5a6a');
     const cy = sq.y - 26;
-    if (cooling) ctx.globalAlpha = 0.55;
-    shadow(ctx, sq.x, cy + 8, isBoss ? 66 : 62, 9, 0.24);
+    if (cooling) ctx.globalAlpha = 0.42;
+    shadow(ctx, sq.x, cy + 8, isBoss ? 66 : 62, 9, cooling ? 0.16 : 0.24);
     put(ctx, campSprite(sq.biome, col, isBoss, ppu), sq.x, cy);
     ctx.globalAlpha = 1;
     if (cooling) return;
@@ -1003,14 +1228,35 @@ export class WorldRenderer {
     flame(ctx, fx, fy, 7 + Math.sin(time * 11) * 0.7, 20 + Math.sin(time * 7) * 2.6, Math.sin(time * 5) * 2.4);
   }
 
-  _drawEnemySquad(ctx, sq, cooling, time, mmRect = null) {
+  _drawEnemySquad(ctx, sq, cooling, time, mmRect = null, playerPos = null, ppu = 2) {
+    if (sq.isHidden) return;
     if (cooling) {
-      if (!this._overlapsMinimap(sq.x, sq.y, 30, 0, 16, mmRect)) {
-        this._plate(ctx, sq.x - 28, sq.y + 1, 56, 15, 'rgba(148, 163, 184, 0.35)', 5);
-        ctx.fillStyle = '#94a3b8';
-        ctx.font = `600 9px ${UI_FONT}`;
-        ctx.textAlign = 'center';
-        ctx.fillText('Cleared', sq.x, sq.y + 11.6);
+      const isBoss = !!(sq.isBoss || sq.boss);
+      const isGuardian = !!sq.isGuardian;
+      const variant = isBoss ? 'boss' : isGuardian ? 'guardian' : 'patrol';
+      drawSparBanner(ctx, sq.x, sq.y, variant, time, ppu);
+
+      if (playerPos && Math.hypot(playerPos.x - sq.x, playerPos.y - sq.y) <= 150) {
+        this._labels.push(() => {
+          ctx.save();
+          ctx.font = `600 9.5px ${UI_FONT}`;
+          const label = `Spar · ${sq.name}`;
+          const w = Math.min(200, Math.ceil(ctx.measureText(label).width) + 16);
+          const bx = sq.x - w / 2;
+          const by = sq.y + 16;
+          if (!this._overlapsMinimap(sq.x, by, w / 2, 0, 16, mmRect)) {
+            const borderCol = isBoss
+              ? 'rgba(210, 184, 126, 0.5)'
+              : isGuardian
+                ? 'rgba(182, 160, 214, 0.5)'
+                : 'rgba(148, 163, 184, 0.42)';
+            this._plate(ctx, bx, by, w, 16, borderCol, 5);
+            ctx.fillStyle = isBoss ? '#e5d6b3' : isGuardian ? '#d8ccf0' : '#cbd5e1';
+            ctx.textAlign = 'center';
+            ctx.fillText(label, sq.x, by + 11.4, w - 10);
+          }
+          ctx.restore();
+        });
       }
       return;
     }
@@ -1103,9 +1349,19 @@ export class WorldRenderer {
       const badgeW = Math.max(118, Math.min(238, Math.max(nameW, totalRowW) + 22));
       const badgeH = 36;
       const bx = sx - badgeW / 2;
-      const by = sy - (isBoss || lead.isBoss ? 60 : 41) * scale - badgeH - 2;
+      const byAbove = sy - (isBoss || lead.isBoss ? 60 : 41) * scale - badgeH - 2;
+      const byBelow = sy + (isBoss || lead.isBoss ? 28 : 22) * scale + 6;
+      let by = null;
+      if (!this._overlapsMinimap(sx, byAbove, badgeW / 2 + 4, -2, badgeH + 2, mmRect)) {
+        by = byAbove;
+      } else if (
+        !this._overlapsMinimap(sx, byBelow, badgeW / 2 + 4, -2, badgeH + 2, mmRect) &&
+        byBelow + badgeH - Math.round(this.camY) <= (mmRect?.viewH || 9999) - 8
+      ) {
+        by = byBelow;
+      }
 
-      if (!this._overlapsMinimap(sx, by, badgeW / 2, 0, badgeH, mmRect)) {
+      if (by !== null) {
         const borderCol = isBoss
           ? 'rgba(245, 196, 81, 0.7)'
           : isGuardian
@@ -1116,7 +1372,7 @@ export class WorldRenderer {
         ctx.font = `700 11px ${UI_FONT}`;
         ctx.fillStyle = isBoss ? '#fde68a' : isGuardian ? '#f3e8ff' : '#f8fafc';
         ctx.textAlign = 'center';
-        ctx.fillText(titleStr, sx, by + 14.5);
+        ctx.fillText(titleStr, sx, by + 14.5, badgeW - 14);
 
         ctx.font = `600 9.5px ${UI_FONT}`;
         const rowStartX = sx - totalRowW / 2;
@@ -1541,7 +1797,8 @@ export class WorldRenderer {
     const mapW = map?.width || 1800;
     const mapH = map?.height || 1300;
     const mw = Math.min(152, Math.max(96, viewW * 0.23));
-    const mh = Math.min(130, Math.max(66, mw * (mapH / mapW)));
+    const maxH = viewH < 440 ? 108 : 130;
+    const mh = Math.min(maxH, Math.max(66, mw * (mapH / mapW)));
     const mx = viewW - mw - 12;
     const my = 12;
     return {
@@ -1549,10 +1806,12 @@ export class WorldRenderer {
       my,
       mw,
       mh,
-      mmLeft: viewW - mw - 18,
-      mmTop: 0,
-      mmRight: viewW,
-      mmBottom: 14 + mh + 12,
+      viewW,
+      viewH,
+      mmLeft: mx - 14,
+      mmTop: -64,
+      mmRight: viewW + 16,
+      mmBottom: my + mh + 16,
     };
   }
 
@@ -1666,9 +1925,10 @@ export class WorldRenderer {
 
     ctx.save();
     const compact = viewW < 500;
-    const maxAvailW = Math.max(136, Math.min(316, (mmRect ? mmRect.mmLeft : viewW - 120) - 22));
+    const maxAvailW = Math.max(136, Math.min(340, (mmRect ? mmRect.mmLeft : viewW - 120) - 22));
     const padX = compact ? 10 : 12;
     const dotSpace = 12;
+    const textAvailW = maxAvailW - padX * 2 - dotSpace;
 
     const clipText = (str, font, avail) => {
       ctx.font = font;
@@ -1680,23 +1940,47 @@ export class WorldRenderer {
       return { text: s, width: ctx.measureText(s).width };
     };
 
+    const wrapLines = (str, font, avail, maxLines = 2) => {
+      ctx.font = font;
+      const words = String(str).trim().split(/\s+/).filter(Boolean);
+      if (!words.length) return [];
+      const lines = [];
+      let cur = words[0];
+      for (let i = 1; i < words.length; i++) {
+        const next = `${cur} ${words[i]}`;
+        if (ctx.measureText(next).width <= avail) {
+          cur = next;
+        } else if (lines.length + 1 < maxLines) {
+          lines.push({ text: cur, width: ctx.measureText(cur).width });
+          cur = words[i];
+        } else {
+          const rest = [cur, ...words.slice(i)].join(' ');
+          lines.push(clipText(rest, font, avail));
+          return lines;
+        }
+      }
+      lines.push(clipText(cur, font, avail));
+      return lines;
+    };
+
     const primaryFont = compact ? `600 11px ${UI_FONT}` : `600 12px ${UI_FONT}`;
     const secondaryFont = compact ? `500 10px ${UI_FONT}` : `500 10.5px ${UI_FONT}`;
     const tipFont = `500 10px ${UI_FONT}`;
-    const p1 = clipText(primaryText, primaryFont, maxAvailW - padX * 2 - dotSpace);
-    const p2 = clipText(secondaryText, secondaryFont, maxAvailW - padX * 2 - dotSpace);
+    const p1 = clipText(primaryText, primaryFont, textAvailW);
+    const p2 = clipText(secondaryText, secondaryFont, textAvailW);
 
-    let p3 = null;
+    let tipLines = [];
     if ((map.index || 1) <= 4 && map.teachingTip && !compact && maxAvailW >= 220) {
       const sentences = String(map.teachingTip).split(/(?<=[.!?])\s+/).filter(Boolean);
       let shortTip = sentences[0] || String(map.teachingTip);
       if (shortTip.length < 28 && sentences[1]) shortTip = `${shortTip} ${sentences[1]}`;
-      p3 = clipText(`Tip: ${shortTip}`, tipFont, maxAvailW - padX * 2 - dotSpace);
+      tipLines = wrapLines(`Tip: ${shortTip}`, tipFont, textAvailW, 2);
     }
 
-    const contentW = Math.max(p1.width, p2.width, p3 ? p3.width : 0);
+    const tipMaxW = tipLines.reduce((m, l) => Math.max(m, l.width), 0);
+    const contentW = Math.max(p1.width, p2.width, tipMaxW);
     const pillW = Math.min(maxAvailW, Math.ceil(contentW) + padX * 2 + dotSpace);
-    const pillH = compact ? 38 : (p3 ? 56 : 42);
+    const pillH = compact ? 38 : (tipLines.length >= 2 ? 69 : tipLines.length === 1 ? 56 : 42);
     const px = 12;
     const py = 12;
 
@@ -1727,11 +2011,13 @@ export class WorldRenderer {
     ctx.fillStyle = expFull ? '#6ee7b7' : '#94a3b8';
     ctx.fillText(p2.text, px + padX + dotSpace, py + (compact ? 30 : 33));
 
-    // Optional 1-line early-map tip (Maps 1–4)
-    if (p3) {
+    // Optional early-map tip wrapped cleanly up to 2 short lines (Maps 1–4)
+    if (tipLines.length) {
       ctx.font = tipFont;
       ctx.fillStyle = '#7dd3fc';
-      ctx.fillText(p3.text, px + padX + dotSpace, py + 47);
+      tipLines.forEach((line, idx) => {
+        ctx.fillText(line.text, px + padX + dotSpace, py + 47 + idx * 13);
+      });
     }
     ctx.restore();
   }
@@ -1812,9 +2098,25 @@ export class WorldRenderer {
       ctx.stroke();
     }
 
-    // Enemy dots, Guardian purple/gold markers & pulsing Boss diamonds
+    // Cleared camp / Spar markers: subtle hollow muted rings drawn below live threats
     for (const sq of (map.enemySquads || [])) {
-      if (this._isEnemyDefeated(state, sq.id)) continue;
+      if (sq.isHidden || !this._isEnemyDefeated(state, sq.id)) continue;
+      const ex = mx + sq.x * sx;
+      const ey = my + sq.y * sy;
+      const isBoss = !!(sq.isBoss || sq.boss);
+      ctx.save();
+      ctx.globalAlpha = 0.55;
+      ctx.strokeStyle = isBoss ? '#dac288' : sq.isGuardian ? '#c4b5e0' : '#94a3b8';
+      ctx.lineWidth = isBoss ? 1.3 : 1.2;
+      ctx.beginPath();
+      ctx.arc(ex, ey, 2.5, 0, TAU);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // Active enemy dots, Guardian purple/gold markers & pulsing Boss diamonds
+    for (const sq of (map.enemySquads || [])) {
+      if (sq.isHidden || this._isEnemyDefeated(state, sq.id)) continue;
       const ex = mx + sq.x * sx;
       const ey = my + sq.y * sy;
       const isBoss = !!(sq.isBoss || sq.boss);
@@ -1884,14 +2186,16 @@ export class WorldRenderer {
   }
 
   _getMinimapArt(map) {
-    if (this._minimapArt && this._minimapArt.mapId === map.id) return this._minimapArt.cv;
+    if (this._minimapArt && this._minimapArt.mapId === map.id && this._minimapArt.mapRef === map) {
+      return this._minimapArt.cv;
+    }
     const mapW = map.width || 1800;
     const mapH = map.height || 1300;
     const k = 0.2;
     const cv = makeCanvas(mapW * k, mapH * k);
     const c = cv.getContext('2d');
     drawTerrainMinimap(c, cv.width, cv.height, map);
-    this._minimapArt = { mapId: map.id, cv };
+    this._minimapArt = { mapId: map.id, mapRef: map, cv };
     return cv;
   }
 

@@ -6,11 +6,21 @@ import { SKILLS } from './data/skills.js';
 import { getMap } from './data/world.js';
 import { BattleEngine } from './engine/battle.js';
 import { BattleRenderer } from './engine/battleRenderer.js';
+import {
+  findNearestWalkable,
+  findPath,
+  getMapNav,
+  hasLineOfSight,
+  isPointWalkable,
+  measurePathDistance,
+  resolveWorldMove,
+} from './engine/mapNav.js';
 import { sfx } from './engine/sfx.js';
 import { renderCharacterAvatarDataUrl } from './engine/sprites.js';
 import {
   addEquipmentToInventory,
   computeGlobalBonuses,
+  dismissLegacyPrompt,
   getActivePartyIds,
   getHighestUnlockedMapIndex,
   getMapExploration,
@@ -22,7 +32,7 @@ import {
   travelToMap,
 } from './engine/state.js';
 import { WorldRenderer } from './engine/worldRenderer.js';
-import { ModalManager } from './ui/modals.js';
+import { ModalManager, battleModifierInfo } from './ui/modals.js';
 
 const canvas = document.getElementById('gameCanvas');
 const ctx = canvas.getContext('2d');
@@ -76,12 +86,13 @@ const battleRenderer = new BattleRenderer();
 const keys = {};
 let moveTarget = null;
 let moveQueue = [];
-let pendingWorldInteract = null; // { type: 'town' | 'enemy', ref? }
+let pendingWorldInteract = null; // { type: 'town' | 'enemy' | 'spar', ref? }
 let curVx = 0;
 let curVy = 0;
 let walkPhase = 0;
 let stepAccum = 0.22;
 let blockedTimer = 0;
+let repathsLeft = 0;
 
 let isPointerDragging = false;
 let activePointerId = null;
@@ -93,7 +104,7 @@ let dragMoved = false;
 let lastCanvasW = 800;
 let lastCanvasH = 500;
 
-let nearbyAction = null; // { type: 'town' | 'enemy', ref, label }
+let nearbyAction = null; // { type: 'town' | 'enemy' | 'spar', ref, label }
 let lastBiomeId = '';
 let lastTime = performance.now();
 let animTime = 0;
@@ -145,242 +156,145 @@ function clearAllKeys() {
   for (const k of Object.keys(keys)) keys[k] = false;
 }
 
-// === PER-MAP COLLISION & PATHING HELPERS ===
-const PLAYER_RADIUS = 13;
-let cachedMapMetaId = null;
-let cachedMapMeta = null;
+// === MAP POSITION & PATHING HELPERS (geometry lives in engine/mapNav.js) ===
 
-function getActiveMapMeta() {
-  const map = getMap(state.currentMapId);
-  if (cachedMapMeta && cachedMapMetaId === map.id) return cachedMapMeta;
-  const props = map.props || [];
-  const river = props.find(p => p.type === 'river') || null;
-  const bridges = props.filter(p => p.type === 'bridge');
-  const solidCircles = props
-    .filter(p =>
-      p.type === 'rock' ||
-      p.type === 'tree' ||
-      p.type === 'pillar' ||
-      p.type === 'lava_pool' ||
-      p.type === 'crystal' ||
-      p.type === 'wind_spire'
-    )
-    .map(p => ({
-      x: p.x,
-      y: p.y,
-      type: p.type,
-      r: (p.r || 24) * (p.type === 'lava_pool' ? 0.85 : (p.type === 'crystal' || p.type === 'wind_spire') ? 0.68 : 0.72),
-    }));
+/** Reach of each interaction, in world px. */
+const FIGHT_BUMP_R = 36;     // walking into a live squad starts its encounter
+const FIGHT_PROMPT_R = 86;
+const SPAR_PROMPT_R = 70;    // cleared camps only ever offer a prompt
+const SPAR_TAP_R = 46;
+const ARRIVE_R = 76;         // a tapped squad opens once the player is this close
+const SQUAD_SAFE_R = 48;     // where closing a preview leaves the player, just clear of the bump
 
-  cachedMapMetaId = map.id;
-  cachedMapMeta = {
-    map,
-    width: map.width || 1800,
-    height: map.height || 1300,
-    town: map.town,
-    spawn: map.spawn || { x: map.town.x + 140, y: map.town.y },
-    river,
-    bridges,
-    solidCircles,
-  };
-  return cachedMapMeta;
-}
+/**
+ * Gatekeepers hold their whole bridge or doorway. The widest one (Maps 19 and 20) is only sealed
+ * from 76px up, so anything smaller lets the player hug a wall and slip past.
+ */
+const GATEKEEPER_ENGAGE_R = 80;
+const GATEKEEPER_SAFE_R = GATEKEEPER_ENGAGE_R + 12;
+const GATEKEEPER_PROMPT_R = GATEKEEPER_SAFE_R + 16; // still offers the fight after backing off
+
+/** Waypoint following: turn early when the next leg is in sight, otherwise walk right up to it. */
+const TURN_EARLY_R = 15;
+const TURN_EXACT_R = 4;
+const MAX_REPATHS = 2;
 
 function dist(ax, ay, bx, by) {
   return Math.hypot(ax - bx, ay - by);
 }
 
-function isOnBridge(meta, x, y, yPad = 8) {
-  return meta.bridges.some(b => x >= b.x - 6 && x <= b.x + b.w + 6 && y >= b.y + yPad && y <= b.y + b.h - yPad);
-}
-
-function isBlockedByBoundsOrRiver(meta, x, y) {
-  if (x < 24 || x > meta.width - 24 || y < 24 || y > meta.height - 24) return true;
-  const r = meta.river;
-  if (r && x >= r.x - 10 && x <= r.x + r.w + 10) {
-    if (!isOnBridge(meta, x, y, 8)) return true;
-  }
-  return false;
-}
-
-function canStandAt(meta, x, y) {
-  if (isBlockedByBoundsOrRiver(meta, x, y)) return false;
-  for (const c of meta.solidCircles) {
-    const minD = c.r + PLAYER_RADIUS;
-    const dx = x - c.x;
-    const dy = y - c.y;
-    if (dx * dx + dy * dy < minD * minD) return false;
-  }
-  return true;
+function movePlayerToSpawn() {
+  const map = getMap(state.currentMapId);
+  const { spawn } = getMapNav(map);
+  const p = findNearestWalkable(map, spawn.x, spawn.y) || spawn;
+  state.player.x = p.x;
+  state.player.y = p.y;
+  state.player.facing = p.x > map.town.x ? -1 : 1;
 }
 
 /**
- * Resolves player movement with riverbank sliding + smooth circular obstacle sliding.
+ * Guarantees the player stands on open ground that connects to Town. Saves made before a map was
+ * resculpted can otherwise load inside a cliff, in deep water, or in a sealed pocket.
  */
-function resolveWorldMove(prevX, prevY, nextX, nextY) {
-  const meta = getActiveMapMeta();
-  let x = prevX;
-  let y = prevY;
-
-  const clampedX = Math.max(24, Math.min(meta.width - 24, nextX));
-  if (!isBlockedByBoundsOrRiver(meta, clampedX, y)) {
-    x = clampedX;
+function ensureSafePlayerPosition() {
+  const map = getMap(state.currentMapId);
+  const { spawn } = getMapNav(map); // also bakes the grid now instead of on the first tap
+  const { x, y } = state.player;
+  const p = isPointWalkable(map, x, y) ? { x, y } : findNearestWalkable(map, x, y, 260);
+  if (!p || !measurePathDistance(map, spawn.x, spawn.y, p.x, p.y).reachable) {
+    movePlayerToSpawn();
+  } else if (p.x !== x || p.y !== y) {
+    state.player.x = p.x;
+    state.player.y = p.y;
+  } else {
+    return;
   }
-
-  const clampedY = Math.max(24, Math.min(meta.height - 24, nextY));
-  if (!isBlockedByBoundsOrRiver(meta, x, clampedY)) {
-    y = clampedY;
-  }
-
-  // Smooth circular obstacle sliding via iterative normal push-out
-  for (let iter = 0; iter < 2; iter++) {
-    for (const c of meta.solidCircles) {
-      const dx = x - c.x;
-      const dy = y - c.y;
-      const minD = c.r + PLAYER_RADIUS;
-      const d2 = dx * dx + dy * dy;
-      if (d2 < minD * minD) {
-        const d = Math.sqrt(d2);
-        const nx = d > 0.001 ? dx / d : 1;
-        const ny = d > 0.001 ? dy / d : 0;
-        const push = minD - d;
-        x += nx * push;
-        y += ny * push;
-      }
-    }
-  }
-
-  x = Math.max(24, Math.min(meta.width - 24, x));
-  y = Math.max(24, Math.min(meta.height - 24, y));
-
-  if (isBlockedByBoundsOrRiver(meta, x, y)) {
-    return { x: prevX, y: prevY };
-  }
-  return { x, y };
+  saveState(state);
 }
+
+/** Half again the bump radius, so a detour never brushes into the squad it is avoiding. */
+const AVOID_SQUAD_R = 56;
 
 /**
- * Builds a clean waypoint path, routing across the nearest bridge when tapping across a river.
+ * What a walk to (wx, wy) should bend around: live patrols, optional Guardians and Town's buildings.
+ * Whatever the player tapped, or already stands in, is left out. So are Gatekeepers: they are there
+ * to be fought, so a route never plans a way around one.
  */
-function buildMovePath(fromX, fromY, rawToX, rawToY) {
-  const meta = getActiveMapMeta();
-  let tx = Math.max(24, Math.min(meta.width - 24, rawToX));
-  let ty = Math.max(24, Math.min(meta.height - 24, rawToY));
+function getAvoidCircles(map, wx, wy) {
+  const { x, y } = state.player;
+  const targetSquadId = pendingWorldInteract?.type === 'enemy' ? pendingWorldInteract.ref.id : null;
+  const circles = (map.enemySquads || [])
+    .filter(sq => !sq.isGatekeeper && !state.defeatedEnemies?.[sq.id] && sq.id !== targetSquadId && dist(x, y, sq.x, sq.y) >= AVOID_SQUAD_R)
+    .map(sq => ({ x: sq.x, y: sq.y, r: AVOID_SQUAD_R, penalty: 500 }));
 
-  for (const c of meta.solidCircles) {
-    const dx = tx - c.x;
-    const dy = ty - c.y;
-    const minD = c.r + PLAYER_RADIUS + 4;
-    const d = Math.hypot(dx, dy);
-    if (d < minD) {
-      const ux = d > 0.001 ? dx / d : (fromX >= c.x ? 1 : -1);
-      const uy = d > 0.001 ? dy / d : (fromY >= c.y ? 1 : -1);
-      tx = Math.max(24, Math.min(meta.width - 24, c.x + ux * minD));
-      ty = Math.max(24, Math.min(meta.height - 24, c.y + uy * minD));
-    }
+  const { town } = map;
+  const r = Math.max(85, (town.radius || 150) * 0.72);
+  if (pendingWorldInteract?.type !== 'town' && dist(x, y, town.x, town.y) >= r && dist(wx, wy, town.x, town.y) >= r) {
+    circles.push({ x: town.x, y: town.y, r, penalty: 320 });
   }
-
-  const river = meta.river;
-  const bridges = meta.bridges;
-  if (!river || bridges.length === 0) {
-    return [{ x: tx, y: ty }];
-  }
-
-  const riverMinX = river.x - 10;
-  const riverMaxX = river.x + river.w + 10;
-  const riverMidX = river.x + river.w * 0.5;
-
-  if (tx >= riverMinX && tx <= riverMaxX && !isOnBridge(meta, tx, ty, 10)) {
-    tx = tx < riverMidX ? riverMinX - 10 : riverMaxX + 10;
-  }
-
-  const fromLeft = fromX < riverMinX;
-  const fromRight = fromX > riverMaxX;
-  const toLeft = tx < riverMinX;
-  const toRight = tx > riverMaxX;
-
-  if ((fromLeft && toRight) || (fromRight && toLeft)) {
-    const dx = tx - fromX;
-    if (Math.abs(dx) > 1) {
-      const yAtLeft = fromY + (ty - fromY) * ((riverMinX - fromX) / dx);
-      const yAtRight = fromY + (ty - fromY) * ((riverMaxX - fromX) / dx);
-      const clearStraight = bridges.some(
-        b => yAtLeft >= b.y + 14 && yAtLeft <= b.y + b.h - 14 && yAtRight >= b.y + 14 && yAtRight <= b.y + b.h - 14
-      );
-      if (clearStraight) {
-        return [{ x: tx, y: ty }];
-      }
-    }
-
-    let bestBridge = bridges[0];
-    let bestScore = Infinity;
-    for (const b of bridges) {
-      const by = b.y + b.h * 0.5;
-      const entryX = fromLeft ? b.x - 14 : b.x + b.w + 14;
-      const exitX = fromLeft ? b.x + b.w + 14 : b.x - 14;
-      const score = dist(fromX, fromY, entryX, by) + dist(exitX, by, tx, ty);
-      if (score < bestScore) {
-        bestScore = score;
-        bestBridge = b;
-      }
-    }
-
-    const by = bestBridge.y + bestBridge.h * 0.5;
-    const entryX = fromLeft ? bestBridge.x - 14 : bestBridge.x + bestBridge.w + 14;
-    const exitX = fromLeft ? bestBridge.x + bestBridge.w + 14 : bestBridge.x - 14;
-    const path = [];
-    if (dist(fromX, fromY, entryX, by) > 22) {
-      path.push({ x: entryX, y: by });
-    }
-    path.push({ x: exitX, y: by });
-    path.push({ x: tx, y: ty });
-    return path;
-  }
-
-  if (!fromLeft && !fromRight && (toLeft || toRight)) {
-    const curBridge = bridges.find(b => fromY >= b.y && fromY <= b.y + b.h);
-    if (curBridge) {
-      const by = curBridge.y + curBridge.h * 0.5;
-      const exitX = toLeft ? curBridge.x - 14 : curBridge.x + curBridge.w + 14;
-      if (Math.abs(ty - by) > curBridge.h * 0.45) {
-        return [{ x: exitX, y: by }, { x: tx, y: ty }];
-      }
-    }
-  }
-
-  return [{ x: tx, y: ty }];
+  return circles;
 }
 
-function setSmartMoveDestination(wx, wy) {
-  const path = buildMovePath(state.player.x, state.player.y, wx, wy);
+function setSmartMoveDestination(wx, wy, repaths = MAX_REPATHS) {
+  const map = getMap(state.currentMapId);
+  const path = findPath(map, state.player.x, state.player.y, wx, wy, { avoidCircles: getAvoidCircles(map, wx, wy) });
   moveTarget = path.shift() || null;
   moveQueue = path;
   blockedTimer = 0;
+  repathsLeft = repaths;
+}
+
+function stopWalking() {
+  moveTarget = null;
+  moveQueue = [];
+  blockedTimer = 0;
+}
+
+/** Close enough to interact, and not through a wall. Squads can stand on a prop, so arriving also counts. */
+function canReachSquad(sq, range) {
+  const { x, y } = state.player;
+  if (dist(x, y, sq.x, sq.y) >= range) return false;
+  return !moveTarget || hasLineOfSight(getMap(state.currentMapId), x, y, sq.x, sq.y);
 }
 
 /**
- * Gently nudges the player outside `minDist` px from an enemy squad so Encounter Preview never softlocks.
+ * Has the player just run into this live squad? Gatekeepers reach across their whole corridor, but
+ * never through a wall. The cooldown after closing a preview is no free pass either: a step closer
+ * to a Gatekeeper starts the encounter again, and only backing away or standing still does not.
  */
-function nudgePlayerAwayFromSquad(sq, minDist = 48) {
+function squadEngagesPlayer(map, sq, prevX, prevY) {
+  const { x, y } = state.player;
+  const d = dist(x, y, sq.x, sq.y);
+  const cooling = encounterCooldowns[sq.id] > 0;
+  if (!sq.isGatekeeper) return d < FIGHT_BUMP_R && !cooling;
+  if (d >= GATEKEEPER_ENGAGE_R) return false;
+  if (cooling && d >= dist(prevX, prevY, sq.x, sq.y)) return false;
+  return hasLineOfSight(map, x, y, sq.x, sq.y);
+}
+
+/**
+ * Gently nudges the player outside a squad's reach so Encounter Preview never softlocks. The nudge
+ * goes back the way they came. Beside a Gatekeeper it never swings round to the far side.
+ */
+function nudgePlayerAwayFromSquad(sq, minDist = sq?.isGatekeeper ? GATEKEEPER_SAFE_R : SQUAD_SAFE_R) {
   if (!sq) return;
-  const meta = getActiveMapMeta();
-  const dx = state.player.x - sq.x;
-  const dy = state.player.y - sq.y;
-  const d = Math.hypot(dx, dy);
+  const map = getMap(state.currentMapId);
+  const { x, y } = state.player;
+  const d = dist(x, y, sq.x, sq.y);
   if (d >= minDist) return;
 
-  const baseAngle = d > 0.01 ? Math.atan2(dy, dx) : Math.PI;
-  const offsets = [0, 0.5, -0.5, 1.0, -1.0, 1.6, -1.6, Math.PI];
-  for (const off of offsets) {
-    const a = baseAngle + off;
-    const nx = Math.max(24, Math.min(meta.width - 24, sq.x + Math.cos(a) * minDist));
-    const ny = Math.max(24, Math.min(meta.height - 24, sq.y + Math.sin(a) * minDist));
-    if (canStandAt(meta, nx, ny)) {
-      state.player.x = nx;
-      state.player.y = ny;
-      return;
-    }
-  }
+  const baseAngle = d > 0.01 ? Math.atan2(y - sq.y, x - sq.x) : Math.PI;
+  const turns = sq.isGatekeeper
+    ? [0, 0.25, -0.25, 0.5, -0.5, 0.75, -0.75, 1.0, -1.0]
+    : [0, 0.5, -0.5, 1.0, -1.0, 1.6, -1.6, Math.PI];
+  const spots = turns
+    .map(off => ({ x: sq.x + Math.cos(baseAngle + off) * minDist, y: sq.y + Math.sin(baseAngle + off) * minDist }))
+    .filter(p => isPointWalkable(map, p.x, p.y));
+  // Prefer a spot in plain sight, so the nudge never hops over a thin wall
+  const spot = spots.find(p => hasLineOfSight(map, x, y, p.x, p.y)) || (sq.isGatekeeper ? null : spots[0]);
+  if (!spot) return;
+  state.player.x = spot.x;
+  state.player.y = spot.y;
 }
 
 function openEncounterForSquad(sq, fromBump = false) {
@@ -390,12 +304,20 @@ function openEncounterForSquad(sq, fromBump = false) {
   encounterCooldowns[sq.id] = 2.0;
   lastEncounterPreviewSquad = sq;
   if (fromBump) {
-    nudgePlayerAwayFromSquad(sq, 48);
+    nudgePlayerAwayFromSquad(sq);
   }
   modals.openEncounterPreview(sq, (chosen) => {
     lastEncounterPreviewSquad = null;
     startBattle(chosen);
   });
+}
+
+/** Cleared camps never ambush: this only runs from an explicit tap, prompt button or key press. */
+function openSparForSquad(sq) {
+  if (!sq) return;
+  clearMovementState();
+  clearAllKeys();
+  modals.openEncounterPreview(sq, (chosen) => startBattle(chosen, { practice: true }), null, { practice: true });
 }
 
 function handleTravelMap(mapId) {
@@ -406,8 +328,7 @@ function handleTravelMap(mapId) {
   }
   clearMovementState();
   clearAllKeys();
-  cachedMapMetaId = null;
-  cachedMapMeta = null;
+  ensureSafePlayerPosition();
   nearbyAction = null;
   lastNearbyKey = '';
   lastBiomeId = '';
@@ -429,11 +350,12 @@ function handleReplaceState(newState) {
     summaryTimeoutId = null;
   }
   state = newState;
+  // Whoever loads a save code has already chosen it, so never ask them to start over on the next visit
+  if (state.pendingLegacyPrompt) dismissLegacyPrompt(state);
   saveState(state);
   clearMovementState();
   clearAllKeys();
-  cachedMapMetaId = null;
-  cachedMapMeta = null;
+  ensureSafePlayerPosition();
   nearbyAction = null;
   lastNearbyKey = '';
   lastBiomeId = '';
@@ -462,7 +384,7 @@ const modals = new ModalManager(
       const sq = lastEncounterPreviewSquad;
       lastEncounterPreviewSquad = null;
       encounterCooldowns[sq.id] = 2.0;
-      nudgePlayerAwayFromSquad(sq, 48);
+      nudgePlayerAwayFromSquad(sq);
     }
     renderTopBar();
     renderWorldControls();
@@ -526,7 +448,7 @@ function executeManualSkill(skillId, targetUnit) {
   return ok;
 }
 
-function startBattle(squadDef) {
+function startBattle(squadDef, { practice = false } = {}) {
   if (summaryTimeoutId) {
     clearTimeout(summaryTimeoutId);
     summaryTimeoutId = null;
@@ -552,14 +474,7 @@ function startBattle(squadDef) {
     summaryTimeoutId = setTimeout(() => {
       summaryTimeoutId = null;
       if (mode !== 'battle' || battle !== currentBattle) return;
-      modals.openBattleSummary(summary, () => {
-        if (!summary.won) {
-          const meta = getActiveMapMeta();
-          state.player.x = meta.spawn.x;
-          state.player.y = meta.spawn.y;
-          state.player.facing = meta.spawn.x > meta.town.x ? -1 : 1;
-          saveState(state);
-        }
+      const leaveBattle = () => {
         mode = 'world';
         battle = null;
         battleRenderer.hoveredUid = null;
@@ -572,9 +487,31 @@ function startBattle(squadDef) {
         worldControls.classList.remove('hidden');
         renderTopBar();
         renderWorldControls();
-      });
+      };
+      const backToWorld = () => {
+        if (!summary.won) {
+          movePlayerToSpawn();
+          saveState(state);
+        }
+        leaveBattle();
+      };
+      // Change Loadout stays beside the squad: closing the Party window lands on its preview, ready to Fight
+      const changeLoadout = () => {
+        const { squadDef, practice: wasPractice } = summary;
+        leaveBattle();
+        clearMovementState();
+        nudgePlayerAwayFromSquad(squadDef);
+        saveState(state);
+        modals.openSquad(null, () => (wasPractice ? openSparForSquad(squadDef) : openEncounterForSquad(squadDef)));
+      };
+      // Try Again keeps the terms of the lost fight and the player's spot on the map.
+      // Spar Again follows a win, so it only ever pays Practice rewards.
+      modals.openBattleSummary(summary, backToWorld, () => {
+        leaveBattle();
+        startBattle(summary.squadDef, { practice: summary.won || Boolean(summary.practice) });
+      }, changeLoadout);
     }, Math.round(450 / battleSpeed));
-  });
+  }, { practice });
 
   currentBattle.speedMult = battleSpeed;
   battle = currentBattle;
@@ -584,18 +521,18 @@ function startBattle(squadDef) {
 }
 
 function openTownWithFastTravel() {
-  const meta = getActiveMapMeta();
+  const { town } = getMap(state.currentMapId);
   const readyQ = countReadyQuests();
-  if (dist(state.player.x, state.player.y, meta.town.x, meta.town.y) > meta.town.radius + 90) {
-    state.player.x = meta.spawn.x;
-    state.player.y = meta.spawn.y;
-    state.player.facing = meta.spawn.x > meta.town.x ? -1 : 1;
+  let onDismiss = null;
+  if (dist(state.player.x, state.player.y, town.x, town.y) > town.radius + 90) {
+    movePlayerToSpawn();
     clearMovementState();
     saveState(state);
-    showToast(`Fast-traveled to ${meta.town.name}!`, '#38bdf8');
+    // Said once the Town window closes and the new spot is in view, instead of over its quest cards
+    onDismiss = () => showToast(`Fast-traveled to ${town.name}!`, '#38bdf8');
     renderTopBar();
   }
-  modals.openTown(readyQ > 0 ? 'quests' : 'inn');
+  modals.openTown(readyQ > 0 ? 'quests' : 'inn', onDismiss);
 }
 
 // === BADGE COUNTS, TOP BAR & WORLD CONTROLS ===
@@ -629,8 +566,18 @@ function countAtlasAlerts() {
 function checkExplorationCompletionToast(map) {
   const exp = getMapExploration(state, map.id);
   if (exp.complete && !exp.claimed) {
-    showToast(`100% ${map.name} Explored! Claim your bonus in the Atlas!`, '#facc15');
+    showToast(`100% ${map.name} Explored! Claim your bonus on the World Map!`, '#facc15');
   }
+}
+
+/** Practice and regional-rule pills. The rule is a button so its effect can be read by touch too. */
+function battlePillsHtml() {
+  if (mode !== 'battle' || !battle) return '';
+  const mod = battleModifierInfo(battle.battleModifier);
+  return `
+    ${battle.practice ? '<span class="practice-pill" title="Practice Spar: about 50% XP, 40% Silver and no Gold">PRACTICE</span>' : ''}
+    ${mod ? `<button class="mod-pill" id="btnModifier" style="--mod:${mod.color}" title="${mod.name}: ${mod.desc}" aria-label="Regional rule. ${mod.name}: ${mod.desc}"><span>${mod.name}</span></button>` : ''}
+  `;
 }
 
 function renderTopBar() {
@@ -644,7 +591,7 @@ function renderTopBar() {
   const battleActive = mode === 'battle' && battle && battle.phase !== 'victory' && battle.phase !== 'defeat';
 
   hudTop.innerHTML = `
-    <div class="top-left">
+    <div class="top-left ${mode === 'battle' ? 'in-battle' : ''}">
       <span class="brand">Aetherbound</span>
       <span class="zone-pill">${mode === 'battle' ? (battle?.squadDef.name || 'Battle') : `M${map.index} · ${map.name}`}</span>
       <span class="wallet-pill" title="Silver: Battles, Caches &amp; Gear · Gold: Quests, Bounties, Guardians &amp; Bosses">
@@ -652,12 +599,13 @@ function renderTopBar() {
         <span class="cur-val cur-gold"><span class="cur-dot"></span>${state.gold || 0}G</span>
       </span>
       <span class="lv-pill">Lv.${avgLv}</span>
+      ${battlePillsHtml()}
     </div>
     <div class="top-right">
       ${mode === 'world' ? `
         <button class="nav-btn" id="btnSquad" title="Squad &amp; Builds (P)">Squad</button>
         <button class="nav-btn ${readyQ > 0 ? 'is-active' : ''}" id="btnTown" title="Town, Quests &amp; Bounties (T)">Town${readyQ > 0 ? ` (${readyQ})` : ''}</button>
-        <button class="nav-btn ${atlasAlerts > 0 ? 'is-active' : ''}" id="btnAtlas" title="World Atlas (M)">Atlas${atlasAlerts > 0 ? ` (${atlasAlerts})` : ''}</button>
+        <button class="nav-btn ${atlasAlerts > 0 ? 'is-active' : ''}" id="btnAtlas" title="World Map (M)">Map${atlasAlerts > 0 ? ` (${atlasAlerts})` : ''}</button>
         <button class="nav-btn" id="btnGlobals" title="Global Bonuses &amp; Resonance (G)">Globals (${g.sources.length})</button>
       ` : `
         <button class="nav-btn ${autoBattle ? 'is-active' : ''}" id="btnAuto" title="Auto-Battle (A)" ${battleActive ? '' : 'disabled'}>Auto</button>
@@ -681,6 +629,10 @@ function renderTopBar() {
   bind('btnGlobals', () => modals.openGlobals());
   bind('btnAuto', () => toggleAutoBattle());
   bind('btnSpeed', () => toggleBattleSpeed());
+  bind('btnModifier', () => {
+    const mod = battleModifierInfo(battle?.battleModifier);
+    if (mod) showToast(`${mod.name}: ${mod.desc}`, mod.color);
+  });
   bind('btnGuide', () => modals.openGuide());
   bind('btnMute', () => {
     sfx.muted = !sfx.muted;
@@ -692,7 +644,6 @@ function renderTopBar() {
       clearTimeout(summaryTimeoutId);
       summaryTimeoutId = null;
     }
-    const meta = getActiveMapMeta();
     mode = 'world';
     battle = null;
     battleRenderer.hoveredUid = null;
@@ -702,12 +653,10 @@ function renderTopBar() {
     lastAutoTurnKey = '';
     lastSmartSelectTurnKey = '';
     clearMovementState();
-    state.player.x = meta.spawn.x;
-    state.player.y = meta.spawn.y;
-    state.player.facing = meta.spawn.x > meta.town.x ? -1 : 1;
+    movePlayerToSpawn();
     battleHud.classList.add('hidden');
     worldControls.classList.remove('hidden');
-    showToast(`Retreated to ${meta.town.name}.`, '#f59e0b');
+    showToast(`Retreated to ${getMap(state.currentMapId).town.name}.`, '#f59e0b');
     renderTopBar();
     renderWorldControls();
   });
@@ -751,7 +700,7 @@ function renderWorldControls() {
       <div class="world-action-slot">
         ${nearbyAction
           ? `<button class="btn-primary" id="btnContextAction">${nearbyAction.label}</button>`
-          : `<span class="xs muted">Tap map or WASD · P Squad · T Town · M Atlas · G Globals</span>`}
+          : `<span class="xs muted">Tap map or WASD · P Squad · T Town · M Map · G Globals</span>`}
       </div>
     </div>
   `;
@@ -775,6 +724,8 @@ function triggerNearbyAction() {
     modals.openTown(countReadyQuests() > 0 ? 'quests' : 'inn');
   } else if (nearbyAction.type === 'enemy') {
     openEncounterForSquad(nearbyAction.ref, false);
+  } else if (nearbyAction.type === 'spar') {
+    openSparForSquad(nearbyAction.ref);
   }
 }
 
@@ -974,9 +925,8 @@ function renderBattleHud() {
 // === WORLD UPDATE ===
 let lastNearbyKey = '';
 function updateWorld(dt) {
-  const meta = getActiveMapMeta();
-  const map = meta.map;
-  const town = meta.town;
+  const map = getMap(state.currentMapId);
+  const town = map.town;
 
   // Tick encounter & ward toast cooldowns
   for (const id of Object.keys(encounterCooldowns)) {
@@ -1038,29 +988,23 @@ function updateWorld(dt) {
       moveTarget = moveQueue.shift();
     }
     if (moveTarget) {
-      const dx = moveTarget.x - state.player.x;
-      const dy = moveTarget.y - state.player.y;
-      const d = Math.hypot(dx, dy);
-      const arriveRadius = moveQueue.length > 0 ? 15 : 7;
-      if (d < arriveRadius) {
-        if (moveQueue.length > 0) {
-          moveTarget = moveQueue.shift();
-          const ndx = moveTarget.x - state.player.x;
-          const ndy = moveTarget.y - state.player.y;
-          const nd = Math.hypot(ndx, ndy);
-          if (nd > 1) {
-            targetVx = (ndx / nd) * speed;
-            targetVy = (ndy / nd) * speed;
-            isAutoWalking = true;
-          }
-        } else {
-          moveTarget = null;
-          blockedTimer = 0;
-        }
+      const { player } = state;
+      let d = dist(player.x, player.y, moveTarget.x, moveTarget.y);
+      // Cut toward the next waypoint a little early, but only once the way there is really clear.
+      // Until then keep to the current leg, so tight corners never catch the player.
+      while (moveQueue.length > 0 && (d < TURN_EXACT_R || (
+        d < TURN_EARLY_R && hasLineOfSight(map, player.x, player.y, moveQueue[0].x, moveQueue[0].y)
+      ))) {
+        moveTarget = moveQueue.shift();
+        d = dist(player.x, player.y, moveTarget.x, moveTarget.y);
+      }
+      if (moveQueue.length === 0 && d < 7) {
+        stopWalking();
       } else {
-        const approachFactor = moveQueue.length === 0 && d < 28 ? Math.max(0.32, d / 28) : 1;
-        targetVx = (dx / d) * speed * approachFactor;
-        targetVy = (dy / d) * speed * approachFactor;
+        const slowR = moveQueue.length === 0 ? 28 : TURN_EARLY_R;
+        const v = speed * (d < slowR ? Math.max(0.32, d / slowR) : 1);
+        targetVx = ((moveTarget.x - player.x) / d) * v;
+        targetVy = ((moveTarget.y - player.y) / d) * v;
         isAutoWalking = true;
       }
     }
@@ -1082,7 +1026,7 @@ function updateWorld(dt) {
 
   if (curVx !== 0 || curVy !== 0) {
     if (Math.abs(curVx) > 8) state.player.facing = curVx > 0 ? 1 : -1;
-    const resolved = resolveWorldMove(prevX, prevY, prevX + curVx * dt, prevY + curVy * dt);
+    const resolved = resolveWorldMove(map, prevX, prevY, prevX + curVx * dt, prevY + curVy * dt);
     state.player.x = resolved.x;
     state.player.y = resolved.y;
   }
@@ -1094,10 +1038,10 @@ function updateWorld(dt) {
     if (movedDist < speed * dt * 0.16) {
       blockedTimer += dt;
       if (blockedTimer > 0.25) {
-        moveTarget = null;
-        moveQueue = [];
-        pendingWorldInteract = null;
-        blockedTimer = 0;
+        // Snagged off the planned line: plan again from here before giving up
+        const goal = moveQueue[moveQueue.length - 1] || moveTarget;
+        if (repathsLeft > 0) setSmartMoveDestination(goal.x, goal.y, repathsLeft - 1);
+        else stopWalking();
       }
     } else {
       blockedTimer = 0;
@@ -1205,16 +1149,29 @@ function updateWorld(dt) {
         modals.openTown(countReadyQuests() > 0 ? 'quests' : 'inn');
         return { isMoving: false, vx: 0, vy: 0, walkPhase, dt };
       }
-    } else if (pendingWorldInteract.type === 'enemy') {
-      const sq = pendingWorldInteract.ref;
-      if (!sq || state.defeatedEnemies?.[sq.id]) {
-        pendingWorldInteract = null;
-      } else if (dist(state.player.x, state.player.y, sq.x, sq.y) < 76) {
-        pendingWorldInteract = null;
-        openEncounterForSquad(sq, false);
+    } else if (canReachSquad(pendingWorldInteract.ref, ARRIVE_R)) {
+      const { type, ref } = pendingWorldInteract;
+      if (type === 'enemy') {
+        openEncounterForSquad(ref, false);
+        return { isMoving: false, vx: 0, vy: 0, walkPhase, dt };
+      }
+      // Wait for the finger to lift, so a drag that starts on a cleared camp still steers
+      if (!isPointerDragging) {
+        sfx.tap();
+        openSparForSquad(ref);
         return { isMoving: false, vx: 0, vy: 0, walkPhase, dt };
       }
     }
+    // The walk ended somewhere else, so forget the tap instead of springing it on the player later
+    if (!moveTarget && !isPointerDragging) pendingWorldInteract = null;
+  }
+
+  // Running into a live squad. Checked for all of them before any prompt, so none hides another.
+  const engaged = (map.enemySquads || [])
+    .find(sq => !state.defeatedEnemies?.[sq.id] && squadEngagesPlayer(map, sq, prevX, prevY));
+  if (engaged) {
+    openEncounterForSquad(engaged, true);
+    return { isMoving: false, vx: 0, vy: 0, walkPhase, dt };
   }
 
   // Check proximity to Town or active Enemy Squads
@@ -1225,13 +1182,20 @@ function updateWorld(dt) {
     for (const sq of map.enemySquads || []) {
       if (state.defeatedEnemies?.[sq.id]) continue;
       const d = dist(state.player.x, state.player.y, sq.x, sq.y);
-      if (d < 36 && !(encounterCooldowns[sq.id] > 0)) {
-        openEncounterForSquad(sq, true);
-        return { isMoving: false, vx: 0, vy: 0, walkPhase, dt };
-      }
-      if (d < 86) {
+      if (d < (sq.isGatekeeper ? GATEKEEPER_PROMPT_R : FIGHT_PROMPT_R)) {
         found = { type: 'enemy', ref: sq, label: `Inspect / Fight ${sq.name} (T${sq.tier} Lv.${sq.level})` };
         break;
+      }
+    }
+    // Live squads win the prompt. Cleared camps only ever offer it.
+    if (!found) {
+      let best = SPAR_PROMPT_R;
+      for (const sq of map.enemySquads || []) {
+        if (!state.defeatedEnemies?.[sq.id]) continue;
+        const d = dist(state.player.x, state.player.y, sq.x, sq.y);
+        if (d >= best) continue;
+        best = d;
+        found = { type: 'spar', ref: sq, label: `Spar: ${sq.name} [E]` };
       }
     }
   }
@@ -1262,9 +1226,8 @@ function handleCanvasTap(e) {
   const { cx, cy, w, h } = getCanvasLocalCoords(e);
 
   if (mode === 'world') {
-    const meta = getActiveMapMeta();
-    const map = meta.map;
-    const town = meta.town;
+    const map = getMap(state.currentMapId);
+    const town = map.town;
     const wp = worldRenderer.screenToWorld(cx, cy, w, h);
 
     // Tap on Town
@@ -1276,7 +1239,8 @@ function handleCanvasTap(e) {
         return;
       }
       pendingWorldInteract = { type: 'town' };
-      setSmartMoveDestination(meta.spawn.x, meta.spawn.y);
+      const { spawn } = getMapNav(map);
+      setSmartMoveDestination(spawn.x, spawn.y);
       return;
     }
 
@@ -1284,7 +1248,8 @@ function handleCanvasTap(e) {
     for (const sq of map.enemySquads || []) {
       if (state.defeatedEnemies?.[sq.id]) continue;
       if (dist(wp.x, wp.y, sq.x, sq.y) < 52) {
-        if (dist(state.player.x, state.player.y, sq.x, sq.y) < 140) {
+        if (dist(state.player.x, state.player.y, sq.x, sq.y) < 140
+          && hasLineOfSight(map, state.player.x, state.player.y, sq.x, sq.y)) {
           sfx.tap();
           openEncounterForSquad(sq, false);
           return;
@@ -1295,34 +1260,24 @@ function handleCanvasTap(e) {
       }
     }
 
-    // Tap on an uncollected node, silver cache, or unopened chest: snap straight onto it
-    let destX = wp.x;
-    let destY = wp.y;
+    // Tap on an uncollected node, silver cache, unopened chest or cleared camp: snap onto the nearest one
+    let dest = wp;
+    let nearest = Infinity;
     pendingWorldInteract = null;
-    for (const node of map.materialNodes || []) {
-      if (state.collectedNodes?.[node.id]) continue;
-      if (dist(wp.x, wp.y, node.x, node.y) < 38) {
-        destX = node.x;
-        destY = node.y;
-        break;
+    const snapTo = (list, taken, radius, interact = null) => {
+      for (const item of list || []) {
+        if (taken(item.id)) continue;
+        const d = dist(wp.x, wp.y, item.x, item.y);
+        if (d >= radius || d >= nearest) continue;
+        nearest = d;
+        dest = item;
+        pendingWorldInteract = interact ? { type: interact, ref: item } : null;
       }
-    }
-    for (const cache of map.silverCaches || []) {
-      if (state.collectedSilver?.[cache.id]) continue;
-      if (dist(wp.x, wp.y, cache.x, cache.y) < 36) {
-        destX = cache.x;
-        destY = cache.y;
-        break;
-      }
-    }
-    for (const ch of map.chests || []) {
-      if (state.openedChests?.[ch.id]) continue;
-      if (dist(wp.x, wp.y, ch.x, ch.y) < 42) {
-        destX = ch.x;
-        destY = ch.y;
-        break;
-      }
-    }
+    };
+    snapTo(map.materialNodes, id => state.collectedNodes?.[id], 38);
+    snapTo(map.silverCaches, id => state.collectedSilver?.[id], 36);
+    snapTo(map.chests, id => state.openedChests?.[id], 42);
+    snapTo(map.enemySquads, id => !state.defeatedEnemies?.[id], SPAR_TAP_R, 'spar');
 
     isPointerDragging = true;
     activePointerId = e.pointerId;
@@ -1336,7 +1291,7 @@ function handleCanvasTap(e) {
     } catch {
       // Ignore pointer capture errors
     }
-    setSmartMoveDestination(destX, destY);
+    setSmartMoveDestination(dest.x, dest.y);
   } else if (mode === 'battle' && battle && battle.phase === 'player_pick' && !autoBattle) {
     const actor = battle.activeUnit;
     const sk = SKILLS[battle.selectedSkillId];
@@ -1427,10 +1382,7 @@ window.addEventListener('keydown', (e) => {
   keys[e.key] = true;
 
   if (e.key === 'Escape') {
-    if (modals.isOpen()) {
-      modals.close();
-      return;
-    }
+    if (modals.isOpen()) modals.dismiss();
     return;
   }
 
@@ -1611,6 +1563,8 @@ function frame(now) {
 }
 
 // Initial boot
+ensureSafePlayerPosition();
 renderTopBar();
 renderWorldControls();
+if (state.pendingLegacyPrompt) modals.openLegacyPrompt();
 requestAnimationFrame(frame);

@@ -9,10 +9,11 @@ import {
 import { EQUIPMENT, GEAR_SETS, MATERIALS, TOWN_UPGRADES, TOME_PRICES } from '../data/items.js';
 import { BOUNTY_TEMPLATES, QUESTS, getQuestsForMap } from '../data/quests.js';
 import { SKILLS } from '../data/skills.js';
-import { MAPS, MAP_BY_ID, getMap } from '../data/world.js';
+import { MAPS, MAP_BY_ID, getMap, silverScale } from '../data/world.js';
 
 const SAVE_KEY = 'aetherbound_v2';
 const LEGACY_SAVE_KEY = 'aetherbound_proto_v1';
+export const SAVE_SCHEMA_VERSION = 2;
 
 export const CURRENCY_ORDER = ['silver', 'gold'];
 
@@ -107,6 +108,9 @@ export function createInitialState() {
   }
 
   const state = {
+    schemaVersion: SAVE_SCHEMA_VERSION,
+    legacyPromptDismissed: false,
+    pendingLegacyPrompt: false,
     currentMapId: map1.id,
     unlockedMaps: [map1.id],
     unlockedSystems: {
@@ -142,6 +146,7 @@ export function createInitialState() {
     townUpgrades: [],
     defeatedEnemies: {},     // cleared on restAtTown
     firstClearedEnemies: {}, // PERMANENT
+    defeatCounts: {},        // consecutive losses per squad (cleared on win)
     collectedNodes: {},      // PERMANENT
     collectedSilver: {},     // PERMANENT
     openedChests: {},        // PERMANENT
@@ -345,7 +350,19 @@ function migrateState(parsed) {
     bossesDefeated: Math.max(0, Number(parsed.stats?.bossesDefeated) || 0),
   };
 
+  const isLegacySchema = !parsed.schemaVersion || Number(parsed.schemaVersion) < SAVE_SCHEMA_VERSION;
+  const hasPriorProgress =
+    (Number(parsed.bronze) > 0) ||
+    (Number(parsed.stats?.battlesWon) > 0) ||
+    Object.keys(parsed.firstClearedEnemies || parsed.defeatedEnemies || {}).length > 0 ||
+    Object.values(parsed.roster || {}).some(r => r && ((Number(r.tier) || 1) > 1 || (Number(r.level) || 1) > 2));
+  const legacyPromptDismissed = Boolean(parsed.legacyPromptDismissed);
+  const pendingLegacyPrompt = Boolean(((isLegacySchema && hasPriorProgress) || parsed.pendingLegacyPrompt) && !legacyPromptDismissed);
+
   const merged = {
+    schemaVersion: SAVE_SCHEMA_VERSION,
+    legacyPromptDismissed,
+    pendingLegacyPrompt,
     currentMapId: validMapId,
     unlockedMaps: Array.from(unlockedSet),
     unlockedSystems: {
@@ -369,6 +386,11 @@ function migrateState(parsed) {
     townUpgrades,
     defeatedEnemies,
     firstClearedEnemies,
+    defeatCounts: Object.fromEntries(
+      Object.entries(parsed.defeatCounts || {})
+        .filter(([, v]) => Number.isFinite(Number(v)) && Number(v) > 0)
+        .map(([k, v]) => [k, Math.floor(Number(v))])
+    ),
     collectedNodes,
     collectedSilver,
     openedChests,
@@ -414,6 +436,29 @@ export function resetState() {
     // ignore storage errors
   }
   return createInitialState();
+}
+
+export function dismissLegacyPrompt(state) {
+  if (!state) return;
+  state.pendingLegacyPrompt = false;
+  state.legacyPromptDismissed = true;
+  saveState(state);
+}
+
+export function resetToFreshStoryState() {
+  try {
+    const prevRaw = localStorage.getItem(SAVE_KEY) || localStorage.getItem(LEGACY_SAVE_KEY);
+    if (prevRaw) localStorage.setItem('aetherbound_legacy_backup_v1', prevRaw);
+    localStorage.removeItem(SAVE_KEY);
+    localStorage.removeItem(LEGACY_SAVE_KEY);
+  } catch {
+    // ignore storage errors
+  }
+  const fresh = createInitialState();
+  fresh.legacyPromptDismissed = true;
+  fresh.pendingLegacyPrompt = false;
+  saveState(fresh);
+  return fresh;
 }
 
 // === PARTY & PROGRESSION HELPERS ===
@@ -1205,7 +1250,7 @@ export function claimMapExplorationBonus(state, mapId) {
 function createBountyFromTemplate(state, template) {
   const highest = getHighestUnlockedMapIndex(state);
   const rewardGold = template.gold.base + template.gold.perMap * highest;
-  const rewardSilver = Math.round(template.silver.base * Math.pow(1.21, highest - 1));
+  const rewardSilver = Math.round(template.silver.base * silverScale(highest));
   return {
     id: `bounty_${state.nextBountyUid++}`,
     templateId: template.id,

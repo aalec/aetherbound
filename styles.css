@@ -168,12 +168,15 @@ strong {
 
 .toast {
   position: fixed;
-  top: calc(max(env(safe-area-inset-top, 0px), 8px) + var(--top-h) + 20px);
-  left: 50%;
+  /* Just above the bottom bar, clear of the squad name, turn order and enemy plates */
+  bottom: calc(max(env(safe-area-inset-bottom, 0px), 8px) + var(--mini-h) + var(--action-h) + 40px);
+  left: 0;
+  right: 0;
   z-index: 200;
+  width: fit-content;
   max-width: min(92vw, 520px);
+  margin: 0 auto;
   padding: 8px 14px;
-  transform: translateX(-50%);
   background: var(--raised);
   border: 1px solid var(--line-strong);
   border-radius: var(--radius-sm);
@@ -184,13 +187,15 @@ strong {
   pointer-events: none;
 }
 
-.modal-backdrop:not(.hidden) ~ .toast {
-  top: auto;
-  bottom: calc(max(env(safe-area-inset-bottom, 0px), 8px) + 20px);
+.app-shell:has(#battleHud:not(.hidden)) ~ .toast {
+  bottom: calc(max(env(safe-area-inset-bottom, 0px), 8px) + var(--bhud-top-h) + var(--bhud-log-h) + var(--bhud-skills-h) + 48px);
 }
 
-.modal-backdrop:not(.hidden):has(.modal-foot) ~ .toast {
-  bottom: calc(max(env(safe-area-inset-bottom, 0px), 8px) + 76px);
+/* With a window open, a slim toast fits in the gap under it */
+.modal-backdrop:not(.hidden) ~ .toast {
+  bottom: max(env(safe-area-inset-bottom, 0px), 2px);
+  padding: 3px 12px;
+  font-size: 12.5px;
 }
 
 /* Top bar */
@@ -2381,8 +2386,7 @@ body.is-dragging-hero {
   white-space: nowrap;
 }
 
-.done-text,
-.done-mark {
+.done-text {
   color: var(--good);
 }
 
@@ -2438,151 +2442,141 @@ textarea::placeholder {
   color: var(--muted);
 }
 
-/* World Atlas */
+/* World Map window. worldMap.js styles everything inside the body. */
 
-.atlas-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 8px;
+.modal-card.modal-worldmap {
+  max-width: 1140px;
+  height: min(780px, 100%);
 }
 
-/* Every card is the same height, open or locked */
-.atlas-card {
+/* Practice tag, regional rule pill */
+
+.practice-pill,
+.mod-pill {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  height: 20px;
+  padding: 0 8px;
+  border-radius: 5px;
+  font-size: 11px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.practice-pill {
+  background: rgba(45, 212, 191, 0.14);
+  border: 1px solid rgba(45, 212, 191, 0.5);
+  color: #5eead4;
+  letter-spacing: 0.03em;
+}
+
+.mod-pill {
+  background: var(--card);
+  border: 1px solid var(--mod, var(--line-strong));
+  color: var(--mod, var(--text-soft));
+}
+
+.mod-pill > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.top-left > .practice-pill,
+.top-left > .mod-pill {
+  height: 24px;
+}
+
+.top-left > .mod-pill {
+  flex: 0 1 auto;
+  min-width: 62px;
+}
+
+.mod-line {
   display: flex;
-  flex-direction: column;
-  gap: 10px;
-  height: 148px;
-  padding: 12px;
+  align-items: center;
+  gap: 9px;
+  margin-bottom: 12px;
+  color: var(--text-soft);
+  font-size: 12.5px;
+}
+
+.practice-note {
+  margin-bottom: 10px;
+  color: var(--text-soft);
+  font-size: 13px;
+}
+
+.bounty-note {
+  margin-bottom: 8px;
+  color: var(--muted);
+  font-size: 12.5px;
+}
+
+/* One-time prompt for saves from before the overhaul */
+
+.legacy-card {
+  max-width: 520px;
+}
+
+.legacy-card .modal-body {
+  color: var(--text-soft);
+  font-size: 14px;
+  line-height: 1.55;
+}
+
+.legacy-warn {
+  margin-top: 10px;
+  color: var(--gold);
+  font-size: 13px;
+}
+
+.legacy-backup {
+  margin-top: 14px;
   background: var(--card);
   border: 1px solid var(--line);
   border-radius: var(--radius-sm);
 }
 
-.atlas-card.is-here {
-  border-color: var(--amber);
-}
-
-.atlas-card.is-locked {
-  background: transparent;
-}
-
-.is-locked .atlas-num,
-.is-locked .atlas-name > strong,
-.is-locked .atlas-unlock > div > strong {
-  color: var(--muted);
-}
-
-.is-locked .el-badge,
-.is-locked .atlas-unlock .avatar-thumb {
-  opacity: 0.6;
-}
-
-.atlas-head {
-  display: flex;
-  align-items: center;
-  gap: 11px;
-  height: 38px;
-}
-
-.atlas-num {
-  flex: none;
-  width: 26px;
-  font-size: 20px;
-  font-weight: 650;
-  text-align: center;
-}
-
-.atlas-id {
-  flex: 1 1 0;
-  min-width: 0;
-}
-
-.atlas-name {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  height: 20px;
-}
-
-.atlas-name > strong {
-  min-width: 0;
-  overflow: hidden;
-  font-size: 14.5px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.atlas-meta {
-  overflow: hidden;
-  color: var(--muted);
-  font-size: 12px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.atlas-action {
-  display: flex;
-  justify-content: flex-end;
-  flex: none;
-  min-width: 78px;
-}
-
-.here-tag {
-  color: var(--amber);
-  font-size: 12px;
-  font-weight: 600;
-  white-space: nowrap;
-}
-
-.atlas-unlock {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  height: 36px;
-  padding-left: 37px;
-}
-
-.atlas-unlock > div {
-  display: flex;
-  flex-direction: column;
-  flex: 1 1 0;
-  min-width: 0;
-  line-height: 17px;
-}
-
-.atlas-unlock strong {
-  overflow: hidden;
+.legacy-backup > summary {
+  padding: 9px 12px;
+  color: var(--text);
+  cursor: pointer;
   font-size: 13px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  font-weight: 600;
 }
 
-.system-thumb {
-  color: var(--amber);
+.legacy-backup > textarea {
+  display: block;
+  width: calc(100% - 24px);
+  margin: 0 12px;
+  padding: 8px 10px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11.5px;
+  line-height: 1.4;
+  resize: none;
+  word-break: break-all;
 }
 
-.atlas-stats {
+.legacy-backup-foot {
   display: flex;
-  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  padding: 9px 12px 11px;
+}
+
+.legacy-actions {
+  display: flex;
+  flex: none;
   gap: 8px;
-  height: 18px;
-  color: var(--text-soft);
-  font-size: 12.5px;
-  white-space: nowrap;
+  padding: 12px 14px;
+  border-top: 1px solid var(--line);
 }
 
-.atlas-stats > .is-done {
-  color: var(--good);
-}
-
-.atlas-lock {
-  display: -webkit-box;
-  overflow: hidden;
-  color: var(--muted);
-  font-size: 12.5px;
-  line-height: 17px;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
+.legacy-actions > .btn-primary {
+  flex: 1 1 auto;
 }
 
 /* Saved loadouts */
@@ -3322,6 +3316,18 @@ textarea::placeholder {
 
 /* Battle summary and save data */
 
+.advice-card {
+  border-color: var(--line-strong);
+}
+
+.advice-card > .section-lbl {
+  margin: 0;
+}
+
+.advice-card > p > strong {
+  margin: 0;
+}
+
 .summary-rewards {
   margin: 0 0 12px;
 }
@@ -3339,6 +3345,12 @@ textarea::placeholder {
 .xp-note.is-max {
   color: var(--gold);
   font-weight: 600;
+}
+
+.repeat-note {
+  margin: 10px 0;
+  color: var(--muted);
+  font-size: 12.5px;
 }
 
 .quest-ready {
@@ -3382,6 +3394,7 @@ textarea::placeholder {
 
 /* iOS zooms the page into any field under 16px */
 @media (pointer: coarse) {
+  .legacy-backup > textarea,
   .loadout-edit > input,
   .save-section > textarea {
     font-size: 16px;
@@ -3508,6 +3521,25 @@ textarea::placeholder {
   }
 }
 
+@media (max-width: 600px) {
+  #btnAutoEquipSquad {
+    height: auto;
+    min-height: 36px;
+  }
+
+  /* The defeat subtitle takes a second line instead of losing its end */
+  .modal-sub.is-wrap {
+    height: auto;
+    white-space: normal;
+  }
+
+  .modal-head:has(.is-wrap) {
+    height: auto;
+    min-height: 64px;
+    padding-block: 8px;
+  }
+}
+
 @media (max-width: 560px) {
   :root {
     --bar-pad: 8px;
@@ -3563,9 +3595,68 @@ textarea::placeholder {
     line-height: 22px;
   }
 
+  /* In battle the row belongs to the squad name, Practice tag and regional rule */
+  .in-battle > .brand,
+  .in-battle > .wallet-pill,
+  .in-battle > .lv-pill {
+    display: none;
+  }
+
+  .in-battle > .zone-pill {
+    order: 0;
+    padding: 0;
+    color: var(--text);
+    font-size: 13px;
+    font-weight: 600;
+  }
+
   .top-right,
   .top-actions {
     height: 32px;
+  }
+
+  .modal-foot {
+    padding: 0 10px;
+  }
+
+  .modal-foot .btn-primary {
+    min-width: 108px;
+  }
+
+  .summary-foot > button {
+    padding: 0 12px;
+  }
+
+  /* Defeat: Try Again takes a full row, the two ways out share the one below */
+  .summary-foot.is-defeat {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    height: auto;
+    padding: 10px;
+  }
+
+  .is-defeat > .btn-primary {
+    grid-column: 1 / -1;
+    order: -1;
+    height: 40px;
+  }
+
+  /* Three buttons only fit without the hint. The spar opens under a Practice tag anyway. */
+  .summary-foot > #btnSummarySquad ~ button .spar-word {
+    display: none;
+  }
+
+  .mod-line {
+    align-items: flex-start;
+  }
+
+  .legacy-actions {
+    flex-direction: column;
+  }
+
+  /* The squad name needs the room more than its rank does */
+  .boss-tag:has(+ .practice-pill) {
+    display: none;
   }
 
   .top-right > .nav-btn,
@@ -3856,10 +3947,6 @@ textarea::placeholder {
     white-space: normal;
   }
 
-  .atlas-grid {
-    grid-template-columns: minmax(0, 1fr);
-  }
-
   /* Loadouts stack the name over its action */
   .loadout-slots {
     gap: 4px;
@@ -3867,7 +3954,7 @@ textarea::placeholder {
 
   .loadout-cell {
     flex-direction: column;
-    height: 60px;
+    height: 68px;
   }
 
   .loadout-name {
@@ -3882,7 +3969,7 @@ textarea::placeholder {
 
   .loadout-go {
     width: 100%;
-    height: 28px;
+    min-height: 36px;
     border-top: 1px solid var(--line) !important;
     border-left: 0 !important;
   }
@@ -3893,6 +3980,11 @@ textarea::placeholder {
 
   .loadout-edit > input {
     flex: 1 1 0;
+    height: 36px;
+  }
+
+  .loadout-edit > button {
+    min-height: 36px;
   }
 
   .resonance {
@@ -4018,7 +4110,7 @@ textarea::placeholder {
   :root {
     --bar-pad: 4px;
     --bar-gap: 4px;
-    --top-h: 36px;
+    --top-h: 38px;
     --mini-h: 40px;
     --bhud-top-h: 30px;
     --bhud-skills-h: 56px;
@@ -4035,7 +4127,8 @@ textarea::placeholder {
   }
 
   .nav-btn {
-    height: 28px;
+    height: 32px;
+    min-height: 32px;
     padding: 0 10px;
     font-size: 12.5px;
   }
@@ -4055,6 +4148,16 @@ textarea::placeholder {
 
   .zone-pill {
     line-height: 22px;
+  }
+
+  .in-battle > .brand,
+  .in-battle > .lv-pill {
+    display: none;
+  }
+
+  .mod-line {
+    margin-bottom: 6px;
+    font-size: 12px;
   }
 
   .mini-card {
@@ -4240,6 +4343,33 @@ textarea::placeholder {
 
   .wallet-note {
     display: none;
+  }
+
+  /* The hero pane is narrow here, so let a long Global Bonus take the lines it needs */
+  .trait > p {
+    height: auto;
+    min-height: 34px;
+    overflow: visible;
+    overflow-wrap: anywhere;
+    white-space: normal;
+  }
+
+  /* The action row is hidden in this layout, so the bottom bar is one strip */
+  .toast {
+    bottom: calc(max(env(safe-area-inset-bottom, 0px), 3px) + var(--mini-h) + 22px);
+  }
+
+  .app-shell:has(#battleHud:not(.hidden)) ~ .toast {
+    bottom: calc(max(env(safe-area-inset-bottom, 0px), 3px) + var(--bhud-top-h) + var(--bhud-skills-h) + 26px);
+  }
+
+  /* Windows fill the screen here, so stay on the bottom edge but clear of any buttons */
+  .modal-backdrop:not(.hidden) ~ .toast {
+    bottom: max(env(safe-area-inset-bottom, 0px), 8px);
+  }
+
+  .modal-backdrop:not(.hidden):has(.modal-foot) ~ .toast {
+    bottom: calc(max(env(safe-area-inset-bottom, 0px), 8px) + 52px);
   }
 }
 

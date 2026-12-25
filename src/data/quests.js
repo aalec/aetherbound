@@ -78,8 +78,8 @@ export const QUESTS = [
     react(6), { gold: 26, tome: 'soothing_rain' }),
 
   // === MAP 3 · KINDLE STEPPE ===
-  story(3, 'Fuel for the Fire', 'Trigger 6 Elemental Reactions in total: Prime a foe with one element, then hit it with another. The Flame Sweep Tome near town makes it easy.', 'Lv.12',
-    react(6), { silver: 100, gold: 27, mats: { ember_shard: 4 } }),
+  story(3, 'Clear the Steppe', 'Defeat 3 different squads across Kindle Steppe.', 'Lv.12',
+    beatOnMap(3, 3), { silver: 100, gold: 27, mats: { ember_shard: 4 } }),
   bossStory(3, 'The Kindlemane Warlord', 'Defeat the Kindlemane Warlord at Cindermouth.', 'Lv.17',
     beat('m3_boss_1'), { silver: 140, gold: 64, unlockChar: 'pyra' }),
   guardianQuest(3, 'Drake Hunter', 'Optional: bring down the Cinderback Drake without letting it burn your front line.', 'Lv.16',
@@ -255,7 +255,7 @@ export function getQuestsForMap(mapId) {
 /**
  * Repeatable Town Bounty contracts. `highest` is the index of the furthest unlocked map:
  *   rewardGold   = gold.base   + gold.perMap   * highest
- *   rewardSilver = silver.base * 1.21 ^ (highest - 1)     (tracks patrol Silver)
+ *   rewardSilver = silver.base * silverScale(highest)     (world.js: tracks patrol Silver)
  *
  * `event` is the bounty event that advances it. {n} is replaced by the target.
  * With `onHighestMap`, only progress on the furthest unlocked map counts.

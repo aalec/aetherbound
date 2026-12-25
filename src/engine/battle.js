@@ -2,6 +2,7 @@ import { CHAR_BY_ID, TIER_LEVEL_CAPS } from '../data/characters.js';
 import { ELEMENTS, getElementMultiplier, resolveReaction } from '../data/elements.js';
 import { QUESTS } from '../data/quests.js';
 import { SKILLS } from '../data/skills.js';
+import { getMap } from '../data/world.js';
 import {
   computeCharacterStats,
   computeGlobalBonuses,
@@ -13,6 +14,51 @@ import {
   xpNeededForLevel,
 } from './state.js';
 import { sfx } from './sfx.js';
+
+export const BATTLE_MODIFIERS = {
+  high_tide: {
+    id: 'high_tide',
+    name: 'High Tide',
+    color: '#38bdf8',
+    desc: 'Water skills +12% dmg/heal; Mire Bind reactions +20% dmg.',
+  },
+  kindle_updraft: {
+    id: 'kindle_updraft',
+    name: 'Kindle Updraft',
+    color: '#fb923c',
+    desc: 'Fire skills & Burn +15% dmg; Water hitting Burning foes heals caster 6% HP.',
+  },
+  tailwinds: {
+    id: 'tailwinds',
+    name: 'Tailwinds',
+    color: '#34d399',
+    desc: 'Back-row units (both sides) gain +12% effective Speed.',
+  },
+  cavern_echo: {
+    id: 'cavern_echo',
+    name: 'Cavern Echo',
+    color: '#f59e0b',
+    desc: 'AoE & Row skills +12% dmg; Shields absorb +10% more.',
+  },
+  prism_refraction: {
+    id: 'prism_refraction',
+    name: 'Prism Refraction',
+    color: '#e879f9',
+    desc: 'All Elemental Reactions +18% dmg & refund +1 Focus (once/turn).',
+  },
+  abyssal_pressure: {
+    id: 'abyssal_pressure',
+    name: 'Abyssal Pressure',
+    color: '#60a5fa',
+    desc: 'Heroes start with +1 Focus; healing skills restore +12% more.',
+  },
+  volcanic_surge: {
+    id: 'volcanic_surge',
+    name: 'Volcanic Surge',
+    color: '#ef4444',
+    desc: 'Front-row units gain +12% ATK and take +8% more damage.',
+  },
+};
 
 const ENEMY_SKILL_COOLDOWNS = {
   soothing_rain: 4,
@@ -45,8 +91,9 @@ const SHIFT_PRISM_CYCLE = ['earth', 'water', 'fire', 'wind', 'prism'];
 
 // === PACING: one at-level patrol win pays this fraction of a level ===
 // Tier 1 starts generous (first maps teach) and settles by Lv.12, so Lv.20 lands around Map 4-5.
-const T1_XP_FRAC = { early: 0.42, late: 0.15, fromLv: 4, toLv: 12 };
-const TIER_XP_FRAC = { 2: 0.18, 3: 0.17, 4: 0.16, 5: 0.16 };
+const T1_XP_FRAC = { early: 0.42, late: 0.115, fromLv: 4, toLv: 12 };
+const TIER_XP_FRAC = { 2: 0.145, 3: 0.15, 4: 0.15, 5: 0.15 };
+const PREV_TIER_XP_SLOPE = 0.02; // how much a Tier 2+ squad's floor payout grows per level
 const XP_BUDGET_MIN = 24;
 
 function xpFrac(level, tier) {
@@ -68,10 +115,10 @@ function squadXpBudget(level, tier) {
   // The previous cap squad may itself have been lifted by its own floor, so clear its real payout too
   // (1.12 also covers the level-gap bonus a hero one level under the cap gets)
   const prevPaid = squadXpBudget(prevCap, tier - 1);
-  return Math.max(own, prevBest * (1 + level * 0.03), prevPaid * (1.12 + level * 0.005));
+  return Math.max(own, prevBest * (1 + level * PREV_TIER_XP_SLOPE), prevPaid * (1.12 + level * 0.005));
 }
 
-// === GUARDIAN MECHANICS ===
+// === GUARDIAN / TACTICAL MECHANICS ===
 const SHELL_PCT = 0.30;           // Stone Shell: Shield per cast, fraction of max HP
 const SHELL_NORMAL_MULT = 0.6;    // ordinary hits glance off the Shell
 const SHELL_WIND_MULT = 1.5;
@@ -82,10 +129,35 @@ const THORNS_RANGED_MULT = 1.2;
 const THORNS_RECOIL_PCT = 0.22;   // of the attacker's max HP
 const MEND_ALL_PCT = 0.12;        // Tide Mend, whole squad
 const MEND_LOWEST_PCT = 0.18;     // Tide Mend, `mendTarget: 'lowest'`
+const FROST_LOCK_DRAIN = 16;      // Frost Lock: Turn Gauge drained on hit
+const FROST_STAGGER_PCT = 0.08;   // Frost Lock: stagger damage on Fire/Cleanse shatter
+const MIRROR_COUNTER_MULT = 0.55; // Mirror Counter: counter-slash ATK multiplier
+const LINKED_TWINS_REVIVE_TURNS = 2;
+const LINKED_TWINS_REVIVE_PCT = 0.35;
+const SIPHON_ATK_PER_STACK = 0.12;
+const SIPHON_MAX_STACKS = 3;
+const OVERDRIVE_STAGGER_PCT = 0.12;
+const OVERDRIVE_PUSHBACK = 40;
 
 // === AUTO AI WEIGHTS (each bonus is a flat part + a share of the hit's estimated damage) ===
 const THREAT_FLAT = 20;
 const THREAT_DMG = 0.3;
+
+/** Heroes leave a lost battle with at least this share of their HP. */
+const DEFEAT_HP_FLOOR = 0.6;
+
+/**
+ * XP for losing, so that it never beats winning: a small consolation on the first defeat by a squad,
+ * then nothing until that squad is beaten. The cap is a share of the hero's current level, measured
+ * after grantActionXp's own bonuses (CATCH_UP_XP is the most its level-gap boost can add).
+ */
+const DEFEAT_XP_MULT = 0.15;
+const DEFEAT_XP_LEVEL_SHARE = 0.12;
+const DEFEAT_XP_MIN_CAP = 5;
+const CATCH_UP_XP = 1.35;
+
+/** Sideways spread for floaters that share a unit, so a burst fans out around its own target. */
+const FLOATER_FAN = [0, -18, 18, -10, 10];
 const HEALER_FLAT = 40;
 const HEALER_DMG = 0.4;
 const SHELL_BREAK_SCORE = 90;
@@ -93,7 +165,7 @@ const HEAL_RESERVE_PENALTY = 30;
 const SHELL_RESERVE_PENALTY = 60;
 
 // === SOFT ENRAGE ===
-const ENRAGE_TURN = 50;
+const ENRAGE_TURN = 60;
 const ENRAGE_ATK_PER_TURN = 0.12;
 
 /** Knockback on a unit that is mid-turn (gauge already reset) carries over as debt to its next turn. */
@@ -108,17 +180,22 @@ function passiveVal(unit) {
 }
 
 export class BattleEngine {
-  constructor(state, squadDef, onFinish) {
+  constructor(state, squadDef, onFinish, options = {}) {
     this.state = state;
     this.squadDef = squadDef;
     this.onFinish = onFinish;
+    this.practice = Boolean(options?.practice);
+    const map = state?.currentMapId ? getMap(state.currentMapId) : null;
+    this.battleModifier = squadDef?.battleModifier || map?.battleModifier || null;
+    this._prismRefractTurn = -1;
     this.globals = computeGlobalBonuses(state);
     this.resonance = computeTeamResonance(state);
 
     this.turnCount = 0;
     const resFocus = this.resonance.unlocked ? Math.floor(this.resonance.totals.startFocus || 0) : 0;
-    this.focus = Math.min(5, 2 + Math.floor(this.globals.startFocus || 0) + resFocus);
+    const modFocus = this._modId() === 'abyssal_pressure' ? 1 : 0;
     this.maxFocus = 5;
+    this.focus = Math.min(this.maxFocus, 2 + Math.floor(this.globals.startFocus || 0) + resFocus + modFocus);
     this.activeUnit = null;
     this.selectedSkillId = null;
     this.phase = 'init'; // 'player_pick' | 'animating' | 'victory' | 'defeat'
@@ -183,6 +260,7 @@ export class BattleEngine {
         buffs: { atk: 0, atkT: 0, def: 0, defT: 0, spd: 0, spdT: 0 },
         debuffs: { atk: 0, atkT: 0, def: 0, defT: 0, spd: 0, spdT: 0, burn: 0, burnT: 0, burnSourceUid: null },
         tauntT: 0,
+        stunT: 0,
         hearthStacks: 0,
         turnsTaken: 0,
         lunge: 0,
@@ -195,6 +273,7 @@ export class BattleEngine {
         const pct = passiveVal(unit);
         unit.shield = Math.round(unit.maxHp * pct * (1 + unit.shieldPct));
       }
+      unit.startHpPct = unit.hp / unit.maxHp;
       this.allies.push(unit);
     };
 
@@ -242,7 +321,12 @@ export class BattleEngine {
         buffs: { atk: 0, atkT: 0, def: 0, defT: 0, spd: 0, spdT: 0 },
         debuffs: { atk: 0, atkT: 0, def: 0, defT: 0, spd: 0, spdT: 0, burn: 0, burnT: 0, burnSourceUid: null },
         tauntT: 0,
+        stunT: 0,
         charging: false,
+        frostBrokenT: 0,
+        mirrorActive: false,
+        reviveCountdown: 0,
+        siphonStacks: 0,
         turnsTaken: 0,
         lunge: 0,
         hitFlash: 0,
@@ -251,9 +335,17 @@ export class BattleEngine {
 
     // Soft Action-XP budget scales with enemy squad power so stalling never breaks balance
     this.totalEnemyPower = this.enemies.reduce((s, e) => s + e.maxHp, 0);
-    this.addLog(`Encountered ${squadDef.name} (Tier ${squadDef.tier} · Lv.${squadDef.level})!`);
+    if (this.practice) {
+      this.addLog(`[PRACTICE SPAR] ${squadDef.name} (Tier ${squadDef.tier} · Lv.${squadDef.level}) — 50% XP, 40% Silver, 0 Gold.`);
+    } else {
+      this.addLog(`Encountered ${squadDef.name} (Tier ${squadDef.tier} · Lv.${squadDef.level})!`);
+    }
     if (squadDef.mechanic && squadDef.mechanicName) {
       this.addLog(`Mechanic: ${squadDef.mechanicName} — ${squadDef.mechanicTip || ''}`);
+    }
+    const modDef = BATTLE_MODIFIERS[this._modId()];
+    if (modDef) {
+      this.addLog(`Field Modifier: ${modDef.name} — ${modDef.desc}`);
     }
     if (this.resonance.unlocked && this.resonance.active.length > 0) {
       this.addLog(`Resonance active: ${this.resonance.active.map(r => r.name).join(' · ')}`);
@@ -269,11 +361,73 @@ export class BattleEngine {
     return (side === 'ally' ? this.allies : this.enemies).filter(u => u.hp > 0);
   }
 
+  _modId() {
+    return typeof this.battleModifier === 'string' ? this.battleModifier : (this.battleModifier?.id || null);
+  }
+
   _isMechanicHost(unit) {
     if (!unit || unit.side !== 'enemy' || !this.squadDef?.mechanic) return false;
     if (unit.isGuardian || unit.isBoss) return true;
     const hasFlagged = this.enemies.some(e => e.isGuardian || e.isBoss);
     return !hasFlagged && unit === this.enemies[0];
+  }
+
+  _hasFrostLock(unit) {
+    return this.squadDef?.mechanic === 'frost_lock' && this._isMechanicHost(unit) && unit.hp > 0 && !(unit.frostBrokenT > 0);
+  }
+
+  _isMirrorBreaker(sk, skillId) {
+    if (!sk) return false;
+    return (
+      sk.targetType === 'enemy_all' ||
+      sk.targetType === 'enemy_row' ||
+      sk.targetType === 'enemy_pierce' ||
+      !!sk.pierce ||
+      !!sk.breakShell ||
+      isShellBreaker(sk) ||
+      !!sk.cleanse ||
+      !!sk.dispel ||
+      skillId === 'crag_breaker' ||
+      skillId === 'cinder_pierce'
+    );
+  }
+
+  _isOverdriveInterrupt(sk, actor, reaction) {
+    if (!sk) return !!reaction;
+    return (
+      !!reaction ||
+      (sk.pushback || 0) > 0 ||
+      !!sk.stun ||
+      !!sk.breakShell ||
+      isShellBreaker(sk) ||
+      actor?.passive?.id === 'permafrost'
+    );
+  }
+
+  _onUnitDefeated(unit) {
+    if (!unit) return;
+    unit.charging = false;
+    unit.mirrorActive = false;
+    unit.tauntT = 0;
+    unit.stunT = 0;
+
+    // Linked Twins: when one of the first two enemy units falls while the other lives, start 2-turn revive countdown
+    if (this.squadDef?.mechanic === 'linked_twins' && unit.side === 'enemy' && this.enemies.length >= 2) {
+      const twins = this.enemies.slice(0, 2);
+      if (twins.includes(unit)) {
+        const other = twins[0] === unit ? twins[1] : twins[0];
+        if (other && other.hp > 0) {
+          unit.reviveCountdown = LINKED_TWINS_REVIVE_TURNS;
+          this.pushFloater(unit, `SOUL LINK: ${LINKED_TWINS_REVIVE_TURNS}t`, '#e879f9', true);
+          this.pushFx('ring', { fromUnit: other, toUnit: unit, color: '#e879f9', label: 'SOUL LINK', dur: 0.55 });
+          this.showBanner(`Soul Link! ${unit.name} revives in ${unit.reviveCountdown}t — defeat ${other.name} first!`, '#e879f9', 2.4);
+          this.addLog(`Soul Link! Defeat ${other.name} within ${LINKED_TWINS_REVIVE_TURNS} turns or ${unit.name} revives!`);
+        } else {
+          twins[0].reviveCountdown = 0;
+          twins[1].reviveCountdown = 0;
+        }
+      }
+    }
   }
 
   effStat(u, stat) {
@@ -282,13 +436,22 @@ export class BattleEngine {
       const perStack = u.passive?.id === 'hearthblood' ? passiveVal(u) : (0.07 + ((u.tier || 1) - 1) * 0.02);
       base *= 1 + u.hearthStacks * perStack;
     }
+    if (stat === 'atk' && (u.siphonStacks || 0) > 0) {
+      base *= 1 + u.siphonStacks * SIPHON_ATK_PER_STACK;
+    }
+    if (stat === 'atk' && u.row === 'front' && this._modId() === 'volcanic_surge') {
+      base *= 1.12;
+    }
+    if (stat === 'spd' && u.row === 'back' && this._modId() === 'tailwinds') {
+      base *= 1.12;
+    }
     if (stat === 'atk' && u.side === 'enemy') base *= this.getEnrageMult();
     const buff = u.buffs[stat + 'T'] > 0 ? u.buffs[stat] : 0;
     const deb = u.debuffs[stat + 'T'] > 0 ? u.debuffs[stat] : 0;
     return Math.max(4, base * (1 + buff - deb));
   }
 
-  /** Enemy ATK multiplier: 1 until turn 50, then +12% per turn so stalemates always resolve. */
+  /** Enemy ATK multiplier: 1 until ENRAGE_TURN, then +12% per turn so stalemates always resolve. */
   getEnrageMult() {
     return this.turnCount < ENRAGE_TURN ? 1 : 1 + (this.turnCount - ENRAGE_TURN + 1) * ENRAGE_ATK_PER_TURN;
   }
@@ -342,6 +505,9 @@ export class BattleEngine {
 
   pushFloater(unit, text, color = '#ffffff', big = false) {
     const dur = big ? 1.25 : 0.95;
+    // Take the first sideways slot no live text on this unit is using. battleRenderer.js stacks them.
+    const taken = this.fx.filter(f => f.type === 'floater' && f.uid === unit.uid).map(f => f.ox);
+    const ox = FLOATER_FAN.find(x => !taken.includes(x)) ?? FLOATER_FAN[taken.length % FLOATER_FAN.length];
     this.fx.push({
       type: 'floater',
       uid: unit.uid,
@@ -352,7 +518,7 @@ export class BattleEngine {
       dur,
       life: dur,
       maxLife: dur,
-      ox: (Math.random() - 0.5) * 26,
+      ox,
     });
   }
 
@@ -375,8 +541,8 @@ export class BattleEngine {
     this.pushFx('projectile', { fromUnit, toUnit, color, dur: 0.28 });
   }
 
-  showBanner(text, color = '#facc15') {
-    this.banner = { text, color, t: 0, dur: 1.6 };
+  showBanner(text, color = '#facc15', dur = 1.6) {
+    this.banner = { text, color, t: 0, dur };
   }
 
   getTurnDecay() {
@@ -440,7 +606,8 @@ export class BattleEngine {
 
     if (!ignoreShield && target.shield > 0) {
       const hadShield = target.shield;
-      const effShieldDmg = Math.round(dmg * shieldDmgMult);
+      const effShieldDmgMult = this._modId() === 'cavern_echo' ? shieldDmgMult / 1.10 : shieldDmgMult;
+      const effShieldDmg = Math.round(dmg * effShieldDmgMult);
       if (effShieldDmg <= target.shield) {
         shieldAbsorbed = effShieldDmg;
         target.shield -= effShieldDmg;
@@ -449,7 +616,7 @@ export class BattleEngine {
         shieldAbsorbed = target.shield;
         target.shield = 0;
         shieldBroken = hadShield > 0;
-        const usedRaw = shieldDmgMult > 0 ? shieldAbsorbed / shieldDmgMult : shieldAbsorbed;
+        const usedRaw = effShieldDmgMult > 0 ? shieldAbsorbed / effShieldDmgMult : shieldAbsorbed;
         rawHpDmg = Math.max(0, Math.round(dmg - usedRaw));
       }
     }
@@ -474,6 +641,10 @@ export class BattleEngine {
     if (!isRecoil && target.side === 'ally') {
       const tauntMult = target.tauntT > 0 ? 1.30 : 1.0;
       target.xpLog.dmgTanked += (hpDmg * 0.58 + (mitigated + shieldAbsorbed) * 0.45) * tauntMult * decay;
+    }
+
+    if (prevHp > 0 && target.hp <= 0) {
+      this._onUnitDefeated(target);
     }
 
     return { shieldAbsorbed, hpDmg, shieldBroken };
@@ -534,6 +705,38 @@ export class BattleEngine {
       this.showBanner(`${actor.name} (${mechLabel}) shifts to ${elDef.name}!`, elDef.color);
       this.addLog(`${actor.name} shifts element to ${elDef.name}!`);
       sfx.shield();
+    } else if (mech === 'mirror_counter' && actor.turnsTaken % 2 === 0) {
+      actor.mirrorActive = true;
+      this.pushFloater(actor, 'Mirror Ward!', '#e879f9', true);
+      this.pushFx('ring', { toUnit: actor, color: '#e879f9', label: 'MIRROR', dur: 0.50 });
+      this.showBanner(`Mirror Ward! ${actor.name} counters single-target hits — use AoE, Break/Pierce, or Cleanse!`, '#e879f9');
+      this.addLog(`${actor.name} raises Mirror Ward!`);
+      sfx.shield();
+    } else if (mech === 'focus_siphon') {
+      const livingAllies = this.living('ally');
+      if (livingAllies.length) {
+        const heroWithUnitFocus = [...livingAllies]
+          .filter(a => (a.focus || 0) >= 1)
+          .sort((a, b) => (b.focus || 0) - (a.focus || 0))[0];
+        if (heroWithUnitFocus) {
+          heroWithUnitFocus.focus = Math.max(0, heroWithUnitFocus.focus - 1);
+          actor.siphonStacks = Math.min(SIPHON_MAX_STACKS, (actor.siphonStacks || 0) + 1);
+          this.pushFloater(heroWithUnitFocus, 'SIPHON -1F', '#a855f7', true);
+          this.pushFloater(actor, `SIPHON ×${actor.siphonStacks}`, '#a855f7');
+          this.pushFx('projectile', { fromUnit: heroWithUnitFocus, toUnit: actor, color: '#a855f7', label: 'SIPHON', dur: 0.42 });
+          this.addLog(`${actor.name} siphons 1 Focus from ${heroWithUnitFocus.name} (${actor.siphonStacks}/${SIPHON_MAX_STACKS} stacks, +${actor.siphonStacks * 12}% ATK)!`);
+          sfx.shield();
+        } else if (this.focus >= 1) {
+          const targetHero = [...livingAllies].sort((a, b) => (b.gauge || 0) - (a.gauge || 0))[0];
+          this.focus = Math.max(0, this.focus - 1);
+          actor.siphonStacks = Math.min(SIPHON_MAX_STACKS, (actor.siphonStacks || 0) + 1);
+          this.pushFloater(targetHero, 'SIPHON -1F', '#a855f7', true);
+          this.pushFloater(actor, `SIPHON ×${actor.siphonStacks}`, '#a855f7');
+          this.pushFx('projectile', { fromUnit: targetHero, toUnit: actor, color: '#a855f7', label: 'SIPHON', dur: 0.42 });
+          this.addLog(`${actor.name} siphons 1 Focus (${actor.siphonStacks}/${SIPHON_MAX_STACKS} stacks, +${actor.siphonStacks * 12}% ATK)!`);
+          sfx.shield();
+        }
+      }
     }
   }
 
@@ -566,7 +769,8 @@ export class BattleEngine {
 
     // Tick Burn DoT at start of turn
     if (actor.debuffs.burnT > 0 && actor.hp > 0) {
-      const burnDmg = Math.max(3, Math.round(actor.debuffs.burn));
+      const burnMult = this._modId() === 'kindle_updraft' ? 1.15 : 1.0;
+      const burnDmg = Math.max(3, Math.round(actor.debuffs.burn * burnMult));
       const burnAttacker = actor.debuffs.burnSourceUid
         ? this.allUnits.find(u => u.uid === actor.debuffs.burnSourceUid)
         : null;
@@ -584,6 +788,20 @@ export class BattleEngine {
         this.advanceToNextTurn();
         return;
       }
+    }
+
+    // Stun check: stunned unit loses its turn cleanly
+    if (actor.stunT > 0 && actor.hp > 0) {
+      actor.stunT -= 1;
+      actor.charging = false;
+      this.pushFloater(actor, 'STUNNED!', '#facc15', true);
+      this.pushFx('ring', { toUnit: actor, color: '#facc15', label: 'STUN', dur: 0.4 });
+      this.addLog(`${actor.name} is Stunned and skips their turn!`);
+      this.finishActorTurn(actor, this.getTurnDecay(), {});
+      this.phase = 'animating';
+      this.busyTimer = 0.48;
+      this.pendingNextTurn = true;
+      return;
     }
 
     // Ally Harmonic Balance passive (+1 Focus every 2nd turn)
@@ -774,9 +992,10 @@ export class BattleEngine {
 
     const offensiveIds = usableSkills.filter(sid => (SKILLS[sid].power || 0) > 0);
 
-    // 1. PRIORITY: Interrupt any charging boss immediately!
+    // 1. PRIORITY: Interrupt any charging boss / Overdrive host immediately!
     const chargingBoss = enemies.find(e => e.charging);
     if (chargingBoss && offensiveIds.length) {
+      const isOverdriveTarget = this.squadDef?.mechanic === 'telegraphed_overdrive' && this._isMechanicHost(chargingBoss);
       let bestBreak = null;
       let bestBreakScore = -Infinity;
       for (const sid of offensiveIds) {
@@ -787,12 +1006,15 @@ export class BattleEngine {
           if (!affected.includes(chargingBoss)) continue;
           const elMult = getElementMultiplier(sk.element, chargingBoss.element);
           const rx = resolveReaction(chargingBoss.prime, sk.element);
-          const canInterrupt = chargingBoss.element === 'prism' ? !!rx : (elMult > 1.0 || !!rx);
+          const canInterrupt = isOverdriveTarget
+            ? this._isOverdriveInterrupt(sk, actor, rx)
+            : (chargingBoss.element === 'prism' ? !!rx : (elMult > 1.0 || !!rx));
           if (!canInterrupt) continue;
 
           const score =
             200 +
             (rx ? 60 : 0) +
+            (isOverdriveTarget && ((sk.pushback || 0) > 0 || sk.stun || sk.breakShell || isShellBreaker(sk)) ? 50 : 0) +
             elMult * 25 +
             (sk.power || 1) * stab * 20 +
             (affected.length - 1) * 12 -
@@ -978,6 +1200,31 @@ export class BattleEngine {
             if (actor.hp + actor.shield <= actor.maxHp * THORNS_RECOIL_PCT) score -= 400;
           }
 
+          // Mirror Counter awareness: shatter with AoE/Row/Pierce/Break, avoid suiciding with single-target
+          if (t.mirrorActive) {
+            if (this._isMirrorBreaker(sk, sid)) {
+              score += 75;
+            } else {
+              score -= 65;
+              const estCounter = this.effStat(t, 'atk') * MIRROR_COUNTER_MULT;
+              if (actor.hp + actor.shield <= estCounter) score -= 380;
+            }
+          }
+
+          // Frost Lock awareness: Fire skills shatter Frost Lock for stagger + tempo
+          if (this._hasFrostLock(t) && sk.element === 'fire') {
+            score += 55;
+          }
+
+          // Linked Twins awareness: focus surviving twin while its partner is counting down to revive
+          if (this.squadDef?.mechanic === 'linked_twins' && this.enemies.length >= 2) {
+            const twins = this.enemies.slice(0, 2);
+            if (twins.includes(t)) {
+              const other = twins[0] === t ? twins[1] : twins[0];
+              if (other && other.hp <= 0 && other.reviveCountdown > 0) score += 45;
+            }
+          }
+
           const totalEst = estDmg * (rx ? 1 + (rx.bonusMult || 0.3) : 1);
           if (totalEst >= t.hp + t.shield) {
             anyKill = true;
@@ -988,7 +1235,7 @@ export class BattleEngine {
 
           if (!t.prime && sk.primeChance && ELEMENTS[sk.element]?.prime) {
             score += (stance === 'support' ? 24 : 14) * sk.primeChance;
-            if (t.charging && t.element === 'prism') score += 48;
+            if (t.charging && (t.element === 'prism' || this.squadDef?.mechanic === 'telegraphed_overdrive')) score += 48;
           }
 
           if (t.isBoss || t.isGuardian) score += 10;
@@ -1066,8 +1313,31 @@ export class BattleEngine {
       return;
     }
 
-    // Boss telegraph mechanic: charges an element-matched Cataclysm on Turn 2, 5, 8...
-    if (actor.isBoss && actor.charging) {
+    // Overdrive Charge mechanic: charges on turns 3, 6, 9... and unleashes 1.45x AoE next turn unless interrupted
+    if (this.squadDef?.mechanic === 'telegraphed_overdrive' && this._isMechanicHost(actor)) {
+      if (actor.charging) {
+        actor.charging = false;
+        const catColor = ELEMENTS[actor.element]?.color || '#e879f9';
+        this.showBanner(`${actor.name} unleashes OVERDRIVE CATACLYSM!`, catColor);
+        this.performSkill(actor, 'overdrive_cataclysm', this.living('ally')[0]);
+        this.busyTimer = 0.72;
+        this.pendingNextTurn = true;
+        return;
+      }
+      if (actor.turnsTaken % 3 === 0) {
+        actor.charging = true;
+        this.pushFloater(actor, 'CHARGING CATACLYSM!', '#facc15', true);
+        this.pushFx('ring', { fromUnit: actor, toUnit: actor, color: '#facc15', label: 'OVERDRIVE', dur: 0.55 });
+        this.showBanner('CHARGING CATACLYSM! Interrupt with Reaction, Pushback, or Stun!', '#facc15');
+        this.addLog(`${actor.name} is CHARGING CATACLYSM! Interrupt with Reaction, Pushback, Stun, or Break!`);
+        sfx.shield();
+        this.finishActorTurn(actor, this.getTurnDecay(), {});
+        this.busyTimer = 0.65;
+        this.pendingNextTurn = true;
+        return;
+      }
+    } else if (actor.isBoss && actor.charging) {
+      // Standard Boss telegraph mechanic: charges an element-matched Cataclysm on Turn 2, 5, 8...
       actor.charging = false;
       const catTitle = CATACLYSM_TITLES[actor.element] || 'SHATTERED CATACLYSM';
       const catColor = ELEMENTS[actor.element]?.color || '#e879f9';
@@ -1076,8 +1346,7 @@ export class BattleEngine {
       this.busyTimer = 0.72;
       this.pendingNextTurn = true;
       return;
-    }
-    if (actor.isBoss && actor.turnsTaken % 3 === 2) {
+    } else if (actor.isBoss && actor.turnsTaken % 3 === 2) {
       actor.charging = true;
       const hint = actor.element === 'prism'
         ? 'Trigger an Elemental REACTION to Interrupt!'
@@ -1151,8 +1420,11 @@ export class BattleEngine {
     const decay = this.getTurnDecay();
     actor.lunge = 1.0;
 
-    const effElement = skillId === 'boss_cataclysm' ? (actor.element || sk.element) : sk.element;
+    const effElement = (skillId === 'boss_cataclysm' || skillId === 'overdrive_cataclysm')
+      ? (actor.element || sk.element)
+      : sk.element;
     const stabMult = effElement === actor.element ? 1.15 : 1.0;
+    const modId = this._modId();
 
     const freshEffects = {
       buffs: new Set(),
@@ -1177,7 +1449,11 @@ export class BattleEngine {
 
     const targets = this.resolveAffectedTargets(actor, skillId, primaryTarget);
     const elColor = ELEMENTS[effElement]?.color || '#ffffff';
-    const castName = skillId === 'boss_cataclysm' ? (CATACLYSM_TITLES[effElement] || sk.name) : sk.name;
+    const castName = skillId === 'boss_cataclysm'
+      ? (CATACLYSM_TITLES[effElement] || sk.name)
+      : skillId === 'overdrive_cataclysm'
+        ? 'OVERDRIVE CATACLYSM'
+        : sk.name;
     this.addLog(`${actor.name} uses ${castName}!`);
 
     if (sk.selfGaugeBoost) {
@@ -1196,7 +1472,10 @@ export class BattleEngine {
         // Healing
         const hScale = sk.healScale || sk.healAllScale || 0;
         if (hScale > 0) {
-          const rawHeal = Math.round((ally.maxHp * hScale + this.effStat(actor, 'atk') * 0.45) * (1 + (actor.healPct || 0)) * stabMult * enemyAoeDamp);
+          let healModMult = 1.0;
+          if (modId === 'high_tide' && effElement === 'water') healModMult *= 1.12;
+          if (modId === 'abyssal_pressure') healModMult *= 1.12;
+          const rawHeal = Math.round((ally.maxHp * hScale + this.effStat(actor, 'atk') * 0.45) * (1 + (actor.healPct || 0)) * stabMult * enemyAoeDamp * healModMult);
           const missing = ally.maxHp - ally.hp;
           const effectiveHeal = Math.min(missing, rawHeal);
           ally.hp = Math.min(ally.maxHp, ally.hp + rawHeal);
@@ -1243,12 +1522,13 @@ export class BattleEngine {
         }
 
         // Cleanse
-        if (sk.cleanse) {
+        if (sk.cleanse || sk.dispel) {
           let cleansed = false;
           if (ally.debuffs.burnT > 0) { ally.debuffs.burnT = 0; ally.debuffs.burn = 0; ally.debuffs.burnSourceUid = null; cleansed = true; }
           if (ally.debuffs.atkT > 0) { ally.debuffs.atkT = 0; cleansed = true; }
           if (ally.debuffs.defT > 0) { ally.debuffs.defT = 0; cleansed = true; }
           if (ally.debuffs.spdT > 0) { ally.debuffs.spdT = 0; cleansed = true; }
+          if (ally.stunT > 0) { ally.stunT = 0; cleansed = true; }
           if (cleansed) {
             this.pushFx('heal_spark', { fromUnit: actor, toUnit: ally, color: '#38bdf8', label: 'CLEANSE', dur: 0.4 });
             if (actor.side === 'ally') {
@@ -1289,6 +1569,34 @@ export class BattleEngine {
         }
       }
 
+      // Cleanse / Dispel counterplay against Frost Lock and Mirror Counter
+      if (actor.side === 'ally' && (sk.cleanse || sk.dispel)) {
+        for (const foe of this.living('enemy')) {
+          if (this._hasFrostLock(foe)) {
+            foe.frostBrokenT = 2;
+            const staggerDmg = Math.max(8, Math.round(foe.maxHp * FROST_STAGGER_PCT));
+            this.applyDamageToUnit(foe, staggerDmg, 0, actor, decay, { xpMult: 0.75 });
+            actor.gauge = Math.min(99, actor.gauge + 20);
+            this.pushFloater(foe, `FROST SHATTERED! -${staggerDmg}`, '#38bdf8', true);
+            this.pushFloater(actor, '+20% TURN', '#34d399');
+            this.pushFx('reaction_burst', { fromUnit: actor, toUnit: foe, color: '#38bdf8', label: 'THAWED', dur: 0.45 });
+            this.showBanner(`Frost Lock SHATTERED by Cleanse! ${actor.name} gains +20% Turn Gauge!`, '#38bdf8');
+            this.addLog(`${actor.name}'s ${castName} shatters ${foe.name}'s Frost Lock (-${staggerDmg}, +20% Turn)!`);
+            skillTacticsXp += 20 * decay;
+            gaveSupportAssist = true;
+          }
+          if (foe.mirrorActive) {
+            foe.mirrorActive = false;
+            this.pushFloater(foe, 'MIRROR DISPELLED!', '#38bdf8', true);
+            this.pushFx('ring', { fromUnit: actor, toUnit: foe, color: '#38bdf8', label: 'DISPEL', dur: 0.42 });
+            this.showBanner(`${actor.name} dispelled ${foe.name}'s Mirror Ward!`, '#38bdf8');
+            this.addLog(`${actor.name}'s ${castName} dispels ${foe.name}'s Mirror Ward!`);
+            skillTacticsXp += 18 * decay;
+            gaveSupportAssist = true;
+          }
+        }
+      }
+
       if (actor.side === 'ally') {
         const assistBonus = gaveSupportAssist ? 12 * decay : 0;
         actor.xpLog.tactics += Math.min(28 * decay, skillTacticsXp + assistBonus);
@@ -1304,7 +1612,7 @@ export class BattleEngine {
     let offTacticsXp = 0;
 
     for (const [idx, target] of targets.entries()) {
-      // Riposte, Thornhide or Ember Thorns can drop the attacker mid-swing: a fallen unit stops hitting
+      // Riposte, Thornhide, Mirror Counter or Ember Thorns can drop the attacker mid-swing: a fallen unit stops hitting
       if (actor.hp <= 0) break;
       if (target.hp <= 0) continue;
 
@@ -1343,6 +1651,12 @@ export class BattleEngine {
         }
       }
 
+      // Snapshot pre-hit statuses so lethal hits still credit reactions & mechanic counters cleanly
+      const targetHadFrostLock = this._hasFrostLock(target);
+      const targetHadMirror = !!target.mirrorActive;
+      const targetWasBurning = target.debuffs.burnT > 0;
+      const targetWasCharging = !!target.charging;
+
       const pierceFalloff = sk.targetType === 'enemy_pierce' && idx > 0 ? 0.72 : 1.0;
       const atkVal = this.effStat(actor, 'atk');
       let defVal = this.effStat(target, 'def');
@@ -1364,6 +1678,12 @@ export class BattleEngine {
           finalMult += passiveVal(actor);
         }
       }
+
+      // Regional Map Battle Modifiers on offensive damage
+      if (modId === 'high_tide' && effElement === 'water') finalMult *= 1.12;
+      if (modId === 'kindle_updraft' && effElement === 'fire') finalMult *= 1.15;
+      if (modId === 'cavern_echo' && (sk.targetType === 'enemy_all' || sk.targetType === 'enemy_row')) finalMult *= 1.12;
+      if (modId === 'volcanic_surge' && target.row === 'front') finalMult *= 1.08;
 
       // Kindle Spark (Pyra): bonus damage vs Primed enemies
       if (target.prime && actor.passive?.id === 'kindle') {
@@ -1412,12 +1732,24 @@ export class BattleEngine {
         this.pushFloater(target, `SHELL CRACK ×${SHELL_BREAK_MULT}!`, '#f59e0b', true);
       }
 
+      // Kindle Updraft modifier: Water skills hitting Burning foes heal the caster for 6% max HP
+      if (modId === 'kindle_updraft' && effElement === 'water' && targetWasBurning && dmg > 0 && actor.hp > 0) {
+        const healAmt = Math.max(3, Math.round(actor.maxHp * 0.06));
+        const missing = actor.maxHp - actor.hp;
+        actor.hp = Math.min(actor.maxHp, actor.hp + healAmt);
+        this.pushFloater(actor, `+${healAmt} STEAM`, '#38bdf8');
+        this.pushFx('heal_spark', { fromUnit: target, toUnit: actor, color: '#38bdf8', dur: 0.36 });
+        if (actor.side === 'ally' && missing > 0) {
+          actor.xpLog.healed += Math.min(missing, healAmt) * 0.7 * decay;
+        }
+      }
+
       // Lifesteal & Undertow Drain (Kael) passive
       let stealPct = sk.lifesteal || 0;
       if (actor.passive?.id === 'undertow' && target.prime === 'soaked') {
         stealPct += passiveVal(actor);
       }
-      if (stealPct > 0 && dmg > 0) {
+      if (stealPct > 0 && dmg > 0 && actor.hp > 0) {
         const healAmt = Math.max(3, Math.round(dmg * stealPct));
         const missing = actor.maxHp - actor.hp;
         actor.hp = Math.min(actor.maxHp, actor.hp + healAmt);
@@ -1444,6 +1776,38 @@ export class BattleEngine {
       if (sk.pushback && target.hp > 0) {
         this._knockback(target, sk.pushback);
         if (actor.side === 'ally') offTacticsXp += 8 * decay;
+      }
+
+      // Stun from skill
+      if (sk.stun && target.hp > 0) {
+        target.stunT = Math.max(target.stunT || 0, Number(sk.stun) || 1);
+        this.pushFloater(target, 'STUNNED!', '#facc15');
+        if (actor.side === 'ally') offTacticsXp += 12 * decay;
+      }
+
+      // Frost Lock mechanic: host hits drain -16% turn gauge from hero
+      if (actor.side === 'enemy' && target.side === 'ally' && dmg > 0 && target.hp > 0 && this._hasFrostLock(actor)) {
+        this._knockback(target, FROST_LOCK_DRAIN);
+        this.pushFloater(target, `CHILL -${FROST_LOCK_DRAIN}%`, '#38bdf8');
+        this.pushFx('ring', { fromUnit: actor, toUnit: target, color: '#38bdf8', label: 'FROST', dur: 0.34 });
+      }
+
+      // Frost Lock counterplay: Fire hits shatter Frost Lock for 2 turns, deal stagger dmg, grant +20% turn gauge
+      if (actor.side === 'ally' && effElement === 'fire' && targetHadFrostLock) {
+        target.frostBrokenT = 2;
+        actor.gauge = Math.min(99, actor.gauge + 20);
+        let staggerDmg = 0;
+        if (target.hp > 0) {
+          staggerDmg = Math.max(8, Math.round(target.maxHp * FROST_STAGGER_PCT));
+          this.applyDamageToUnit(target, staggerDmg, 0, actor, decay, { xpMult: 0.75 });
+        }
+        this.pushFloater(target, staggerDmg > 0 ? `FROST SHATTERED! -${staggerDmg}` : 'FROST SHATTERED!', '#fb923c', true);
+        this.pushFloater(actor, '+20% TURN', '#34d399');
+        this.pushFx('reaction_burst', { fromUnit: actor, toUnit: target, color: '#fb923c', label: 'THAWED', dur: 0.45 });
+        this.showBanner(`Frost Lock SHATTERED! ${actor.name} gains +20% Turn Gauge!`, '#fb923c');
+        this.addLog(`${actor.name}'s Fire shatters ${target.name}'s Frost Lock for 2 turns${staggerDmg > 0 ? ` (-${staggerDmg})` : ''} (+20% Turn)!`);
+        offTacticsXp += 20 * decay;
+        this.shake = Math.max(this.shake, 0.25);
       }
 
       // Permafrost (Veyra) passive: every damaging hit chills target (-12% - 2%/Tier Turn Gauge)
@@ -1477,6 +1841,28 @@ export class BattleEngine {
         }
       }
 
+      // Mirror Counter mechanic: AoE/Row/Break/Pierce/Dispel shatters Mirror Ward safely; single-target triggers 55% ATK counter
+      if (targetHadMirror && actor !== target) {
+        if (this._isMirrorBreaker(sk, skillId)) {
+          target.mirrorActive = false;
+          this.pushFloater(target, 'MIRROR SHATTERED!', '#38bdf8', true);
+          this.pushFx('ring', { fromUnit: actor, toUnit: target, color: '#38bdf8', label: 'SHATTER', dur: 0.42 });
+          this.showBanner(`${actor.name} shattered ${target.name}'s Mirror Ward!`, '#38bdf8');
+          this.addLog(`${actor.name}'s ${castName} shatters ${target.name}'s Mirror Ward!`);
+          if (actor.side === 'ally') offTacticsXp += 18 * decay;
+        } else if (target.hp > 0 && actor.hp > 0) {
+          const cAtk = this.effStat(target, 'atk');
+          const cDef = this.effStat(actor, 'def');
+          const cElMult = getElementMultiplier(target.element, actor.element);
+          const cDmg = Math.max(4, Math.round(cAtk * MIRROR_COUNTER_MULT * (100 / (100 + cDef * 1.35)) * cElMult));
+          this.applyDamageToUnit(actor, cDmg, 0, target, decay, { isWeak: cElMult > 1.0, xpMult: 0 });
+          target.lunge = 0.75;
+          this.pushFloater(actor, `MIRROR COUNTER! -${cDmg}`, '#e879f9', true);
+          this.pushFx('slash', { fromUnit: target, toUnit: actor, color: '#e879f9', label: 'COUNTER', dur: 0.36 });
+          this.addLog(`${target.name}'s Mirror Ward counters ${actor.name} (-${cDmg})!`);
+        }
+      }
+
       // Ember Thorns Guardian mechanic: melee & pierce attackers burn for a chunk of their own max HP
       if (thorned && isMeleeSkill(sk) && actor.hp > 0) {
         const thornDmg = Math.max(4, Math.round(actor.maxHp * THORNS_RECOIL_PCT));
@@ -1486,9 +1872,9 @@ export class BattleEngine {
         this.addLog(`Ember Thorns! ${target.name} burns ${actor.name} for ${thornDmg}. Ranged skills are safe.`);
       }
 
-      // === ELEMENTAL REACTION CHECK ===
+      // === ELEMENTAL REACTION CHECK (credits & triggers even if the reacting hit reduced target.hp to 0) ===
       const reaction = resolveReaction(target.prime, effElement);
-      if (reaction && target.hp > 0) {
+      if (reaction) {
         triggeredReaction = true;
         if (actor.side === 'ally') this.allyReactionsTriggered += 1;
         target.prime = null;
@@ -1498,27 +1884,43 @@ export class BattleEngine {
         const reactionBase = reaction.effect === 'burst' ? preMitigation : dmg;
         let rDmg = Math.max(6, Math.round(reactionBase * reaction.bonusMult * (1 + (actor.reactionPct || 0) + undercurrentBonus)));
 
+        // Regional Map Battle Modifiers on reaction damage
+        if (modId === 'high_tide' && reaction.id === 'mire') rDmg = Math.round(rDmg * 1.20);
+        if (modId === 'prism_refraction') rDmg = Math.round(rDmg * 1.18);
+
         // Safety cap on enemy-triggered Magma Crack burst vs heroes (max 38% defender maxHp)
         if (actor.side === 'enemy' && target.side === 'ally' && reaction.effect === 'burst') {
           rDmg = Math.min(rDmg, Math.max(8, Math.round(target.maxHp * 0.38)));
         }
 
-        this.applyDamageToUnit(target, rDmg, 0, actor, decay, {
-          isWeak: false,
-          xpMult: 0.75,
-          shieldDmgMult: this._shellDamageMult(sk, effElement, target),
-        });
-        this.pushFloater(target, `${reaction.name}! -${rDmg}`, reaction.color, true);
+        if (target.hp > 0) {
+          this.applyDamageToUnit(target, rDmg, 0, actor, decay, {
+            isWeak: false,
+            xpMult: 0.75,
+            shieldDmgMult: this._shellDamageMult(sk, effElement, target),
+          });
+          this.pushFloater(target, `${reaction.name}! -${rDmg}`, reaction.color, true);
+          this.addLog(`REACTION: ${reaction.name} on ${target.name} (-${rDmg})!`);
+        } else {
+          this.pushFloater(target, `${reaction.name}!`, reaction.color, true);
+          this.addLog(`REACTION: ${reaction.name} detonates on ${target.name}!`);
+        }
+
         this.pushFx('reaction_burst', { fromUnit: actor, toUnit: target, color: reaction.color, label: reaction.name, dur: 0.55 });
         this.showBanner(`${reaction.name}! ${reaction.desc}`, reaction.color);
-        this.addLog(`REACTION: ${reaction.name} on ${target.name} (-${rDmg})!`);
         this.shake = 0.35;
 
         if (actor.side === 'ally') {
           offTacticsXp += 20 * decay;
+          if (modId === 'prism_refraction' && this._prismRefractTurn !== this.turnCount) {
+            this._prismRefractTurn = this.turnCount;
+            this.focus = Math.min(this.maxFocus, this.focus + 1);
+            this.pushFloater(actor, '+1 FOCUS', '#e879f9');
+          }
         }
 
         if (reaction.effect === 'row_burn') {
+          // Wildfire spreads Burn & splash damage to ALL living peers in target's row, even if target fell to the hit
           const rowPeers = this.living(target.side).filter(u => u.row === target.row);
           for (const peer of rowPeers) {
             peer.debuffs.burn = Math.max(peer.debuffs.burn, Math.round(atkVal * 0.32));
@@ -1531,16 +1933,16 @@ export class BattleEngine {
               this.pushFx('reaction_burst', { fromUnit: target, toUnit: peer, color: '#f97316', label: 'WILDFIRE', dur: 0.42 });
             }
           }
-        } else if (reaction.effect === 'weaken') {
+        } else if (reaction.effect === 'weaken' && target.hp > 0) {
           target.debuffs.atk = 0.25;
           target.debuffs.atkT = 2;
-        } else if (reaction.effect === 'pushback') {
+        } else if (reaction.effect === 'pushback' && target.hp > 0) {
           this._knockback(target, 35);
           this.pushFloater(target, '-35% TURN', '#eab308');
-        } else if (reaction.effect === 'shred') {
+        } else if (reaction.effect === 'shred' && target.hp > 0) {
           target.debuffs.def = 0.30;
           target.debuffs.defT = 2;
-        } else if (reaction.effect === 'slow') {
+        } else if (reaction.effect === 'slow' && target.hp > 0) {
           target.debuffs.spd = 0.25;
           target.debuffs.spdT = 2;
         } else if (reaction.effect === 'refund_focus') {
@@ -1562,20 +1964,41 @@ export class BattleEngine {
         }
       }
 
-      // === BOSS CHARGE INTERRUPT ===
-      const canInterrupt = target.element === 'prism' ? !!reaction : (elMult > 1.0 || !!reaction);
-      if (target.hp > 0 && target.charging && canInterrupt) {
-        target.charging = false;
-        this._knockback(target, 30);
-        if (actor.side === 'ally') {
-          this.focus = Math.min(this.maxFocus, this.focus + 1);
-          actor.xpLog.tactics += 35 * decay;
+      // === CHARGE INTERRUPT (Overdrive Charge + Standard Boss Charge) ===
+      if (target.hp > 0 && targetWasCharging && target.charging) {
+        const isOverdriveTarget = this.squadDef?.mechanic === 'telegraphed_overdrive' && this._isMechanicHost(target);
+        if (isOverdriveTarget) {
+          if (this._isOverdriveInterrupt(sk, actor, reaction)) {
+            target.charging = false;
+            const staggerDmg = Math.max(8, Math.round(target.maxHp * OVERDRIVE_STAGGER_PCT));
+            this.applyDamageToUnit(target, staggerDmg, 0, actor, decay, { xpMult: 0.8 });
+            this._knockback(target, OVERDRIVE_PUSHBACK);
+            if (actor.side === 'ally') {
+              this.focus = Math.min(this.maxFocus, this.focus + 1);
+              actor.xpLog.tactics += 35 * decay;
+            }
+            this.pushFloater(target, `INTERRUPTED! -${staggerDmg}`, '#38bdf8', true);
+            this.pushFx('ring', { fromUnit: actor, toUnit: target, color: '#38bdf8', label: 'STAGGERED', dur: 0.55 });
+            this.showBanner('INTERRUPTED! Staggered!', '#38bdf8');
+            this.addLog(`${actor.name} interrupted ${target.name}'s Overdrive (-${staggerDmg} Stagger, -${OVERDRIVE_PUSHBACK}% Turn)!`);
+            this.shake = 0.45;
+          }
+        } else {
+          const canInterrupt = target.element === 'prism' ? !!reaction : (elMult > 1.0 || !!reaction);
+          if (canInterrupt) {
+            target.charging = false;
+            this._knockback(target, 30);
+            if (actor.side === 'ally') {
+              this.focus = Math.min(this.maxFocus, this.focus + 1);
+              actor.xpLog.tactics += 35 * decay;
+            }
+            this.pushFloater(target, 'INTERRUPTED!', '#38bdf8', true);
+            this.pushFx('ring', { fromUnit: actor, toUnit: target, color: '#38bdf8', label: 'INTERRUPTED', dur: 0.55 });
+            this.showBanner(`INTERRUPTED ${target.name}'s charge! (+1 Focus)`, '#38bdf8');
+            this.addLog(`${actor.name} interrupted ${target.name}'s charge!`);
+            this.shake = 0.4;
+          }
         }
-        this.pushFloater(target, 'INTERRUPTED!', '#38bdf8', true);
-        this.pushFx('ring', { fromUnit: actor, toUnit: target, color: '#38bdf8', label: 'INTERRUPTED', dur: 0.55 });
-        this.showBanner(`INTERRUPTED ${target.name}'s charge! (+1 Focus)`, '#38bdf8');
-        this.addLog(`${actor.name} interrupted ${target.name}'s charge!`);
-        this.shake = 0.4;
       }
     }
 
@@ -1627,6 +2050,9 @@ export class BattleEngine {
     if (actor.tauntT > 0 && !freshEffects.taunt) {
       actor.tauntT -= 1;
     }
+    if (actor.frostBrokenT > 0) {
+      actor.frostBrokenT -= 1;
+    }
 
     if (actor.skillCooldowns) {
       for (const sid of Object.keys(actor.skillCooldowns)) {
@@ -1638,6 +2064,32 @@ export class BattleEngine {
       }
       if (freshEffects.usedSkillId && freshEffects.appliedCooldown > 0) {
         actor.skillCooldowns[freshEffects.usedSkillId] = freshEffects.appliedCooldown;
+      }
+    }
+
+    // Linked Twins: each time the surviving twin finishes a turn, decrement fallen twin's countdown; at 0, revive at 35% max HP
+    if (this.squadDef?.mechanic === 'linked_twins' && actor.side === 'enemy' && actor.hp > 0 && this.enemies.length >= 2) {
+      const twins = this.enemies.slice(0, 2);
+      if (twins.includes(actor)) {
+        const fallen = twins[0] === actor ? twins[1] : twins[0];
+        if (fallen && fallen.hp <= 0 && fallen.reviveCountdown > 0) {
+          fallen.reviveCountdown -= 1;
+          if (fallen.reviveCountdown <= 0) {
+            fallen.hp = Math.max(1, Math.round(fallen.maxHp * LINKED_TWINS_REVIVE_PCT));
+            fallen.shield = 0;
+            fallen.prime = null;
+            fallen.debuffs = { atk: 0, atkT: 0, def: 0, defT: 0, spd: 0, spdT: 0, burn: 0, burnT: 0, burnSourceUid: null };
+            fallen.gauge = 25;
+            this.pushFloater(fallen, `REVIVED! +${fallen.hp}`, '#e879f9', true);
+            this.pushFx('heal_spark', { fromUnit: actor, toUnit: fallen, color: '#e879f9', label: 'SOUL LINK', dur: 0.55 });
+            this.showBanner(`Soul Link! ${actor.name} revives ${fallen.name} at 35% HP!`, '#e879f9');
+            this.addLog(`Soul Link! ${fallen.name} revives with ${fallen.hp} HP!`);
+            sfx.heal();
+          } else {
+            this.pushFloater(fallen, `REVIVE IN ${fallen.reviveCountdown}t`, '#e879f9');
+            this.addLog(`Soul Link: ${fallen.name} revives in ${fallen.reviveCountdown} turn!`);
+          }
+        }
       }
     }
   }
@@ -1666,11 +2118,12 @@ export class BattleEngine {
     this.pendingNextTurn = false;
     this.pendingEnemyAction = false;
 
-    // Persist surviving HP% (full restore on defeat back at Town)
+    // Persist surviving HP%. A defeat pays nothing, so it hands back the HP each hero walked in
+    // with (60% at least): Try Again is a fair rematch, and losing is never a free Town Rest.
     for (const a of this.allies) {
       const inst = this.state.roster[a.charId];
       if (!inst) continue;
-      inst.hpPct = won ? Math.max(0.15, a.hp / a.maxHp) : 1.0;
+      inst.hpPct = won ? Math.max(0.15, a.hp / a.maxHp) : Math.max(DEFEAT_HP_FLOOR, a.startHpPct);
       const stats = computeCharacterStats(this.state, a.charId);
       inst.hp = Math.max(1, Math.round(stats.maxHp * inst.hpPct));
     }
@@ -1681,7 +2134,7 @@ export class BattleEngine {
     const squadLv = sq.level || 1;
     const typeMult = sq.isBoss ? 1.85 : (sq.isGuardian || sq.isElite) ? 1.45 : 1.0;
     const baseBattleXpBudget = Math.max(XP_BUDGET_MIN, Math.round(squadXpBudget(squadLv, squadTier) * typeMult));
-    const firstClearXp = won && !this.state.firstClearedEnemies?.[sq.id] ? (sq.firstClearXp || 0) : 0;
+    const firstClearXp = won && !this.practice && !this.state.firstClearedEnemies?.[sq.id] ? (sq.firstClearXp || 0) : 0;
     const maxSingleUnitXp = Math.round(baseBattleXpBudget * 1.08);
 
     const activeAllies = this.allies.filter(a => a.turnsTaken > 0);
@@ -1689,17 +2142,32 @@ export class BattleEngine {
       ? activeAllies.reduce((s, a) => s + a.xpLog.dmgDealt + a.xpLog.dmgTanked + a.xpLog.healed + a.xpLog.tactics, 0) / activeAllies.length
       : 0;
 
+    // Consecutive defeats per squad. Any win against it, practice included, wipes the slate.
+    if (!this.state.defeatCounts) this.state.defeatCounts = {};
+    const { defeatCounts } = this.state;
+    if (won) delete defeatCounts[sq.id];
+    else defeatCounts[sq.id] = (defeatCounts[sq.id] || 0) + 1;
+    const repeatDefeat = !won && defeatCounts[sq.id] >= 2;
+    const resultMult = won ? 1 : repeatDefeat ? 0 : DEFEAT_XP_MULT;
+
     const xpReport = [];
     for (const a of this.allies) {
       const rawAction = a.xpLog.dmgDealt + a.xpLog.dmgTanked + a.xpLog.healed + a.xpLog.tactics;
       const scaleFactor = baseBattleXpBudget / Math.max(95, this.totalEnemyPower * 0.34);
-      let earned = Math.min(maxSingleUnitXp, Math.round(rawAction * scaleFactor * (won ? 1.0 : 0.45)));
+      let earned = Math.min(maxSingleUnitXp, Math.round(rawAction * scaleFactor * resultMult));
       if (a.turnsTaken > 0 && rawAction > 0) {
-        const floorXp = Math.round(Math.min(baseBattleXpBudget * 0.93, avgRawAction * scaleFactor * 0.93) * (won ? 1.0 : 0.45));
+        const floorXp = Math.round(Math.min(baseBattleXpBudget * 0.93, avgRawAction * scaleFactor * 0.93) * resultMult);
         earned = Math.max(earned, floorXp, firstClearXp);
       }
-      const res = grantActionXp(this.state, a.charId, earned, a.xpLog, squadLv, squadTier);
+      if (this.practice) {
+        earned = Math.round(earned * 0.50);
+      }
       const inst = this.state.roster[a.charId];
+      if (!won && inst) {
+        const cap = Math.max(DEFEAT_XP_MIN_CAP, Math.round(xpNeededForLevel(inst.level, inst.tier) * DEFEAT_XP_LEVEL_SHARE));
+        earned = Math.min(earned, cap / (CATCH_UP_XP * (1 + (this.globals.xpPct || 0))));
+      }
+      const res = grantActionXp(this.state, a.charId, earned, a.xpLog, squadLv, squadTier);
       xpReport.push({
         charId: a.charId,
         name: a.name,
@@ -1727,42 +2195,65 @@ export class BattleEngine {
 
     if (won) {
       sfx.victory();
-      const dropMult = 1 + (this.globals.dropPct || 0);
-      silverEarned = Math.round((sq.silver || 0) * dropMult);
-      isFirstClear = !this.state.firstClearedEnemies?.[sq.id];
-      goldEarned = isFirstClear
-        ? Math.round((sq.gold || 0) + (sq.firstGold || 0))
-        : Math.round(sq.rematchGold || 0);
-
-      if (silverEarned > 0) this.state.silver = (this.state.silver || 0) + silverEarned;
-      if (goldEarned > 0) this.state.gold = (this.state.gold || 0) + goldEarned;
-      for (const [matId, qty] of Object.entries(sq.mats || {})) {
-        const finalQty = Math.max(1, Math.round(qty * dropMult));
-        this.state.materials[matId] = (this.state.materials[matId] || 0) + finalQty;
-        matsEarned[matId] = finalQty;
-      }
-
-      if (!this.state.firstClearedEnemies) this.state.firstClearedEnemies = {};
-      if (!this.state.defeatedEnemies) this.state.defeatedEnemies = {};
-      this.state.firstClearedEnemies[sq.id] = true;
-      this.state.defeatedEnemies[sq.id] = true;
-
       if (!this.state.stats) {
         this.state.stats = { battlesWon: 0, reactionsTriggered: 0, nodesGathered: 0, flawlessWins: 0, bossesDefeated: 0 };
       }
-      this.state.stats.battlesWon += 1;
-      this.state.stats.reactionsTriggered += this.allyReactionsTriggered;
-      if (flawless) this.state.stats.flawlessWins += 1;
-      if (sq.isBoss) this.state.stats.bossesDefeated += 1;
 
-      const meta = { mapId: this.state.currentMapId };
-      recordBountyEvent(this.state, 'win_battles', 1, meta);
-      if (this.allyReactionsTriggered > 0) {
-        recordBountyEvent(this.state, 'trigger_reactions', this.allyReactionsTriggered, meta);
+      if (this.practice) {
+        // Practice / Spar Mode: 50% XP (above), 40% Silver (min 1), 0 Gold, ~45% mat rolls, no clear/bounty/boss progression
+        silverEarned = Math.max(1, Math.round((sq.silver || 0) * 0.40));
+        goldEarned = 0;
+        isFirstClear = false;
+        this.state.silver = (this.state.silver || 0) + silverEarned;
+
+        for (const [matId, qty] of Object.entries(sq.mats || {})) {
+          let rolled = 0;
+          const units = Math.max(0, Math.round(qty || 0));
+          for (let k = 0; k < units; k++) {
+            if (Math.random() < 0.45) rolled += 1;
+          }
+          if (rolled > 0) {
+            this.state.materials[matId] = (this.state.materials[matId] || 0) + rolled;
+            matsEarned[matId] = rolled;
+          }
+        }
+
+        this.state.stats.reactionsTriggered += this.allyReactionsTriggered;
+      } else {
+        const dropMult = 1 + (this.globals.dropPct || 0);
+        silverEarned = Math.round((sq.silver || 0) * dropMult);
+        isFirstClear = !this.state.firstClearedEnemies?.[sq.id];
+        goldEarned = isFirstClear
+          ? Math.round((sq.gold || 0) + (sq.firstGold || 0))
+          : Math.round(sq.rematchGold || 0);
+
+        if (silverEarned > 0) this.state.silver = (this.state.silver || 0) + silverEarned;
+        if (goldEarned > 0) this.state.gold = (this.state.gold || 0) + goldEarned;
+        for (const [matId, qty] of Object.entries(sq.mats || {})) {
+          const finalQty = Math.max(1, Math.round(qty * dropMult));
+          this.state.materials[matId] = (this.state.materials[matId] || 0) + finalQty;
+          matsEarned[matId] = finalQty;
+        }
+
+        if (!this.state.firstClearedEnemies) this.state.firstClearedEnemies = {};
+        if (!this.state.defeatedEnemies) this.state.defeatedEnemies = {};
+        this.state.firstClearedEnemies[sq.id] = true;
+        this.state.defeatedEnemies[sq.id] = true;
+
+        this.state.stats.battlesWon += 1;
+        this.state.stats.reactionsTriggered += this.allyReactionsTriggered;
+        if (flawless) this.state.stats.flawlessWins += 1;
+        if (sq.isBoss) this.state.stats.bossesDefeated += 1;
+
+        const meta = { mapId: this.state.currentMapId };
+        recordBountyEvent(this.state, 'win_battles', 1, meta);
+        if (this.allyReactionsTriggered > 0) {
+          recordBountyEvent(this.state, 'trigger_reactions', this.allyReactionsTriggered, meta);
+        }
+        if (sq.isBoss) recordBountyEvent(this.state, 'defeat_boss', 1, meta);
+        if (sq.isGuardian) recordBountyEvent(this.state, 'defeat_guardian', 1, meta);
+        if (flawless) recordBountyEvent(this.state, 'flawless_win', 1, meta);
       }
-      if (sq.isBoss) recordBountyEvent(this.state, 'defeat_boss', 1, meta);
-      if (sq.isGuardian) recordBountyEvent(this.state, 'defeat_guardian', 1, meta);
-      if (flawless) recordBountyEvent(this.state, 'flawless_win', 1, meta);
     } else {
       sfx.defeat();
     }
@@ -1774,6 +2265,10 @@ export class BattleEngine {
     saveState(this.state);
     this.summary = {
       won,
+      repeatDefeat,
+      practice: this.practice,
+      squadDef: this.squadDef,
+      battleModifier: this.battleModifier,
       squadName: sq.name,
       silverEarned,
       goldEarned,
