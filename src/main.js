@@ -23,6 +23,7 @@ import {
   dismissLegacyPrompt,
   getActivePartyIds,
   getHighestUnlockedMapIndex,
+  getLeaderId,
   getMapExploration,
   getPartyAvgLevel,
   getQuestProgress,
@@ -663,6 +664,7 @@ function renderTopBar() {
 
 function renderWorldControls() {
   const activeIds = getActivePartyIds(state);
+  const leaderId = getLeaderId(state);
   worldControls.innerHTML = `
     <div class="world-strip">
       <div class="squad-mini-row">
@@ -672,18 +674,19 @@ function renderWorldControls() {
           if (!def || !inst) return '';
           const el = ELEMENTS[def.element] || ELEMENTS.aether;
           const isFront = state.party.front.includes(id);
+          const isLeader = id === leaderId;
           const hpRatio = Math.max(0, Math.min(1, inst.hpPct ?? 1));
           const hpPct = Math.round(hpRatio * 100);
           const hpColor = hpRatio > 0.55 ? '#22c55e' : hpRatio > 0.25 ? '#f59e0b' : '#ef4444';
           const avatarUrl = getAvatarUrl(def, inst.tier, 44);
-          return `<button class="mini-card" data-open-char="${id}">
+          return `<button class="mini-card ${isLeader ? 'is-leader' : ''}" data-open-char="${id}" title="${isLeader ? `${def.name} · Squad Leader (+1 Tier: ${def.globalLabel.replace(' per Rank-Up', '')})` : def.name}">
             <div style="display:flex;align-items:center;gap:7px;width:100%">
               ${avatarUrl
                 ? `<img class="avatar-thumb avatar-sm" src="${avatarUrl}" alt="${def.name}" style="border-color:${el.color}88" />`
                 : `<span class="avatar-thumb avatar-sm" style="display:inline-flex;align-items:center;justify-content:center;background:${el.bg};border-color:${el.color}88;color:${el.color};font-weight:800;font-size:12px">${def.name[0]}</span>`}
               <div style="flex:1;min-width:0;display:flex;flex-direction:column;gap:3px">
                 <div style="display:flex;align-items:center;justify-content:space-between;gap:4px">
-                  <strong style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:12px">${def.name}</strong>
+                  <strong style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:12px">${isLeader ? '<span class="mini-lead-star" aria-label="Leader">★</span> ' : ''}${def.name}</strong>
                   <span class="xs muted">T${inst.tier}</span>
                 </div>
                 <div class="mini-hp"><div style="width:${hpPct}%;background:${hpColor}"></div></div>

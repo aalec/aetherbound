@@ -28,12 +28,14 @@ import {
   deleteLoadout,
   dismissLegacyPrompt,
   ensureBounties,
+  ensureValidLeader,
   exportSaveString,
   getActivePartyIds,
   getAvailableSkillsForChar,
   getCharacterSetBonuses,
   getEquipmentStats,
   getHighestUnlockedMapIndex,
+  getLeaderId,
   getMapExploration,
   getPartyAvgLevel,
   getQuestProgress,
@@ -50,6 +52,7 @@ import {
   saveState,
   sellEquipment,
   sellJunkEquipment,
+  setLeader,
   temperEquipment,
   xpNeededForLevel,
 } from '../engine/state.js';
@@ -1046,8 +1049,27 @@ export class ModalManager {
     `;
   }
 
+  _leaderPerkText(ch) {
+    return (ch?.globalLabel || '').replace(' per Rank-Up', '');
+  }
+
+  _selectSquadLeader(state, charId) {
+    const res = setLeader(state, charId);
+    if (!res.ok) {
+      this.toast(res.reason || 'Only an active squad hero can be Leader', '#f59e0b');
+      return;
+    }
+    if (!res.changed) return;
+    const ch = CHAR_BY_ID[charId];
+    sfx.rankUp();
+    this.toast(`${ch?.name || charId} is now Squad Leader (+1 Tier: ${this._leaderPerkText(ch)})`, '#f59e0b');
+    this._changed();
+  }
+
   renderFormationBody(state, selectedCh, selectedInst, unlocked, activeIds) {
-    const leaderId = activeIds[0] || null;
+    const leaderId = getLeaderId(state);
+    const leaderCh = CHAR_BY_ID[leaderId] || selectedCh;
+    const leaderInst = state.roster[leaderCh.id] || selectedInst;
     const bench = unlocked.filter(c => !activeIds.includes(c.id));
     const locked = CHARACTERS.filter(c => !state.roster[c.id]?.unlocked);
     const activeElements = [...new Set(activeIds.map(id => CHAR_BY_ID[id]?.element).filter(Boolean))];
@@ -1055,10 +1077,12 @@ export class ModalManager {
     const heroTile = (c, zone, slotIdx = -1) => {
       const ci = state.roster[c.id];
       const isSelected = c.id === selectedCh.id;
-      const isLeader = c.id === leaderId;
+      const isActive = zone === 'front' || zone === 'back';
+      const isLeader = isActive && c.id === leaderId;
       const canUp = canRankUp(state, c.id).ok;
+      const perk = this._leaderPerkText(c);
       return `
-        <div class="formation-tile ${isSelected ? 'selected' : ''}"
+        <div class="formation-tile ${isSelected ? 'selected' : ''} ${isLeader ? 'is-leader' : ''}"
              data-drag-char="${c.id}"
              data-src-zone="${zone}"
              data-src-idx="${slotIdx}"
@@ -1070,7 +1094,11 @@ export class ModalManager {
           <div class="tile-info">
             <div class="tile-head">
               <strong>${c.name}</strong>${elDot(c.element)}
-              ${isLeader ? '<span class="leader-tag" title="Leads on the open-world map">Lead</span>' : ''}
+              ${isLeader
+                ? `<span class="leader-tag" title="Squad Leader: walks in front and grants +1 Tier (${esc(perk)})">★ Lead</span>`
+                : isActive
+                  ? `<button type="button" class="btn-set-lead" data-set-leader="${c.id}" title="Make ${c.name} Leader (+1 Tier: ${esc(perk)})" aria-label="Make ${c.name} Squad Leader">★</button>`
+                  : ''}
               ${hasUnseenSkills(ci) ? '<span class="new-badge" title="New skill learned">New</span>' : ''}
               ${canUp ? `<span class="ascend-mark" title="Ready to ascend">${ICONS.up}</span>` : ''}
             </div>
@@ -1109,6 +1137,8 @@ export class ModalManager {
 
     const selInFront = state.party.front.includes(selectedCh.id);
     const selInBack = state.party.back.includes(selectedCh.id);
+    const selIsActive = selInFront || selInBack;
+    const selIsLeader = selIsActive && selectedCh.id === leaderId;
     const selPosLabel = selInFront ? 'Front Row' : selInBack ? 'Back Row' : 'Bench';
 
     return `
@@ -1121,6 +1151,18 @@ export class ModalManager {
             ${activeElements.map(el => elDot(el)).join('')}
           </span>
           <button class="btn-ghost btn-sm" id="btnAutoEquipSquad" title="Gives each active hero the best gear for their role">Auto-Equip Squad</button>
+        </div>
+
+        <div class="leader-banner">
+          ${renderAvatar(leaderCh, leaderInst.tier, 32)}
+          <div class="leader-banner-info">
+            <div class="leader-banner-head">
+              <span class="leader-tag">★ Leader Perk</span>
+              <strong>${leaderCh.name}</strong>${elDot(leaderCh.element)}
+              <span class="xs muted">+1 Tier Global Bonus</span>
+            </div>
+            <p class="leader-banner-desc">${this._leaderPerkText(leaderCh)} <span class="muted">· Tap ★ on any active hero to switch Leader</span></p>
+          </div>
         </div>
 
         <div class="formation-board">
@@ -1177,10 +1219,13 @@ export class ModalManager {
           ${renderAvatar(selectedCh, selectedInst.tier, 36)}
           <div class="selected-bar-info">
             <div class="tile-head"><strong>${selectedCh.name}</strong>${elBadge(selectedCh.element)}<span class="xs muted">${selPosLabel}</span></div>
-            <div class="xs muted">${ROLE_LABEL[selectedCh.role]} · Lv.${selectedInst.level}/${getTierLevelCap(selectedInst.tier)} · Tier ${selectedInst.tier}</div>
+            <div class="xs muted">Lead +1: ${this._leaderPerkText(selectedCh)}</div>
           </div>
         </div>
         <div class="formation-foot-actions">
+          ${selIsActive ? (selIsLeader
+            ? '<span class="leader-tag leader-tag-foot" title="Currently leading your squad">★ Leader</span>'
+            : `<button class="btn-ghost btn-sm btn-make-leader" id="btnFormMakeLeader" title="Make ${selectedCh.name} Squad Leader (+1 Tier: ${esc(this._leaderPerkText(selectedCh))})">★ Make Lead</button>`) : ''}
           <div class="seg" role="group" aria-label="Quick move ${selectedCh.name}">
             <button id="btnFormFront" class="${selInFront ? 'on' : ''}" aria-pressed="${selInFront}">Front</button>
             <button id="btnFormBack" class="${selInBack ? 'on' : ''}" aria-pressed="${selInBack}">Back</button>
@@ -1242,6 +1287,7 @@ export class ModalManager {
       return false;
     }
 
+    ensureValidLeader(state);
     saveState(state);
     this.selectedCharId = charId;
     sfx.tap();
@@ -1260,6 +1306,7 @@ export class ModalManager {
       if (state.party[otherRow].length < PARTY_MAX[otherRow]) state.party[otherRow].push(displaced);
     }
     state.party[targetRow].push(charId);
+    ensureValidLeader(state);
     saveState(state);
     sfx.tap();
     this._changed();
@@ -1273,6 +1320,10 @@ export class ModalManager {
       this.toast(res.changed ? 'Best gear equipped across the squad' : 'Your squad already wears its best gear', '#38bdf8');
       this._changed();
     });
+    this.on('[data-set-leader]', (el) => {
+      this._selectSquadLeader(state, el.dataset.setLeader);
+    });
+    this.on('#btnFormMakeLeader', () => this._selectSquadLeader(state, ch.id));
     this.on('#btnFormFront', () => this._moveToRow(state, ch.id, 'front'));
     this.on('#btnFormBack', () => this._moveToRow(state, ch.id, 'back'));
     this.on('#btnFormBench', () => this._applyFormationDrop(state, ch.id, 'bench', -1));
@@ -1285,6 +1336,7 @@ export class ModalManager {
 
     this.root.querySelectorAll('[data-drag-char]').forEach(tile => {
       tile.addEventListener('keydown', (e) => {
+        if (e.target.closest('button')) return;
         if (e.key === 'Enter' || e.key === ' ') {
           e.preventDefault();
           sfx.tap();
@@ -1308,6 +1360,7 @@ export class ModalManager {
    */
   _startTileDrag(e, tile, state) {
     if (e.button !== 0 || !e.isPrimary) return;
+    if (e.target.closest('button')) return;
     const charId = tile.dataset.dragChar;
     const { pointerId } = e;
     const start = { x: e.clientX, y: e.clientY };
@@ -1472,6 +1525,9 @@ export class ModalManager {
     const xpNext = xpNeededForLevel(inst.level, inst.tier);
     const inFront = state.party.front.includes(ch.id);
     const inBack = state.party.back.includes(ch.id);
+    const isActive = inFront || inBack;
+    const leaderId = getLeaderId(state);
+    const isLeader = isActive && ch.id === leaderId;
 
     // Stat bars compare against the best hero on the roster
     const caps = { maxHp: 180, atk: 42, def: 30, spd: 38 };
@@ -1506,6 +1562,7 @@ export class ModalManager {
           <div class="roster-info">
             <div class="roster-name">
               <strong>${c.name}</strong>${elDot(c.element)}
+              ${c.id === leaderId ? '<span class="mini-lead-star" title="Squad Leader (+1 Tier Global Bonus)">★</span>' : ''}
               ${hasUnseenSkills(ci) ? '<span class="new-badge" title="New skill learned">New</span>' : ''}
               ${canRankUp(state, c.id).ok ? `<span class="ascend-mark" title="Ready to ascend">${ICONS.up}</span>` : ''}
               <span class="roster-sub">Lv.${ci.level}</span>
@@ -1555,7 +1612,14 @@ export class ModalManager {
             <div class="hero-head">
               ${renderAvatar(ch, inst.tier, 56)}
               <div class="hero-id">
-                <div class="hero-name"><strong>${ch.name}</strong>${elBadge(ch.element)}</div>
+                <div class="hero-name">
+                  <strong>${ch.name}</strong>${elBadge(ch.element)}
+                  ${isLeader
+                    ? '<span class="leader-tag" title="Squad Leader: walks in front and grants +1 Tier Global Bonus">★ Leader</span>'
+                    : isActive
+                      ? `<button class="btn-ghost btn-sm btn-make-leader" id="btnBuildMakeLeader" title="Make ${ch.name} Squad Leader (+1 Tier: ${esc(this._leaderPerkText(ch))})">★ Make Lead</button>`
+                      : ''}
+                </div>
                 <div class="hero-xp">
                   <span>Tier ${inst.tier} · Lv.${inst.level} / ${cap}</span>
                   ${capped ? progBar(1, 1, 'is-full') : progBar(inst.xp, xpNext)}
@@ -1584,7 +1648,10 @@ export class ModalManager {
 
             <div class="trait-row">
               <div class="trait"><strong>${ch.passive.name}</strong><p>${ch.passive.desc}</p></div>
-              <div class="trait"><strong>Global bonus</strong><p>${ch.globalLabel.replace(' per Rank-Up', ' per Tier')}</p></div>
+              <div class="trait ${isLeader ? 'is-leader-perk' : ''}">
+                <strong>Global bonus${isLeader ? ' <span class="leader-tag">Leader +1</span>' : ''}</strong>
+                <p>${ch.globalLabel.replace(' per Rank-Up', ' per Tier')}${isLeader ? ' (active +1)' : ''}</p>
+              </div>
             </div>
 
             ${this.ascendRow(state, ch, inst)}
@@ -1867,6 +1934,7 @@ export class ModalManager {
       this.render();
     });
 
+    this.on('#btnBuildMakeLeader', () => this._selectSquadLeader(state, ch.id));
     this.on('#btnMoveFront', () => this._moveToRow(state, ch.id, 'front'));
     this.on('#btnMoveBack', () => this._moveToRow(state, ch.id, 'back'));
     this.on('#btnBench', () => this._applyFormationDrop(state, ch.id, 'bench', -1));
@@ -2412,7 +2480,7 @@ export class ModalManager {
         <div class="modal-head">
           <div class="modal-title">
             <h2><span>Global bonuses</span></h2>
-            <div class="modal-sub">Always on for every hero, even from the bench</div>
+            <div class="modal-sub">From Tier Ascensions, Town Upgrades, and your Squad Leader (+1 Tier)</div>
           </div>
           ${CLOSE_BUTTON}
         </div>
@@ -2428,16 +2496,16 @@ export class ModalManager {
           ${g.sources.length ? `
             <div class="row-list">
               ${g.sources.map(s => `
-                <div class="list-card">
+                <div class="list-card ${s.isLeader ? 'is-leader-source' : ''}">
                   <div class="list-main">
-                    <strong>${s.name}</strong>
-                    <p>${s.desc.replace(' per Rank-Up', ' per Tier')}${s.ranks > 1 ? `, ${s.ranks} Tiers` : ''}</p>
+                    <strong>${s.name}${s.isLeader ? ' <span class="leader-tag">★ Leader +1</span>' : ''}</strong>
+                    <p>${s.desc.replace(' per Rank-Up', ' per Tier')}${s.ranks > 1 ? ` · ${s.ranks} Tiers active` : (s.isLeader ? ' · 1 Tier active' : '')}</p>
                   </div>
                   ${elBadge(s.element)}
                 </div>
               `).join('')}
             </div>
-          ` : '<p class="empty-note">Ascend a hero to Tier 2 or build a town upgrade to earn your first bonus.</p>'}
+          ` : '<p class="empty-note">Pick a Squad Leader, ascend a hero to Tier 2, or build a town upgrade to earn your first bonus.</p>'}
         </div>
       </div>
     `);
@@ -2482,6 +2550,7 @@ export class ModalManager {
       ['Silver', 'Comes from every battle, ground caches, and selling gear. Patrols pay about 20% more on each new map, so farm the newest one you can clear safely.'],
       ['Gold', 'Comes from quests, bounties, Guardians, and bosses. For a steady loop, spar the boss and Guardian on your newest map with bounties active.'],
       ['Practice', 'Your squad heals to full HP after every overworld fight, and beaten squads stay cleared as spar camps. Tap a cleared camp, or press <kbd>E</kbd> beside it, to spar for ~50% XP, 40% Silver, materials, Bounty progress, and Boss/Guardian rematch Gold.'],
+      ['Leader', 'Pick any active hero (Front or Back row) as your Squad Leader in Team Setup or Hero Build. Your Leader walks in front on the map and grants +1 bonus Tier of their Global Bonus right away, even at Tier 1.'],
       ['Tiers', `Level caps are ${caps}. At the cap a hero stops earning XP and can Ascend: back to Lv.1 of the next Tier, a higher cap, and a permanent Global Bonus. They start a little weaker and pass their old peak within 8 to 14 levels.`],
       ['Chest Guardians', 'Each map has a Guardian protecting its best chest. Every one has a mechanic, and the preview screen tells you what counters it.'],
       ['Loadouts', 'Save up to five teams with their skills, gear, and stances in Team Setup. Useful sets are one for farming, one for bosses, and one for leveling the bench.'],

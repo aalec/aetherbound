@@ -533,8 +533,8 @@ export class WorldRenderer {
     const frontIds = state.party?.front || [];
     const backIds = state.party?.back || [];
     const allPartyIds = [...frontIds, ...backIds].filter((id) => CHAR_BY_ID[id] && state.roster?.[id]);
-    const leadId = allPartyIds[0] || 'lyra';
-    const companions = allPartyIds.slice(1, 3);
+    const leadId = StateMod.getLeaderId(state);
+    const companions = allPartyIds.filter((id) => id !== leadId).slice(0, 2);
     const walkPhase = moveMeta.walkPhase !== undefined ? moveMeta.walkPhase : time * 10;
     const faceSign = state.player.facing >= 0 ? 1 : -1;
 

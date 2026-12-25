@@ -129,6 +129,7 @@ export function createInitialState() {
       front: ['lyra'],
       back: [],
     },
+    leaderId: 'lyra',
     roster,
     silver: 40,
     gold: 0,
@@ -377,6 +378,13 @@ function migrateState(parsed) {
       facing: rawPlayer.facing === -1 ? -1 : 1,
     },
     party: { front, back },
+    leaderId: (() => {
+      const activeIds = [...front, ...back];
+      if (parsed.leaderId && roster[parsed.leaderId]?.unlocked && activeIds.includes(parsed.leaderId)) {
+        return parsed.leaderId;
+      }
+      return activeIds[0] || 'lyra';
+    })(),
     roster,
     silver,
     gold,
@@ -471,6 +479,38 @@ export function getActivePartyIds(state) {
   return [...(state.party?.front || []), ...(state.party?.back || [])];
 }
 
+export function getLeaderId(state) {
+  const active = getActivePartyIds(state);
+  if (state?.leaderId && state.roster?.[state.leaderId]?.unlocked && active.includes(state.leaderId)) {
+    return state.leaderId;
+  }
+  return active[0] || 'lyra';
+}
+
+export function ensureValidLeader(state) {
+  const prev = state.leaderId;
+  const next = getLeaderId(state);
+  if (prev !== next) {
+    state.leaderId = next;
+    syncAllHeroMaxHp(state, false);
+  }
+  return next;
+}
+
+export function setLeader(state, charId) {
+  const active = getActivePartyIds(state);
+  if (!charId || !state.roster?.[charId]?.unlocked || !active.includes(charId)) {
+    return { ok: false, reason: 'Only an active squad hero can be Leader' };
+  }
+  if (state.leaderId === charId) {
+    return { ok: true, changed: false, leaderId: charId };
+  }
+  state.leaderId = charId;
+  syncAllHeroMaxHp(state, false);
+  saveState(state);
+  return { ok: true, changed: true, leaderId: charId };
+}
+
 export function getPartyAvgLevel(state) {
   const ids = getActivePartyIds(state);
   if (!ids.length) return 1;
@@ -490,9 +530,10 @@ export function getHighestUnlockedMapIndex(state) {
 // === GLOBAL BONUSES, RESONANCE, GEAR SETS & STATS ===
 
 /**
- * Aggregates ALL permanent Global Bonuses from:
+ * Aggregates ALL Global Bonuses from:
  * 1) Every unlocked character's Tier Rank-Ups (Tier 2..5 = 1..4 ranks!)
- * 2) Purchased Town Upgrades
+ * 2) Active Squad Leader Perk (+1 bonus Tier of the Leader's Global Bonus!)
+ * 3) Purchased Town Upgrades
  */
 export function computeGlobalBonuses(state) {
   const totals = {
@@ -513,18 +554,24 @@ export function computeGlobalBonuses(state) {
     sources: [],
   };
 
+  const leaderId = getLeaderId(state);
+
   for (const ch of CHARACTERS) {
     const inst = state.roster?.[ch.id];
     if (!inst || !inst.unlocked) continue;
-    const ranks = Math.max(0, (inst.tier || 1) - 1);
+    const isLeader = ch.id === leaderId;
+    const tierRanks = Math.max(0, (inst.tier || 1) - 1);
+    const ranks = tierRanks + (isLeader ? 1 : 0);
     if (ranks <= 0) continue;
     for (const [k, v] of Object.entries(ch.globalPerRank || {})) {
       totals[k] = (totals[k] || 0) + v * ranks;
     }
     totals.sources.push({
-      name: `${ch.name} (Tier ${inst.tier})`,
+      charId: ch.id,
+      name: isLeader ? `${ch.name} (Tier ${inst.tier})` : `${ch.name} (Tier ${inst.tier})`,
       element: ch.element,
       ranks,
+      isLeader,
       desc: ch.globalLabel,
       perRank: ch.globalPerRank,
     });
@@ -540,6 +587,7 @@ export function computeGlobalBonuses(state) {
       name: upg.name,
       element: 'aether',
       ranks: 1,
+      isLeader: false,
       desc: upg.desc,
       perRank: upg.effect,
     });
@@ -1743,6 +1791,7 @@ export function saveLoadout(state, slotIdx, name) {
       front: [...(state.party?.front || [])],
       back: [...(state.party?.back || [])],
     },
+    leaderId: getLeaderId(state),
     builds,
   };
   state.loadouts[slotIdx] = slot;
@@ -1774,6 +1823,11 @@ export function applyLoadout(state, slotIdx) {
   }
   state.party.front = front;
   state.party.back = back;
+  if (slot.leaderId && usedParty.has(slot.leaderId)) {
+    state.leaderId = slot.leaderId;
+  } else {
+    state.leaderId = getLeaderId(state);
+  }
 
   const ownedUidSet = new Set(state.ownedEquipment.map(e => e.uid));
   const assignedUids = new Set();
@@ -1806,6 +1860,7 @@ export function applyLoadout(state, slotIdx) {
     }
   }
 
+  syncAllHeroMaxHp(state, false);
   saveState(state);
   return { ok: true, name: slot.name };
 }
