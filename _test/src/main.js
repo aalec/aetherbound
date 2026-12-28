@@ -1,8 +1,9 @@
-import { CHAR_BY_ID } from '../../src/data/characters.js';
+import { CHARACTERS, CHAR_BY_ID } from '../../src/data/characters.js';
 import { ELEMENTS } from '../../src/data/elements.js';
-import { MATERIALS } from '../../src/data/items.js';
+import { EQUIPMENT, MATERIALS, TOME_PRICES } from '../../src/data/items.js';
 import { QUESTS } from '../../src/data/quests.js';
-import { SKILLS } from '../../src/data/skills.js';
+import { ALL_SKILLS as SKILLS, getActiveRowAuras } from './data/synergyHybrid.js';
+import { TOWER_PORTAL, getTowerFloorSquad } from './data/tower.js';
 import { getMap } from '../../src/data/world.js';
 import { AUTO_SPAR_RATES, BattleEngine } from './engine/battle.js';
 import { BattleRenderer } from './engine/battleRenderer.js';
@@ -19,7 +20,9 @@ import { sfx } from '../../src/engine/sfx.js';
 import { renderCharacterAvatarDataUrl } from './engine/sprites.js';
 import {
   addEquipmentToInventory,
+  computeCharacterStats,
   computeGlobalBonuses,
+  createInitialState,
   dismissLegacyPrompt,
   getActivePartyIds,
   getHighestUnlockedMapIndex,
@@ -80,6 +83,7 @@ let autoTurnDelay = 0;
 let lastAutoTurnKey = '';
 let lastSmartSelectTurnKey = '';
 let autoSparSession = null; // Active repeating Auto-Spar (3×) session accumulator
+let towerClimbActive = false; // Auto-climb session inside The Aether Spire
 const lastUsedSkillByChar = {}; // charId -> last manually cast skillId
 
 const worldRenderer = new WorldRenderer();
@@ -550,6 +554,7 @@ function leaveBattleState() {
     summaryTimeoutId = null;
   }
   autoSparSession = null;
+  towerClimbActive = false;
   mode = 'world';
   battle = null;
   battleRenderer.hoveredUid = null;
@@ -564,18 +569,48 @@ function leaveBattleState() {
   renderWorldControls();
 }
 
+function openTowerModal(floor = null) {
+  clearMovementState();
+  modals.openTower((selectedFloor, { autoClimb = false } = {}) => {
+    startTowerFloor(selectedFloor, { autoClimb });
+  }, floor);
+}
+
+function startTowerFloor(floor, { autoClimb = false } = {}) {
+  const f = Math.max(1, Math.floor(Number(floor) || 1));
+  const sq = getTowerFloorSquad(f);
+  towerClimbActive = Boolean(autoClimb);
+  if (autoClimb) autoBattle = true;
+  startBattle(sq, { practice: false, autoSpar: false, keepTowerClimb: autoClimb });
+}
+
+function stopTowerClimb() {
+  if (!towerClimbActive) return;
+  towerClimbActive = false;
+  renderTopBar();
+  showToast('Auto-Climb paused — finishing current Spire floor.', '#38bdf8');
+}
+
 function openBattleSummaryModal(summary) {
+  const isTower = (summary.towerFloor || 0) > 0;
   const backToWorld = () => {
-    if (!summary.won) {
+    if (!summary.won && !isTower) {
       movePlayerToSpawn();
       saveState(state);
     }
     leaveBattleState();
+    if (isTower) {
+      openTowerModal(summary.won ? summary.towerFloor + 1 : summary.towerFloor);
+    }
   };
   // Change Loadout stays beside the squad: closing the Party window lands on its preview, ready to Fight
   const changeLoadout = () => {
     const { squadDef, practice: wasPractice } = summary;
     leaveBattleState();
+    if (isTower) {
+      modals.openSquad(null, () => openTowerModal(summary.towerFloor));
+      return;
+    }
     clearMovementState();
     nudgePlayerAwayFromSquad(squadDef);
     saveState(state);
@@ -583,9 +618,13 @@ function openBattleSummaryModal(summary) {
   };
   const rematch = () => {
     leaveBattleState();
+    if (isTower) {
+      startTowerFloor(summary.won ? summary.towerFloor + 1 : summary.towerFloor, { autoClimb: false });
+      return;
+    }
     startBattle(summary.squadDef, { practice: summary.won || Boolean(summary.practice) });
   };
-  const onAutoSpar = summary.won ? () => {
+  const onAutoSpar = (!isTower && summary.won) ? () => {
     leaveBattleState();
     startAutoSpar(summary.squadDef);
   } : null;
@@ -671,13 +710,16 @@ function executeManualSkill(skillId, targetUnit) {
   return ok;
 }
 
-function startBattle(squadDef, { practice = false, autoSpar = false } = {}) {
+function startBattle(squadDef, { practice = false, autoSpar = false, keepTowerClimb = false } = {}) {
   if (summaryTimeoutId) {
     clearTimeout(summaryTimeoutId);
     summaryTimeoutId = null;
   }
   if (!autoSpar) {
     autoSparSession = null;
+  }
+  if (!keepTowerClimb) {
+    towerClimbActive = false;
   }
   mode = 'battle';
   clearMovementState();
@@ -710,6 +752,25 @@ function startBattle(squadDef, { practice = false, autoSpar = false } = {}) {
     }
 
     if (summaryTimeoutId) clearTimeout(summaryTimeoutId);
+
+    // Aether Spire Auto-Climb continuation
+    if (summary.towerFloor > 0 && towerClimbActive) {
+      if (summary.won && summary.towerFloor < 100) {
+        showToast(`Spire Floor ${summary.towerFloor} cleared! Ascending to F${summary.towerFloor + 1}…`, '#facc15');
+        summaryTimeoutId = setTimeout(() => {
+          summaryTimeoutId = null;
+          if (mode !== 'battle' || battle !== currentBattle || !towerClimbActive) return;
+          startTowerFloor(summary.towerFloor + 1, { autoClimb: true });
+        }, 380);
+        return;
+      }
+      towerClimbActive = false;
+      if (!summary.won) {
+        showToast(`Auto-Climb halted at Spire Floor ${summary.towerFloor}.`, '#f87171');
+      } else {
+        showToast(`Spire Floor ${summary.towerFloor} conquered!`, '#facc15');
+      }
+    }
 
     // Repeating Auto-Spar loop
     if (summary.autoSpar && autoSparSession?.active) {
@@ -873,6 +934,7 @@ function renderTopBar() {
     </div>
     <div class="top-right">
       ${mode === 'world' ? `
+        ${state.currentMapId === 'map_20' ? '<button class="nav-btn is-spire" id="btnSpire" title="The Aether Spire (Infinite Tower)">Spire</button>' : ''}
         <button class="nav-btn" id="btnSquad" title="Squad &amp; Builds (P)">Squad</button>
         <button class="nav-btn ${readyQ > 0 ? 'is-active' : ''}" id="btnTown" title="Town, Quests &amp; Bounties (T)">Town${readyQ > 0 ? ` (${readyQ})` : ''}</button>
         <button class="nav-btn ${atlasAlerts > 0 ? 'is-active' : ''}" id="btnAtlas" title="World Map (M)">Map${atlasAlerts > 0 ? ` (${atlasAlerts})` : ''}</button>
@@ -881,6 +943,7 @@ function renderTopBar() {
         <button class="nav-btn btn-stop-autospar" id="btnStopAutoSpar" title="Stop Auto-Spar (A)">Stop Auto-Spar</button>
         <button class="nav-btn" id="btnRetreat" ${battleActive ? '' : 'disabled'}>Retreat</button>
       ` : `
+        ${towerClimbActive ? '<button class="nav-btn btn-stop-autospar" id="btnStopClimb" title="Pause Auto-Climb">Stop Climb</button>' : ''}
         <button class="nav-btn ${autoBattle ? 'is-active' : ''}" id="btnAuto" title="Auto-Battle (A)" ${battleActive ? '' : 'disabled'}>Auto</button>
         <button class="nav-btn ${battleSpeed > 1 ? 'is-active' : ''}" id="btnSpeed" title="Battle Speed (S)">${battleSpeed}×</button>
         <button class="nav-btn" id="btnRetreat" ${battleActive ? '' : 'disabled'}>Retreat</button>
@@ -896,6 +959,7 @@ function renderTopBar() {
     const el = document.getElementById(id);
     if (el) el.onclick = () => { sfx.tap(); fn(); };
   };
+  bind('btnSpire', () => openTowerModal());
   bind('btnSquad', () => modals.openSquad());
   bind('btnTown', () => openTownWithFastTravel());
   bind('btnAtlas', () => modals.openAtlas());
@@ -903,6 +967,7 @@ function renderTopBar() {
   bind('btnAuto', () => toggleAutoBattle());
   bind('btnSpeed', () => toggleBattleSpeed());
   bind('btnStopAutoSpar', () => stopAutoSpar());
+  bind('btnStopClimb', () => stopTowerClimb());
   bind('btnModifier', () => {
     const mod = battleModifierInfo(battle?.battleModifier);
     if (mod) showToast(`${mod.name}: ${mod.desc}`, mod.color);
@@ -914,10 +979,17 @@ function renderTopBar() {
   });
   bind('btnRetreat', () => {
     if (mode !== 'battle' || !battle || battle.phase === 'victory' || battle.phase === 'defeat') return;
+    const wasTower = (battle.squadDef?.towerFloor || 0) > 0;
+    const prevFloor = battle.squadDef?.towerFloor || 1;
     clearMovementState();
-    movePlayerToSpawn();
+    if (!wasTower) movePlayerToSpawn();
     leaveBattleState();
-    showToast(`Retreated to ${getMap(state.currentMapId).town.name}.`, '#f59e0b');
+    if (wasTower) {
+      openTowerModal(prevFloor);
+      showToast(`Retreated from Spire Floor ${prevFloor}.`, '#f59e0b');
+    } else {
+      showToast(`Retreated to ${getMap(state.currentMapId).town.name}.`, '#f59e0b');
+    }
   });
 }
 
@@ -983,6 +1055,8 @@ function triggerNearbyAction() {
   sfx.tap();
   if (nearbyAction.type === 'town') {
     modals.openTown('quests');
+  } else if (nearbyAction.type === 'tower') {
+    openTowerModal();
   } else if (nearbyAction.type === 'enemy') {
     openEncounterForSquad(nearbyAction.ref, false);
   } else if (nearbyAction.type === 'spar') {
@@ -1031,7 +1105,9 @@ function renderBattleHud() {
   const skillsSig = actor?.skills?.join(',') || '';
   const cooldownSig = JSON.stringify(actor?.skillCooldowns || {});
   const autoSparRuns = autoSparSession?.runs || 0;
-  const key = `${battle.phase}|${effectiveAuto ? 1 : 0}|${isAutoSpar ? 1 : 0}|${autoSparRuns}|${actor?.uid || ''}|${hoverUid}|${skillsSig}|${cooldownSig}|${battle.selectedSkillId || ''}|${battle.focus}|${battle.turnCount}|${battle.log[0] || ''}`;
+  const maxFocus = battle.maxFocus || 5;
+  const exposedT = battle.exposedBackRowT || 0;
+  const key = `${battle.phase}|${effectiveAuto ? 1 : 0}|${isAutoSpar ? 1 : 0}|${autoSparRuns}|${actor?.uid || ''}|${hoverUid}|${skillsSig}|${cooldownSig}|${battle.selectedSkillId || ''}|${battle.focus}/${maxFocus}|${exposedT}|${battle.turnCount}|${battle.log[0] || ''}`;
   if (key === lastBattleHudKey) return;
   lastBattleHudKey = key;
 
@@ -1097,9 +1173,10 @@ function renderBattleHud() {
       const selected = battle.selectedSkillId === sid && canUse;
       const el = ELEMENTS[sk.element] || ELEMENTS.aether;
       const isAffinity = sk.element === actor.element;
-      const costClass = cd > 0 ? 'cost-tag cd-tag' : (sk.cost === 0 ? 'cost-tag free' : 'cost-tag');
+      const isUlt = (sk.cost || 0) >= 5;
+      const costClass = cd > 0 ? 'cost-tag cd-tag' : (sk.cost === 0 ? 'cost-tag free' : (isUlt ? 'cost-tag ult-tag' : 'cost-tag'));
       const costLabel = cd > 0 ? `CD ${cd}t` : (sk.cost === 0 ? '+1 FOC' : `${sk.cost} FOC`);
-      const costStyle = cd > 0 ? '' : ` style="border-color:${el.color}66;color:${el.color}"`;
+      const costStyle = (cd > 0 || isUlt) ? '' : ` style="border-color:${el.color}66;color:${el.color}"`;
       const est = typeof battle.estimateSkillPreview === 'function'
         ? battle.estimateSkillPreview(actor, sid, preferredTarget)
         : null;
@@ -1119,7 +1196,10 @@ function renderBattleHud() {
           statLeft = `<span class="bskill-est is-support">${est.aoeLabel || 'SUPPORT'}</span>`;
         }
 
-        if (canUse && est.reaction) {
+        if (canUse && est.isSurged) {
+          cardStateClass = 'is-surge';
+          tagRight = `<span class="bskill-callout is-surge">✦ SURGE!</span>`;
+        } else if (canUse && est.reaction) {
           cardStateClass = 'is-reaction';
           tagRight = `<span class="bskill-callout is-reaction" style="color:${est.reaction.color};border-color:${est.reaction.color}88">✦ ${est.reaction.name}</span>`;
         } else if (canUse && est.isBreak) {
@@ -1172,6 +1252,13 @@ function renderBattleHud() {
     gridHtml = `<div class="bhud-waiting">Resolving turn…</div>`;
   }
 
+  const activeAuras = getActiveRowAuras(battle.allies || []);
+  const focusPipsHtml = Array.from({ length: maxFocus }, (_, i) => {
+    const on = i < battle.focus;
+    const over = i >= 5;
+    return `<span class="f-pip ${on ? 'on' : ''} ${over ? 'overcap' : ''}" title="${over ? 'Overcap Focus Slot' : 'Focus'}"></span>`;
+  }).join('');
+
   battleHud.innerHTML = `
     <div class="bhud-top">
       <div class="bhud-actor">
@@ -1185,10 +1272,16 @@ function renderBattleHud() {
         ` : ''}
       </div>
       <div class="bhud-right">
+        ${(activeAuras.length || exposedT > 0) ? `
+          <div class="bhud-auras">
+            ${activeAuras.map(a => `<span class="aura-pill" style="--aura-col:${a.color}" title="${a.desc}">${a.short}</span>`).join('')}
+            ${exposedT > 0 ? `<span class="aura-pill is-exposed" title="Enemy Back Row Exposed (${exposedT}t) — Melee &amp; Pierce can reach Back Row!">Exposed ${exposedT}t</span>` : ''}
+          </div>
+        ` : ''}
         <div class="focus-bar">
           <span class="xs muted">Focus</span>
-          ${[0, 1, 2, 3, 4].map(i => `<span class="f-pip ${i < battle.focus ? 'on' : ''}"></span>`).join('')}
-          <strong class="xs">${battle.focus}/5</strong>
+          ${focusPipsHtml}
+          <strong class="xs ${battle.focus > 5 ? 'overcap-text' : ''}">${battle.focus}/${maxFocus}</strong>
         </div>
       </div>
     </div>
@@ -1467,6 +1560,13 @@ function updateWorld(dt) {
         modals.openTown('quests');
         return { isMoving: false, vx: 0, vy: 0, walkPhase, dt };
       }
+    } else if (pendingWorldInteract.type === 'tower' && map.id === TOWER_PORTAL.mapId) {
+      if (dist(state.player.x, state.player.y, TOWER_PORTAL.x, TOWER_PORTAL.y) < TOWER_PORTAL.radius + 40) {
+        clearMovementState();
+        sfx.tap();
+        openTowerModal();
+        return { isMoving: false, vx: 0, vy: 0, walkPhase, dt };
+      }
     } else if (canReachSquad(pendingWorldInteract.ref, ARRIVE_R)) {
       const { type, ref } = pendingWorldInteract;
       if (type === 'enemy') {
@@ -1492,10 +1592,12 @@ function updateWorld(dt) {
     return { isMoving: false, vx: 0, vy: 0, walkPhase, dt };
   }
 
-  // Check proximity to Town or active Enemy Squads
+  // Check proximity to Town, Aether Spire (Map 20), or active Enemy Squads
   let found = null;
   if (dist(state.player.x, state.player.y, town.x, town.y) < town.radius + 28) {
     found = { type: 'town', ref: town, label: `Enter ${town.name} [Space]` };
+  } else if (map.id === TOWER_PORTAL.mapId && dist(state.player.x, state.player.y, TOWER_PORTAL.x, TOWER_PORTAL.y) < TOWER_PORTAL.radius + 26) {
+    found = { type: 'tower', ref: { id: 'aether_spire' }, label: `Enter ${TOWER_PORTAL.name} [Space]` };
   } else {
     for (const sq of map.enemySquads || []) {
       if (state.defeatedEnemies?.[sq.id]) continue;
@@ -1559,6 +1661,18 @@ function handleCanvasTap(e) {
       pendingWorldInteract = { type: 'town' };
       const { spawn } = getMapNav(map);
       setSmartMoveDestination(spawn.x, spawn.y);
+      return;
+    }
+
+    // Tap on Map 20 Aether Spire Portal
+    if (map.id === TOWER_PORTAL.mapId && dist(wp.x, wp.y, TOWER_PORTAL.x, TOWER_PORTAL.y) < TOWER_PORTAL.radius + 16) {
+      if (dist(state.player.x, state.player.y, TOWER_PORTAL.x, TOWER_PORTAL.y) < TOWER_PORTAL.radius + 95) {
+        sfx.tap();
+        openTowerModal();
+        return;
+      }
+      pendingWorldInteract = { type: 'tower' };
+      setSmartMoveDestination(TOWER_PORTAL.x, TOWER_PORTAL.y + 42);
       return;
     }
 
@@ -1887,9 +2001,90 @@ function frame(now) {
   requestAnimationFrame(frame);
 }
 
+// Optional ?tower=1 sandbox shortcut: boots directly into Map 20 Aether Spire with a maxed T5 Lv.100 R5 roster
+function createTowerTestState() {
+  const st = createInitialState();
+  st.currentMapId = 'map_20';
+  st.unlockedMaps = Array.from({ length: 20 }, (_, i) => `map_${i + 1}`);
+  st.unlockedSystems = { resonanceForge: true, endgamePin: true };
+  st.townUpgradeLevels = { smithy: 5, apothecary: 5, wayfinder: 5, academy: 5, exchange: 5, sanctum: 5 };
+  st.defeatedEnemies = { m20_boss_1: true };
+  st.firstClearedEnemies = { m20_boss_1: true };
+  st.silver = 500000;
+  st.gold = 50000;
+  const allTomes = Object.keys(TOME_PRICES);
+  st.ownedTomes = [...allTomes];
+  st.ownedEquipment = [];
+
+  const bySet = {};
+  for (const eq of Object.values(EQUIPMENT)) {
+    if (!eq.setId) continue;
+    if (!bySet[eq.setId]) bySet[eq.setId] = {};
+    bySet[eq.setId][eq.slot] = eq.id;
+  }
+  const roleDefaultSet = { tank: 'bulwark', healer: 'aetherweave', support: 'tempo', striker: 'wildfire', carry: 'prismcore', breaker: 'wildfire' };
+  const heroSetOverride = {
+    bram: 'bulwark', doran: 'bulwark', cinder: 'bulwark',
+    mira: 'aetherweave', nori: 'aetherweave', kael: 'aetherweave',
+    lyra: 'tempo', zeph: 'tempo', zephyra: 'tempo', veyra: 'tempo',
+    nyx: 'prismcore', vex: 'prismcore', sora: 'prismcore', ashara: 'prismcore',
+  };
+
+  let uidSeq = 1;
+  for (const ch of CHARACTERS) {
+    const setId = heroSetOverride[ch.id] || roleDefaultSet[ch.role] || 'wildfire';
+    const slotMap = bySet[setId] || bySet.wildfire;
+    const equip = {};
+    for (const slot of ['weapon', 'armor', 'accessory']) {
+      const uid = `eq_${uidSeq++}`;
+      st.ownedEquipment.push({ uid, equipId: slotMap[slot], rank: 5 });
+      equip[slot] = uid;
+    }
+    const baseSkills = [...(ch.startingSkills || [])];
+    const learnsetSkills = Object.values(ch.learnset || {});
+    Object.assign(st.roster[ch.id], {
+      unlocked: true,
+      level: 100,
+      tier: 5,
+      xp: 0,
+      hpPct: 1.0,
+      learnedSkills: [...new Set([...baseSkills, ...learnsetSkills, ...allTomes])],
+      equippedSkills: [...baseSkills],
+      equip,
+    });
+  }
+  // Extra Rank 5 spare gear pieces (one full set of each of the 5 sets) so the player can experiment freely
+  for (const setId of Object.keys(bySet)) {
+    for (const slot of ['weapon', 'armor', 'accessory']) {
+      st.ownedEquipment.push({ uid: `eq_${uidSeq++}`, equipId: bySet[setId][slot], rank: 5 });
+    }
+  }
+  st.nextEquipUid = uidSeq;
+  st.party = { front: ['bram', 'doran'], back: ['lyra', 'nyx', 'vex'] };
+  st.leaderId = 'lyra';
+  st.player.x = TOWER_PORTAL.x;
+  st.player.y = TOWER_PORTAL.y + 52;
+  for (const ch of CHARACTERS) {
+    const stats = computeCharacterStats(st, ch.id);
+    st.roster[ch.id].hp = stats.maxHp;
+    st.roster[ch.id].hpPct = 1.0;
+  }
+  return st;
+}
+
 // Initial boot
-ensureSafePlayerPosition();
-renderTopBar();
-renderWorldControls();
-if (state.pendingLegacyPrompt) modals.openLegacyPrompt();
+const bootParams = new URLSearchParams(window.location.search);
+if (bootParams.get('tower') === '1') {
+  state = createTowerTestState();
+  ensureSafePlayerPosition();
+  renderTopBar();
+  renderWorldControls();
+  const bootFloor = Math.max(1, Math.floor(Number(bootParams.get('floor')) || 1));
+  openTowerModal(bootFloor);
+} else {
+  ensureSafePlayerPosition();
+  renderTopBar();
+  renderWorldControls();
+  if (state.pendingLegacyPrompt) modals.openLegacyPrompt();
+}
 requestAnimationFrame(frame);

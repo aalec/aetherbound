@@ -12,7 +12,15 @@ import {
   getGearSellValue,
 } from '../../../src/data/items.js';
 import { QUESTS, getQuestsForMap } from '../../../src/data/quests.js';
-import { SKILLS, TOME_SHOP_IDS } from '../../../src/data/skills.js';
+import { TOME_SHOP_IDS } from '../../../src/data/skills.js';
+import {
+  ALL_SKILLS as SKILLS,
+  FOCUS_CAP_BONUS,
+  HERO_HYBRID_META,
+  HYBRID_SKILLS,
+  resolveHybridEquippedSkills,
+} from '../data/synergyHybrid.js';
+import { TOWER_MAX_DESIGNED_FLOOR, getTowerFloorSquad } from '../data/tower.js';
 import { MAPS, MAP_BY_ID, getMap } from '../../../src/data/world.js';
 import { BATTLE_MODIFIERS } from '../engine/battle.js';
 import { renderCharacterAvatarDataUrl } from '../engine/sprites.js';
@@ -761,6 +769,18 @@ export class ModalManager {
     this.render();
   }
 
+  /** Opens the Aether Spire (Infinite Convergence Tower) modal on Map 20. */
+  openTower(onStartFloor, floor = null, onDismiss = null) {
+    const state = this.getState();
+    const highest = Math.max(0, Number(state.tower?.highestFloor) || 0);
+    const chosen = floor != null ? Math.max(1, Math.floor(Number(floor) || 1)) : Math.min(TOWER_MAX_DESIGNED_FLOOR, highest + 1);
+    this.towerFloor = chosen;
+    this.onStartTowerFloor = onStartFloor;
+    this.onDismissCallback = onDismiss;
+    this.activeModal = 'tower';
+    this.render();
+  }
+
   render({ armedSell = null } = {}) {
     this._clearActiveDrag();
     this.armedSell = armedSell;
@@ -778,6 +798,7 @@ export class ModalManager {
     else if (this.activeModal === 'globals') this.renderGlobalsModal();
     else if (this.activeModal === 'guide') this.renderGuideModal();
     else if (this.activeModal === 'encounter') this.renderEncounterModal();
+    else if (this.activeModal === 'tower') this.renderTowerModal();
     else if (this.activeModal === 'summary') this.renderSummaryModal();
     else if (this.activeModal === 'legacy') this.renderLegacyModal();
   }
@@ -1572,16 +1593,23 @@ export class ModalManager {
     const posLabel = inFront ? 'Front Row' : inBack ? 'Back Row' : 'Bench';
 
     const fixedSkills = getFixedSkillsForChar(ch.id);
-    const normalizedSkills = normalizeEquippedSkills(ch.id, inst.equippedSkills);
+    const normalizedSkills = resolveHybridEquippedSkills(ch.id, normalizeEquippedSkills(ch.id, inst.equippedSkills), ch.startingSkills);
+    const hybridMeta = HERO_HYBRID_META[ch.id] || null;
+    const hybridCapBonus = FOCUS_CAP_BONUS[ch.id] || 0;
+    const hybridSigSkill = hybridMeta ? HYBRID_SKILLS[hybridMeta.sigSkillId] : null;
     const skillSlot = (idx) => {
       const sk = SKILLS[normalizedSkills[idx]];
       const isFixed = idx < fixedSkills.length;
       if (!sk) return `<div class="slot-wrap"><button class="skill-slot empty" data-slot-idx="${idx}">Add skill (Flex slot)</button></div>`;
       if (isFixed) {
+        const isUlt = (sk.cost || 0) >= 5;
+        const badgeLabel = idx === 1
+          ? (isUlt ? `${sk.cost} FOC Ult` : 'Signature')
+          : 'Core';
         return `
           <div class="slot-wrap">
-            <div class="skill-slot is-fixed" title="${esc(sk.desc)} — Core skill fixed to ${ch.name}">
-              <div class="skill-line">${elDot(sk.element)}<strong>${sk.name}</strong><span class="core-badge" title="Core skill fixed to ${ch.name}">${ICONS.lock}Core</span>${skillTags(sk, ch.element)}</div>
+            <div class="skill-slot is-fixed ${isUlt ? 'is-ult-slot' : ''}" title="${esc(sk.desc)} — Core skill fixed to ${ch.name}">
+              <div class="skill-line">${elDot(sk.element)}<strong>${sk.name}</strong><span class="core-badge ${isUlt ? 'is-ult' : ''}" title="${badgeLabel} fixed to ${ch.name}">${ICONS.lock}${badgeLabel}</span>${skillTags(sk, ch.element)}</div>
               <p>${sk.desc}</p>
             </div>
           </div>
@@ -1648,9 +1676,20 @@ export class ModalManager {
               </div>
             </div>
 
+            ${hybridMeta ? `
+              <div class="hybrid-aura-box">
+                <div class="hybrid-aura-head">
+                  <span class="hybrid-role-pill">${esc(hybridMeta.tag)}</span>
+                  ${hybridCapBonus ? `<span class="hybrid-cap-pill">+${hybridCapBonus} Max FOC</span>` : ''}
+                  ${hybridSigSkill?.surgeHint ? `<span class="xs muted">Surge: ${esc(hybridSigSkill.surgeHint)}</span>` : ''}
+                </div>
+                ${hybridMeta.aura ? `<p class="hybrid-aura-line"><strong>Synergy:</strong> ${esc(hybridMeta.aura)}</p>` : ''}
+              </div>
+            ` : ''}
+
             ${this.ascendRow(state, ch, inst)}
 
-            <div class="section-lbl">Skills <span class="xs muted">· 2 Core, 2 Flex</span>${hasUnseenSkills(inst) ? '<span class="new-badge">New</span>' : ''}</div>
+            <div class="section-lbl">Skills <span class="xs muted">· 2 Core (Signature), 2 Flex</span>${hasUnseenSkills(inst) ? '<span class="new-badge">New</span>' : ''}</div>
             <div class="skill-slots">${[0, 1, 2, 3].map(skillSlot).join('')}</div>
 
             <div class="section-lbl section-lbl-action">
@@ -3308,25 +3347,34 @@ export class ModalManager {
     const s = this.battleSummary;
     const town = getMap(state.currentMapId).town.name;
     const autoSess = s.autoSparSession || null;
+    const isTower = (s.towerFloor || 0) > 0;
     const title = !s.won
-      ? 'Defeat'
+      ? (isTower ? `Spire Floor ${s.towerFloor} — Defeat` : 'Defeat')
+      : isTower
+        ? `Spire Floor ${s.towerFloor} Cleared!`
+        : autoSess
+          ? 'Auto-Spar Complete'
+          : s.practice
+            ? 'Practice Spar Complete'
+            : 'Victory';
+    const headerPill = isTower
+      ? `<span class="autospar-pill">AETHER SPIRE · F${s.towerFloor}</span>`
       : autoSess
-        ? 'Auto-Spar Complete'
+        ? `<span class="autospar-pill">AUTO-SPAR · ${autoSess.runs}×</span>`
         : s.practice
-          ? 'Practice Spar Complete'
-          : 'Victory';
-    const headerPill = autoSess
-      ? `<span class="autospar-pill">AUTO-SPAR · ${autoSess.runs}×</span>`
-      : s.practice
-        ? PRACTICE_TAG
-        : '';
+          ? PRACTICE_TAG
+          : '';
     const subtitle = !s.won
-      ? `Squad restored to full HP — retry here, adjust your loadout, or return to ${town}`
+      ? (isTower
+        ? `Best Floor: F${state.tower?.highestFloor || 0} · Adjust your synergy loadout or retry Floor ${s.towerFloor}`
+        : `Squad restored to full HP — retry here, adjust your loadout, or return to ${town}`)
       : autoSess
         ? `${s.squadName} · ${plural(autoSess.runs, 'run')} completed${autoSess.stopReason ? ` · ${autoSess.stopReason}` : ''}`
-        : s.squadName;
+        : isTower
+          ? `${s.squadName} · Best Floor: F${state.tower?.highestFloor || s.towerFloor}`
+          : s.squadName;
     const canRematch = !!this.onRematch;
-    const canAutoSpar = !!s.won && typeof this.onSummaryAutoSpar === 'function';
+    const canAutoSpar = !isTower && !!s.won && typeof this.onSummaryAutoSpar === 'function';
     const readyId = s.xpReports.find(r => canRankUp(state, r.charId).ok)?.charId;
     const statChip = (icon, label, val) =>
       `<span class="${val > 0 ? '' : 'zero'}" title="${label}">${icon}<span class="word">${label}</span> ${num(val)}</span>`;
@@ -3393,13 +3441,13 @@ export class ModalManager {
         ${s.won ? `
           <div class="modal-foot summary-foot ${canAutoSpar ? 'has-autospar' : ''}">
             ${readyId ? '<button class="btn-ghost" id="btnSummarySquad">Ascend</button>' : ''}
-            ${canRematch ? '<button class="btn-ghost" id="btnRematch">Spar Again</button>' : ''}
-            ${canAutoSpar ? `<button class="btn-autospar" id="btnSummaryAutoSpar">${autoSess ? 'Auto-Spar Again (3×)' : 'Auto-Spar (3×)'}</button>` : ''}
-            <button class="btn-primary" id="btnContinueWorld">Continue</button>
+            ${isTower
+              ? `${canRematch ? `<button class="btn-primary" id="btnRematch">Next Floor (F${s.towerFloor + 1})</button>` : ''}<button class="btn-ghost" id="btnContinueWorld">Back to Spire</button>`
+              : `${canRematch ? '<button class="btn-ghost" id="btnRematch">Spar Again</button>' : ''}${canAutoSpar ? `<button class="btn-autospar" id="btnSummaryAutoSpar">${autoSess ? 'Auto-Spar Again (3×)' : 'Auto-Spar (3×)'}</button>` : ''}<button class="btn-primary" id="btnContinueWorld">Continue</button>`}
           </div>
         ` : `
           <div class="modal-foot summary-foot is-defeat">
-            <button class="btn-ghost" id="btnContinueWorld">Return to World</button>
+            <button class="btn-ghost" id="btnContinueWorld">${isTower ? 'Back to Spire' : 'Return to World'}</button>
             <button class="btn-ghost" id="btnChangeLoadout">Change Loadout</button>
             ${canRematch ? '<button class="btn-primary" id="btnRematch">Try Again</button>' : ''}
           </div>
@@ -3421,6 +3469,145 @@ export class ModalManager {
     this.on('#btnSummarySquad', () => {
       this._leaveSummary(this.onSummaryContinue);
       this.openSquad(readyId);
+    });
+  }
+
+  // === AETHER SPIRE (INFINITE CONVERGENCE TOWER) ===
+
+  renderTowerModal() {
+    const state = this.getState();
+    const highest = Math.max(0, Number(state.tower?.highestFloor) || 0);
+    const floor = Math.max(1, Math.floor(Number(this.towerFloor) || 1));
+    this.towerFloor = floor;
+    const sq = getTowerFloorSquad(floor);
+    const mod = battleModifierInfo(sq.battleModifier);
+    const front = sq.units.filter(u => u.row === 'front');
+    const back = sq.units.filter(u => u.row !== 'front');
+    const affixes = sq.towerAffixes || [];
+    const activeIds = getActivePartyIds(state);
+
+    const enemyChip = (u) => {
+      const el = ELEMENTS[u.element] || ELEMENTS.aether;
+      const tag = u.isBoss ? '<span class="boss-tag">Boss</span>' : u.isGuardian ? '<span class="boss-tag">Guard</span>' : '';
+      return `
+        <div class="enc-enemy">
+          ${elDot(u.element)}
+          <span>${esc(u.name)}</span>
+          ${tag}
+          <span class="xs muted">${el.name}</span>
+        </div>
+      `;
+    };
+
+    const setFloor = (nextF) => {
+      this.towerFloor = Math.max(1, Math.min(999, Math.floor(Number(nextF) || 1)));
+      this.render();
+    };
+
+    this.mount(`
+      <div class="modal-card mid" role="dialog" aria-modal="true" aria-label="The Aether Spire">
+        <div class="modal-head">
+          <div class="modal-title">
+            <h2>The Aether Spire <span class="autospar-pill">BEST F${highest}</span></h2>
+            <div class="modal-sub">Infinite Convergence Tower · ${esc(sq.name)}</div>
+          </div>
+          <button class="icon-btn" id="modalClose" aria-label="Close">${ICONS.close}</button>
+        </div>
+        <div class="modal-body" data-scroll="tower">
+          <div class="tower-controls">
+            <button class="btn-ghost btn-sm" id="btnTowerM10">-10</button>
+            <button class="btn-ghost btn-sm" id="btnTowerM1">-1</button>
+            <label class="tower-floor-input-wrap">
+              <span class="xs muted">Floor</span>
+              <input id="towerFloorInput" type="number" min="1" max="999" value="${floor}" />
+            </label>
+            <button class="btn-ghost btn-sm" id="btnTowerP1">+1</button>
+            <button class="btn-ghost btn-sm" id="btnTowerP10">+10</button>
+            <button class="btn-ghost btn-sm" id="btnTowerNext">Next (F${Math.min(TOWER_MAX_DESIGNED_FLOOR, highest + 1)})</button>
+            <button class="btn-ghost btn-sm" id="btnTower100">F100</button>
+          </div>
+
+          ${affixes.length ? `
+            <div class="tower-affix-row">
+              ${affixes.map(a => `<span class="tower-affix-chip" title="${esc(a.desc)}"><strong>${esc(a.name)}</strong> · ${esc(a.desc)}</span>`).join('')}
+            </div>
+          ` : ''}
+
+          <div class="mechanic-card">
+            <div class="mechanic-head">
+              <span class="mechanic-badge">${esc(sq.mechanicName || 'Spire Trial')}</span>
+              ${mod ? `<span class="mod-chip" style="--mod:${mod.color}">${esc(mod.name)}</span>` : ''}
+            </div>
+            <p>${esc(sq.mechanicTip || '')}</p>
+          </div>
+
+          <div class="section-lbl">Floor ${floor} Opposition <span class="xs muted">· ${sq.units.length} foes</span></div>
+          <div class="enc-rows">
+            <div class="enc-row">
+              <div class="xs muted">Front Row</div>
+              ${front.map(enemyChip).join('')}
+            </div>
+            <div class="enc-row">
+              <div class="xs muted">Back Row</div>
+              ${back.map(enemyChip).join('')}
+            </div>
+          </div>
+
+          <div class="section-lbl">Your Active Squad <span class="xs muted">· ${activeIds.length}/5 heroes</span></div>
+          <div class="enc-squad">
+            ${activeIds.map(id => {
+              const c = CHAR_BY_ID[id];
+              const ci = state.roster[id];
+              if (!c || !ci) return '';
+              const inFront = state.party.front.includes(id);
+              return `
+                <div class="enc-ally">
+                  ${renderAvatar(c, ci.tier, 32)}
+                  <div>
+                    <div class="enc-ally-name"><strong>${c.name}</strong><span class="tier-mini">T${ci.tier}</span></div>
+                    <div class="xs muted">${inFront ? 'Front' : 'Back'} · Lv.${ci.level}</div>
+                  </div>
+                </div>
+              `;
+            }).join('')}
+          </div>
+        </div>
+        <div class="modal-foot enc-spar-foot">
+          <button class="btn-ghost" id="btnTowerSquad">Loadouts &amp; Team</button>
+          <button class="btn-autospar" id="btnTowerAutoClimb">Auto-Climb</button>
+          <button class="btn-primary" id="btnTowerFight">Challenge F${floor}</button>
+        </div>
+      </div>
+    `);
+
+    this.on('#btnTowerM10', () => { sfx.tap(); setFloor(floor - 10); });
+    this.on('#btnTowerM1', () => { sfx.tap(); setFloor(floor - 1); });
+    this.on('#btnTowerP1', () => { sfx.tap(); setFloor(floor + 1); });
+    this.on('#btnTowerP10', () => { sfx.tap(); setFloor(floor + 10); });
+    this.on('#btnTowerNext', () => { sfx.tap(); setFloor(Math.min(TOWER_MAX_DESIGNED_FLOOR, highest + 1)); });
+    this.on('#btnTower100', () => { sfx.tap(); setFloor(100); });
+    const input = this.root.querySelector('#towerFloorInput');
+    if (input) {
+      input.onchange = () => setFloor(input.value);
+    }
+    this.on('#btnTowerSquad', () => {
+      sfx.tap();
+      const { onStartTowerFloor, onDismissCallback } = this;
+      this.openSquad(null, () => this.openTower(onStartTowerFloor, this.towerFloor, onDismissCallback));
+    });
+    this.on('#btnTowerAutoClimb', () => {
+      sfx.tap();
+      const fn = this.onStartTowerFloor;
+      this.onDismissCallback = null;
+      this.close();
+      if (fn) fn(this.towerFloor, { autoClimb: true });
+    });
+    this.on('#btnTowerFight', () => {
+      sfx.tap();
+      const fn = this.onStartTowerFloor;
+      this.onDismissCallback = null;
+      this.close();
+      if (fn) fn(this.towerFloor, { autoClimb: false });
     });
   }
 

@@ -15,6 +15,7 @@ import {
   biomeIdAt, drawTerrain, drawTerrainMinimap, getObstacleShapes, isInsideObstacle, isOpenGround, nearRiver,
   onPassage, riverShape, surfacePattern,
 } from '../../../src/engine/worldTerrain.js';
+import { TOWER_PORTAL } from '../data/tower.js';
 
 const TIER_COLORS = {
   1: '#5fdc8a',
@@ -755,6 +756,85 @@ export class WorldRenderer {
         });
       },
     });
+
+    // Aether Spire Infinite Tower Portal at the crown of Map 20
+    if (map.id === TOWER_PORTAL.mapId) {
+      const tx = TOWER_PORTAL.x;
+      const ty = TOWER_PORTAL.y;
+      const bestF = state.tower?.highestFloor || 0;
+      drawables.push({
+        y: ty,
+        draw: () => {
+          ctx.save();
+          const pulse = 0.85 + Math.sin(time * 3.2) * 0.15;
+          // Ground prismatic shadow & summoning runes
+          ctx.save();
+          ctx.translate(tx, ty + 6);
+          ctx.scale(1, 0.48);
+          glow(ctx, 0, 0, 56 * pulse, '#e879f9', 0.42);
+          glow(ctx, 0, 0, 34 * pulse, '#facc15', 0.34);
+          ctx.strokeStyle = 'rgba(232, 121, 249, 0.72)';
+          ctx.lineWidth = 2.2;
+          ctx.beginPath();
+          ctx.arc(0, 0, 34, 0, TAU);
+          ctx.stroke();
+          ctx.strokeStyle = 'rgba(250, 204, 21, 0.65)';
+          ctx.lineWidth = 1.4;
+          ctx.beginPath();
+          ctx.arc(0, 0, 24, time * 1.1, time * 1.1 + TAU * 0.72);
+          ctx.stroke();
+          ctx.restore();
+
+          // Floating prismatic monolith obelisk
+          const hoverY = Math.sin(time * 2.6) * 4;
+          const grad = ctx.createLinearGradient(tx - 16, ty - 52 + hoverY, tx + 16, ty + 4 + hoverY);
+          grad.addColorStop(0, '#fef08a');
+          grad.addColorStop(0.45, '#e879f9');
+          grad.addColorStop(1, '#38bdf8');
+          ctx.fillStyle = grad;
+          ctx.strokeStyle = '#0f172a';
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.moveTo(tx, ty - 56 + hoverY);
+          ctx.lineTo(tx + 16, ty - 26 + hoverY);
+          ctx.lineTo(tx, ty - 2 + hoverY);
+          ctx.lineTo(tx - 16, ty - 26 + hoverY);
+          ctx.closePath();
+          ctx.fill();
+          ctx.stroke();
+
+          // Orbiting shards
+          for (let k = 0; k < 3; k++) {
+            const ang = time * 2.1 + (k * TAU) / 3;
+            const sx = tx + Math.cos(ang) * 26;
+            const sy = ty - 26 + Math.sin(ang) * 10 + hoverY * 0.5;
+            ctx.fillStyle = k === 0 ? '#facc15' : k === 1 ? '#e879f9' : '#38bdf8';
+            ctx.beginPath();
+            ctx.arc(sx, sy, 3.2, 0, TAU);
+            ctx.fill();
+          }
+          ctx.restore();
+
+          this._labels.push({
+            priority: 2,
+            draw: (placedLabels) => {
+              ctx.save();
+              ctx.font = `700 10px ${UI_FONT}`;
+              const text = bestF > 0 ? `✦ Aether Spire · Best F${bestF}` : '✦ Aether Spire · Floor 1';
+              const lw = Math.ceil(ctx.measureText(text).width) + 18;
+              const tyPos = this._placeLabelBox(placedLabels, tx, ty - 74, lw, 18, mmRect, ty + 20);
+              if (tyPos !== null) {
+                this._plate(ctx, tx - lw / 2, tyPos, lw, 18, 'rgba(232, 121, 249, 0.85)', 6);
+                ctx.fillStyle = '#fde68a';
+                ctx.textAlign = 'center';
+                ctx.fillText(text, tx, tyPos + 12.6);
+              }
+              ctx.restore();
+            },
+          });
+        },
+      });
+    }
 
     this._labels = [];
     drawables.sort((a, b) => a.y - b.y);
@@ -2548,6 +2628,24 @@ export class WorldRenderer {
       ctx.beginPath();
       ctx.arc(tx, ty, 3.6, 0, TAU);
       ctx.fill();
+    }
+
+    // Aether Spire Portal beacon on Map 20 minimap
+    if (map.id === TOWER_PORTAL.mapId) {
+      const px = mx + TOWER_PORTAL.x * sx;
+      const py = my + TOWER_PORTAL.y * sy;
+      const s = 4.6 + Math.sin(time * 4.2) * 0.8;
+      ctx.fillStyle = '#facc15';
+      ctx.beginPath();
+      ctx.moveTo(px, py - s);
+      ctx.lineTo(px + s, py);
+      ctx.lineTo(px, py + s);
+      ctx.lineTo(px - s, py);
+      ctx.closePath();
+      ctx.fill();
+      ctx.strokeStyle = '#e879f9';
+      ctx.lineWidth = 1.3;
+      ctx.stroke();
     }
 
     // Active quest target pulsing beacon

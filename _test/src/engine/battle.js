@@ -1,7 +1,13 @@
 import { CHAR_BY_ID, TIER_LEVEL_CAPS } from '../../../src/data/characters.js';
 import { ELEMENTS, getElementMultiplier, resolveReaction } from '../../../src/data/elements.js';
 import { QUESTS } from '../../../src/data/quests.js';
-import { SKILLS } from '../../../src/data/skills.js';
+import {
+  ALL_SKILLS as SKILLS,
+  STAGGER_DMG_MULT,
+  computeTeamMaxFocus,
+  isSignatureSurgeActive,
+  resolveHybridEquippedSkills,
+} from '../data/synergyHybrid.js';
 import { getMap } from '../../../src/data/world.js';
 import {
   computeCharacterStats,
@@ -202,8 +208,11 @@ export class BattleEngine {
     this.autoSpar = Boolean(options?.autoSpar);
     this.practice = Boolean(options?.practice || this.autoSpar);
     this.persistHp = Boolean(options?.persistHp);
+    this.headless = Boolean(options?.headless);
+    this.vanillaMode = Boolean(options?.vanillaMode);
     const map = state?.currentMapId ? getMap(state.currentMapId) : null;
     this.battleModifier = squadDef?.battleModifier || map?.battleModifier || null;
+    this.towerAffixIds = new Set((squadDef?.towerAffixes || []).map(a => a.id));
     this._prismRefractTurn = -1;
     this.globals = computeGlobalBonuses(state);
     this.resonance = computeTeamResonance(state);
@@ -212,7 +221,7 @@ export class BattleEngine {
     const resFocus = this.resonance.unlocked ? Math.floor(this.resonance.totals.startFocus || 0) : 0;
     const modFocus = this._modId() === 'abyssal_pressure' ? 1 : 0;
     this.maxFocus = 5;
-    this.focus = Math.min(this.maxFocus, 2 + Math.floor(this.globals.startFocus || 0) + resFocus + modFocus);
+    this.focus = 2;
     this.activeUnit = null;
     this.selectedSkillId = null;
     this.phase = 'init'; // 'player_pick' | 'animating' | 'victory' | 'defeat'
@@ -225,10 +234,25 @@ export class BattleEngine {
     this.speedMult = 1;
     this.allyReactionsTriggered = 0;
 
+    // Hybrid synergy combat state
+    this.exposedBackRowT = 0;
+    this.nyxAmpStacks = 0;
+    this.kaelAuraTurn = -1;
+    this.doranConduitTurn = -1;
+    this.metrics = {
+      peakFocus: 0,
+      ults5: 0,
+      ults6: 0,
+      surges: 0,
+      assists: 0,
+      shieldBombs: 0,
+      staggers: 0,
+    };
+
     // Snapshot quests already ready before battle to surface newly ready quests cleanly in summary
-    this._readyQuestsBefore = new Set(
-      QUESTS.filter(q => getQuestProgress(state, q).ready).map(q => q.id)
-    );
+    this._readyQuestsBefore = this.headless
+      ? new Set()
+      : new Set(QUESTS.filter(q => getQuestProgress(state, q).ready).map(q => q.id));
 
     const useStances = !!state.unlockedSystems?.resonanceForge;
 
@@ -244,6 +268,11 @@ export class BattleEngine {
       const { maxHp, atk, def: defStat, spd, crit, healPct, shieldPct, reactionPct } = stats;
 
       const startHp = Math.max(1, Math.round(maxHp * (inst.hpPct ?? 1.0)));
+      const rawSkills = inst.equippedSkills?.length ? [...inst.equippedSkills] : [...def.startingSkills].slice(0, 4);
+      const battleSkills = this.vanillaMode
+        ? rawSkills
+        : resolveHybridEquippedSkills(charId, rawSkills, def.startingSkills);
+
       const unit = {
         uid: `ally_${charId}`,
         charId,
@@ -270,7 +299,7 @@ export class BattleEngine {
         reactionPct,
         weakPct: stats.weakPct,
         threat: stats.threat,
-        skills: inst.equippedSkills?.length ? [...inst.equippedSkills] : [...def.startingSkills].slice(0, 4),
+        skills: battleSkills,
         skillCooldowns: {},
         gauge: def.passive?.id === 'tailwind' ? 15 : Math.random() * 8,
         prime: null,
@@ -279,6 +308,10 @@ export class BattleEngine {
         tauntT: 0,
         stunT: 0,
         hearthStacks: 0,
+        staggered: false,
+        pushbacksSinceTurn: 0,
+        assistUsedThisTurn: false,
+        shieldBombUsedThisTurn: false,
         turnsTaken: 0,
         lunge: 0,
         hitFlash: 0,
@@ -297,11 +330,34 @@ export class BattleEngine {
     (state.party?.front || []).forEach((id, i) => pushAlly(id, 'front', i));
     (state.party?.back || []).forEach((id, i) => pushAlly(id, 'back', i));
 
+    // Bram Front Row Aura: shares 25% of starting Bedrock Shield to Back-row allies
+    if (!this.vanillaMode) {
+      const bram = this.allies.find(u => u.charId === 'bram' && u.row === 'front' && u.shield > 0);
+      if (bram) {
+        const shared = Math.round(bram.shield * 0.25);
+        for (const backAlly of this.allies) {
+          if (backAlly.row === 'back') {
+            backAlly.shield = Math.min(backAlly.maxHp, backAlly.shield + shared);
+          }
+        }
+      }
+    }
+
+    // Dynamic Team Max Focus (5 base + Cap-Breakers: Lyra +2, Zeph +1, Nori +1 -> max 8)
+    this.maxFocus = this.vanillaMode ? 5 : computeTeamMaxFocus(this.allies);
+    this.focus = Math.min(this.maxFocus, 2 + Math.floor(this.globals.startFocus || 0) + resFocus + modFocus);
+    this.metrics.peakFocus = this.focus;
+
     // Build Enemy Units
     this.enemies = [];
     let frontIdx = 0;
     let backIdx = 0;
     const isGaleTempo = squadDef.mechanic === 'gale_tempo';
+    const hasAscendancy = this.towerAffixIds.has('spire_ascendancy');
+    const hasSingularity = this.towerAffixIds.has('absolute_singularity');
+    const towerStartGauge = hasSingularity ? 42 : hasAscendancy ? 18 : 0;
+    const towerStartShieldPct = hasSingularity ? 0.25 : hasAscendancy ? 0.15 : 0;
+
     squadDef.units.forEach((u, idx) => {
       const slot = u.row === 'front' ? frontIdx++ : backIdx++;
       this.enemies.push({
@@ -320,12 +376,12 @@ export class BattleEngine {
         slot,
         maxHp: u.hp,
         hp: u.hp,
-        shield: 0,
+        shield: towerStartShieldPct > 0 ? Math.round(u.hp * towerStartShieldPct) : 0,
         shellActive: false,
         atk: u.atk,
         def: u.def,
         spd: u.spd,
-        crit: 0.06,
+        crit: hasSingularity ? 0.18 : 0.06,
         healPct: 0,
         shieldPct: 0,
         reactionPct: 0,
@@ -333,12 +389,14 @@ export class BattleEngine {
         threat: 0,
         skills: [...u.skills],
         skillCooldowns: {},
-        gauge: (isGaleTempo ? 20 : 0) + Math.random() * 8,
+        gauge: Math.min(92, (isGaleTempo ? 20 : 0) + towerStartGauge + Math.random() * 8),
         prime: null,
         buffs: { atk: 0, atkT: 0, def: 0, defT: 0, spd: 0, spdT: 0 },
         debuffs: { atk: 0, atkT: 0, def: 0, defT: 0, spd: 0, spdT: 0, burn: 0, burnT: 0, burnSourceUid: null },
         tauntT: 0,
         stunT: 0,
+        staggered: false,
+        pushbacksSinceTurn: 0,
         charging: false,
         frostBrokenT: 0,
         mirrorActive: false,
@@ -361,8 +419,14 @@ export class BattleEngine {
     } else {
       this.addLog(`Encountered ${squadDef.name} (Tier ${squadDef.tier} · Lv.${squadDef.level})!`);
     }
+    if (this.maxFocus > 5) {
+      this.addLog(`Overcap Focus active: Max Focus raised to ${this.maxFocus} (Golden pips unlocked)!`);
+    }
     if (squadDef.mechanic && squadDef.mechanicName) {
       this.addLog(`Mechanic: ${squadDef.mechanicName} — ${squadDef.mechanicTip || ''}`);
+    }
+    if (squadDef.towerAffixes?.length) {
+      this.addLog(`Spire Affixes: ${squadDef.towerAffixes.map(a => a.name).join(' · ')}`);
     }
     const modDef = BATTLE_MODIFIERS[this._modId()];
     if (modDef) {
@@ -432,6 +496,13 @@ export class BattleEngine {
     unit.mirrorActive = false;
     unit.tauntT = 0;
     unit.stunT = 0;
+    unit.staggered = false;
+
+    // Recompute Max Focus if a Cap-Breaker ally falls
+    if (!this.vanillaMode && unit.side === 'ally') {
+      this.maxFocus = computeTeamMaxFocus(this.allies);
+      this.focus = Math.min(this.maxFocus, this.focus);
+    }
 
     // Linked Twins: when one of the first two enemy units falls while the other lives, start 2-turn revive countdown
     if (this.squadDef?.mechanic === 'linked_twins' && unit.side === 'enemy' && this.enemies.length >= 2) {
@@ -452,6 +523,103 @@ export class BattleEngine {
     }
   }
 
+  _addFocus(amount, sourceUnit = null, label = null) {
+    if (!(amount > 0)) return 0;
+    const prev = this.focus;
+    this.focus = Math.min(this.maxFocus, this.focus + amount);
+    if (this.focus > this.metrics.peakFocus) this.metrics.peakFocus = this.focus;
+    const gained = this.focus - prev;
+    if (gained > 0 && sourceUnit && label) {
+      this.pushFloater(sourceUnit, label, this.focus > 5 ? '#facc15' : '#38bdf8');
+    }
+    return gained;
+  }
+
+  _hasLivingFront(charId) {
+    return !this.vanillaMode && this.allies.some(u => u.hp > 0 && u.charId === charId && u.row === 'front');
+  }
+
+  _getLivingAlly(charId) {
+    if (this.vanillaMode) return null;
+    return this.allies.find(u => u.hp > 0 && u.charId === charId) || null;
+  }
+
+  _shareBramShield(bram, gainedAmt, shareFrac = 0.25) {
+    if (this.vanillaMode || !bram || bram.charId !== 'bram' || bram.row !== 'front' || !(gainedAmt > 0)) return;
+    const share = Math.round(gainedAmt * shareFrac);
+    if (share <= 0) return;
+    for (const ally of this.living('ally')) {
+      if (ally.row !== 'back') continue;
+      const hadShield = ally.shield > 0;
+      ally.shield = Math.min(ally.maxHp, ally.shield + share);
+      this.pushFloater(ally, `+${share} WALL`, '#f59e0b');
+      if (hadShield) this._triggerShieldBomb(ally, share);
+    }
+  }
+
+  _triggerShieldBomb(shieldedAlly, shieldAmount) {
+    if (this.vanillaMode || !shieldedAlly || shieldedAlly.side !== 'ally' || !(shieldAmount > 0)) return;
+    const mira = this._getLivingAlly('mira');
+    if (!mira || shieldedAlly.shieldBombUsedThisTurn) return;
+    const foes = this.living('enemy');
+    if (!foes.length) return;
+    shieldedAlly.shieldBombUsedThisTurn = true;
+    this.metrics.shieldBombs += 1;
+
+    const rawBomb = Math.min(Math.round(shieldAmount * 0.55), Math.round(this.effStat(mira, 'atk') * 1.35));
+    const decay = this.getTurnDecay();
+    this.pushFloater(shieldedAlly, 'SHIELD BOMB!', '#f59e0b', true);
+    for (const foe of foes) {
+      if (foe.hp <= 0) continue;
+      const defVal = this.effStat(foe, 'def');
+      const elMult = getElementMultiplier('earth', foe.element);
+      const dmg = Math.max(8, Math.round(rawBomb * (100 / (100 + defVal * 1.35)) * elMult * (foe.staggered ? STAGGER_DMG_MULT : 1)));
+      this.applyDamageToUnit(foe, dmg, 0, mira, decay, { isWeak: elMult > 1.0, xpMult: 0.45, isAssist: true });
+      this.pushFloater(foe, `-${dmg} BOMB`, '#f59e0b');
+      if (foe.hp > 0 && !foe.prime) foe.prime = 'earthed';
+    }
+    this.addLog(`Mira's Shield-Bomb erupts from ${shieldedAlly.name}'s ward across all foes!`);
+  }
+
+  _triggerAssistHit(assister, target, { power = 0.60, element = null, label = 'ASSIST', pushback = 0, executeBonus = 0, refundFocusOnKill = false, prime = null } = {}) {
+    if (this.vanillaMode || !assister || assister.hp <= 0 || !target || target.hp <= 0) return;
+    if (assister.assistUsedThisTurn) return;
+    assister.assistUsedThisTurn = true;
+    this.metrics.assists += 1;
+
+    const el = element || assister.element;
+    const atkVal = this.effStat(assister, 'atk');
+    let defVal = this.effStat(target, 'def');
+    if (assister.passive?.id === 'faultline') defVal *= Math.max(0.15, 1 - passiveVal(assister));
+    const elMult = getElementMultiplier(el, target.element);
+    let mult = elMult * 1.15;
+    if (elMult > 1.0) mult += (assister.weakPct || 0);
+    if (executeBonus > 0 && target.hp / Math.max(1, target.maxHp) < 0.45) mult *= 1 + executeBonus;
+    if (target.staggered) mult *= STAGGER_DMG_MULT;
+    const isCrit = Math.random() < (assister.crit || 0.1);
+    if (isCrit) mult *= 1.45;
+
+    const dmg = Math.max(6, Math.round(atkVal * power * (100 / (100 + defVal * 1.35)) * mult));
+    const decay = this.getTurnDecay();
+    const prevHp = target.hp;
+    this.applyDamageToUnit(target, dmg, 0, assister, decay, { isWeak: elMult > 1.0, xpMult: 0.50, isAssist: true });
+    assister.lunge = 0.72;
+    const col = ELEMENTS[el]?.color || '#38bdf8';
+    this.pushFloater(target, `${label}! -${dmg}${isCrit ? ' ★' : ''}`, col, true);
+    this.pushFx('slash', { fromUnit: assister, toUnit: target, color: col, label, dur: 0.30 });
+
+    if (pushback > 0 && target.hp > 0) {
+      this._knockback(target, pushback, GAUGE_DEBT_FLOOR, { dedicated: pushback >= 12 });
+    }
+    if (prime && target.hp > 0 && !target.prime) {
+      target.prime = prime;
+    }
+    if (refundFocusOnKill && prevHp > 0 && target.hp <= 0) {
+      this._addFocus(1, assister, '+1 FOC KILL');
+    }
+    this.addLog(`[ASSIST] ${assister.name} triggers ${label} on ${target.name} (-${dmg})!`);
+  }
+
   effStat(u, stat) {
     let base = u[stat];
     if (stat === 'atk' && u.hearthStacks > 0) {
@@ -467,21 +635,32 @@ export class BattleEngine {
     if (stat === 'spd' && u.row === 'back' && this._modId() === 'tailwinds') {
       base *= 1.12;
     }
+    // Zephyra Front Aura: Back-row allies gain +10% SPD
+    if (stat === 'spd' && u.side === 'ally' && u.row === 'back' && this._hasLivingFront('zephyra')) {
+      base *= 1.10;
+    }
+    // Nyx Focus-Spend Resonance: Squad +10% ATK per stack (max 3) while Nyx lives
+    if (stat === 'atk' && u.side === 'ally' && this.nyxAmpStacks > 0 && this._getLivingAlly('nyx')) {
+      base *= 1 + this.nyxAmpStacks * 0.10;
+    }
     if (stat === 'atk' && u.side === 'enemy') base *= this.getEnrageMult();
     const buff = u.buffs[stat + 'T'] > 0 ? u.buffs[stat] : 0;
     const deb = u.debuffs[stat + 'T'] > 0 ? u.debuffs[stat] : 0;
     return Math.max(4, base * (1 + buff - deb));
   }
 
-  /** Enemy ATK multiplier: 1 until ENRAGE_TURN, then +12% per turn so stalemates always resolve. */
+  /** Enemy ATK multiplier: 1 until ENRAGE_TURN (or Turn 34 on Spire Cataclysm), then ramps per turn. */
   getEnrageMult() {
-    return this.turnCount < ENRAGE_TURN ? 1 : 1 + (this.turnCount - ENRAGE_TURN + 1) * ENRAGE_ATK_PER_TURN;
+    const startTurn = this.towerAffixIds.has('spire_cataclysm') ? 34 : ENRAGE_TURN;
+    const step = this.towerAffixIds.has('spire_cataclysm') ? 0.18 : ENRAGE_ATK_PER_TURN;
+    return this.turnCount < startTurn ? 1 : 1 + (this.turnCount - startTurn + 1) * step;
   }
 
   _announceEnrage() {
+    const startTurn = this.towerAffixIds.has('spire_cataclysm') ? 34 : ENRAGE_TURN;
     const color = '#f87171';
     const pct = Math.round((this.getEnrageMult() - 1) * 100);
-    if (this.turnCount === ENRAGE_TURN) {
+    if (this.turnCount === startTurn) {
       for (const foe of this.living('enemy')) {
         this.pushFloater(foe, 'Foes Enrage!', color, true);
         this.pushFx('ring', { toUnit: foe, color, label: 'ENRAGE', dur: 0.5 });
@@ -489,15 +668,51 @@ export class BattleEngine {
       this.showBanner(`Foes Enrage! +${pct}% ATK every turn`, color);
       this.addLog(`Foes Enrage! They gain +${pct}% ATK every turn — finish it!`);
       this.shake = Math.max(this.shake, 0.3);
-    } else if (this.turnCount > ENRAGE_TURN) {
+    } else if (this.turnCount > startTurn) {
       if (this.activeUnit?.side === 'enemy') this.pushFloater(this.activeUnit, `ENRAGE +${pct}%`, color);
-      if ((this.turnCount - ENRAGE_TURN) % 5 === 0) this.addLog(`Foes Enrage! (+${pct}% ATK)`);
+      if ((this.turnCount - startTurn) % 5 === 0) this.addLog(`Foes Enrage! (+${pct}% ATK)`);
     }
   }
 
-  /** Moves a unit back on the Timeline without ever refunding debt it already owes. */
-  _knockback(unit, amount, floor = 0) {
-    unit.gauge = Math.max(Math.min(unit.gauge, floor), unit.gauge - amount);
+  /**
+   * Moves a unit back on the Timeline without refunding debt.
+   * Dedicated pushbacks that push an enemy below 0% Gauge inflict STAGGER (+28% dmg taken),
+   * bounded by Boss Tenacity and Absolute Singularity (Floor 90+ immunity).
+   */
+  _knockback(unit, amount, floor = 0, { dedicated = false } = {}) {
+    if (!unit || unit.hp <= 0 || !(amount > 0)) return;
+    let effAmt = amount;
+    let effFloor = floor;
+
+    if (unit.side === 'enemy') {
+      if (this.towerAffixIds.has('absolute_singularity')) {
+        // Floor 90+ Apex Singularity: immune to sub-0% Stagger and resists 75% pushback
+        effAmt = Math.round(effAmt * 0.25);
+        effFloor = Math.max(0, effFloor);
+      } else {
+        const resLimit = this.towerAffixIds.has('spire_resilience') ? 1 : 2;
+        if ((unit.isBoss || unit.isGuardian || this.towerAffixIds.has('spire_resilience')) && (unit.pushbacksSinceTurn || 0) >= resLimit) {
+          effAmt = Math.round(effAmt * 0.50);
+        }
+        unit.pushbacksSinceTurn = (unit.pushbacksSinceTurn || 0) + 1;
+        if (!this.vanillaMode && (dedicated || amount >= 18)) {
+          effFloor = Math.min(effFloor, GAUGE_DEBT_FLOOR);
+        }
+      }
+    }
+
+    const prevGauge = unit.gauge;
+    unit.gauge = Math.max(Math.min(unit.gauge, effFloor), unit.gauge - effAmt);
+
+    if (!this.vanillaMode && unit.side === 'enemy' && !this.towerAffixIds.has('absolute_singularity')) {
+      if ((dedicated || amount >= 18) && unit.gauge < 0 && !unit.staggered && prevGauge > GAUGE_DEBT_FLOOR) {
+        unit.staggered = true;
+        this.metrics.staggers += 1;
+        this.pushFloater(unit, 'STAGGERED! +28% DMG', '#38bdf8', true);
+        this.pushFx('ring', { toUnit: unit, color: '#38bdf8', label: 'STAGGER', dur: 0.45 });
+        this.addLog(`${unit.name} is pushed below 0% Gauge — STAGGERED (+28% damage taken)!`);
+      }
+    }
   }
 
   /** Stone Shell: how hard this skill hits the Shell. 1 when there is no Shell up. */
@@ -526,6 +741,7 @@ export class BattleEngine {
   }
 
   pushFloater(unit, text, color = '#ffffff', big = false) {
+    if (this.headless) return;
     const dur = big ? 1.25 : 0.95;
     // Take the first sideways slot no live text on this unit is using. battleRenderer.js stacks them.
     const taken = this.fx.filter(f => f.type === 'floater' && f.uid === unit.uid).map(f => f.ox);
@@ -545,6 +761,7 @@ export class BattleEngine {
   }
 
   pushFx(type, { fromUnit = null, toUnit = null, color = '#ffffff', label = '', dur = 0.36 } = {}) {
+    if (this.headless) return;
     this.fx.push({
       type, // 'projectile' | 'slash' | 'ring' | 'reaction_burst' | 'heal_spark'
       uid: toUnit?.uid || fromUnit?.uid || null,
@@ -560,10 +777,12 @@ export class BattleEngine {
   }
 
   pushProjectile(fromUnit, toUnit, color) {
+    if (this.headless) return;
     this.pushFx('projectile', { fromUnit, toUnit, color, dur: 0.28 });
   }
 
   showBanner(text, color = '#facc15', dur = 1.6) {
+    if (this.headless) return;
     this.banner = { text, color, t: 0, dur };
   }
 
@@ -610,7 +829,7 @@ export class BattleEngine {
   }
 
   /**
-   * Unified damage pipeline: Shield (with Null Facet shield-break mult) -> HP -> Hearthblood -> Action XP.
+   * Unified damage pipeline: Bram Intercept -> Shield (with Null Facet / Cataclysm Pierce) -> HP -> Hearthblood Link -> Shield-Bomb -> Kestrel/Ashara Assists.
    */
   applyDamageToUnit(
     target,
@@ -618,28 +837,57 @@ export class BattleEngine {
     mitigated,
     attacker,
     decay,
-    { isWeak = false, xpMult = 0.65, isRecoil = false, minHp = 0, ignoreShield = false, shieldDmgMult = 1.0 } = {}
+    { isWeak = false, xpMult = 0.65, isRecoil = false, minHp = 0, ignoreShield = false, shieldDmgMult = 1.0, isAssist = false, isAoE = false } = {}
   ) {
     if (!target || dmg <= 0) return { shieldAbsorbed: 0, hpDmg: 0, shieldBroken: false };
 
+    let effDmg = dmg;
+    const targetHadShieldBefore = target.shield > 0;
+    const targetShieldBefore = target.shield;
+
+    // Tower Absolute Singularity (F90+): enemy hits gain +35% true resonance
+    if (attacker?.side === 'enemy' && target.side === 'ally' && !isRecoil && this.towerAffixIds.has('absolute_singularity')) {
+      effDmg = Math.round(effDmg * 1.35);
+    }
+
+    // Bram Front-Row Intercept (1x/turn): intercepts 30% of single-target enemy hit on Back-row ally & Earth-counters
+    if (!this.vanillaMode && !isRecoil && !isAssist && !isAoE && attacker?.side === 'enemy' && target.side === 'ally' && target.row === 'back') {
+      const bram = this._getLivingAlly('bram');
+      if (bram && bram.row === 'front' && !bram.assistUsedThisTurn) {
+        const intercepted = Math.round(effDmg * 0.30);
+        effDmg = Math.max(1, effDmg - intercepted);
+        this.applyDamageToUnit(bram, intercepted, 0, attacker, decay, { xpMult: 0.4, isAssist: true });
+        this.pushFloater(bram, `GUARD -${intercepted}`, '#f59e0b');
+        this._triggerAssistHit(bram, attacker, { power: 0.55, element: 'earth', label: 'INTERCEPT', prime: 'earthed' });
+      }
+    }
+
     let shieldAbsorbed = 0;
     let shieldBroken = false;
-    let rawHpDmg = dmg;
+    let rawHpDmg = effDmg;
 
     if (!ignoreShield && target.shield > 0) {
       const hadShield = target.shield;
+      // Spire Cataclysm (F75+): enemy hits pierce 20% straight past ally shields
+      let pierced = 0;
+      let shieldableDmg = effDmg;
+      if (attacker?.side === 'enemy' && target.side === 'ally' && !isRecoil && this.towerAffixIds.has('spire_cataclysm')) {
+        pierced = Math.round(effDmg * 0.20);
+        shieldableDmg = Math.max(0, effDmg - pierced);
+      }
+
       const effShieldDmgMult = this._modId() === 'cavern_echo' ? shieldDmgMult / 1.10 : shieldDmgMult;
-      const effShieldDmg = Math.round(dmg * effShieldDmgMult);
+      const effShieldDmg = Math.round(shieldableDmg * effShieldDmgMult);
       if (effShieldDmg <= target.shield) {
         shieldAbsorbed = effShieldDmg;
         target.shield -= effShieldDmg;
-        rawHpDmg = 0;
+        rawHpDmg = pierced;
       } else {
         shieldAbsorbed = target.shield;
         target.shield = 0;
         shieldBroken = hadShield > 0;
         const usedRaw = effShieldDmgMult > 0 ? shieldAbsorbed / effShieldDmgMult : shieldAbsorbed;
-        rawHpDmg = Math.max(0, Math.round(dmg - usedRaw));
+        rawHpDmg = pierced + Math.max(0, Math.round(shieldableDmg - usedRaw));
       }
     }
 
@@ -650,19 +898,75 @@ export class BattleEngine {
     const hpDmg = Math.max(0, prevHp - target.hp);
     target.hitFlash = 1.0;
 
-    // Hearthblood passive
-    if (!isRecoil && target.passive?.id === 'hearthblood' && dmg > 0) {
-      target.hearthStacks = Math.min(4, target.hearthStacks + 1);
+    // Hearthblood passive + Cinder Frontline Partner Link
+    if (!isRecoil && target.side === 'ally' && effDmg > 0) {
+      if (target.passive?.id === 'hearthblood') {
+        target.hearthStacks = Math.min(4, target.hearthStacks + 1);
+      }
+      if (!this.vanillaMode && target.row === 'front' && this._hasLivingFront('cinder')) {
+        for (const frontMate of this.living('ally')) {
+          if (frontMate.row === 'front' && frontMate !== target) {
+            frontMate.hearthStacks = Math.min(4, (frontMate.hearthStacks || 0) + 1);
+          }
+        }
+      }
     }
 
     // Action XP: Attacker & Defender
     if (!isRecoil && attacker && attacker.side === 'ally' && attacker !== target) {
       const weakBonus = isWeak ? 1.25 : 1.0;
-      attacker.xpLog.dmgDealt += dmg * (xpMult + 0.08) * weakBonus * decay;
+      attacker.xpLog.dmgDealt += effDmg * (xpMult + 0.08) * weakBonus * decay;
     }
     if (!isRecoil && target.side === 'ally') {
       const tauntMult = target.tauntT > 0 ? 1.30 : 1.0;
       target.xpLog.dmgTanked += (hpDmg * 0.58 + (mitigated + shieldAbsorbed) * 0.45) * tauntMult * decay;
+    }
+
+    // Mira Shield-Bomb Cross-Link: ally shield breaks -> Earth AoE explosion!
+    if (!this.vanillaMode && shieldBroken && target.side === 'ally' && !isRecoil) {
+      this._triggerShieldBomb(target, targetShieldBefore);
+    }
+
+    // Doran Front Row Aura: reflects 20% of Back-row AoE damage & grants +1 FOC (1x/turn)
+    if (!this.vanillaMode && !isRecoil && !isAssist && isAoE && attacker?.side === 'enemy' && target.side === 'ally' && target.row === 'back' && attacker.hp > 0) {
+      const doran = this._getLivingAlly('doran');
+      if (doran && doran.row === 'front') {
+        const refDmg = Math.max(4, Math.round(effDmg * 0.20));
+        this.applyDamageToUnit(attacker, refDmg, 0, doran, decay, { xpMult: 0.4, isAssist: true });
+        this.pushFloater(attacker, `-${refDmg} AEGIS THORN`, '#ca8a04');
+        if (this.doranConduitTurn !== this.turnCount) {
+          this.doranConduitTurn = this.turnCount;
+          this._addFocus(1, doran, '+1 FOC CONDUIT');
+        }
+      }
+    }
+
+    // Kestrel Riposte Assist (1x/turn): when a Taunting or Shielded ally is hit by an enemy
+    if (!this.vanillaMode && !isRecoil && !isAssist && attacker?.side === 'enemy' && target.side === 'ally' && attacker.hp > 0) {
+      if (target.tauntT > 0 || targetHadShieldBefore) {
+        const kestrel = this._getLivingAlly('kestrel');
+        if (kestrel && kestrel !== target && !kestrel.assistUsedThisTurn) {
+          this._triggerAssistHit(kestrel, attacker, { power: 0.80, element: 'wind', label: 'RIPOSTE ASSIST', pushback: 16 });
+        }
+      }
+    }
+
+    // Ashara Executioner's Pursuit (1x/turn): when an ally drops an enemy below 45% HP
+    if (!this.vanillaMode && !isRecoil && !isAssist && attacker?.side === 'ally' && target.side === 'enemy' && target.hp > 0) {
+      const prevPct = prevHp / Math.max(1, target.maxHp);
+      const curPct = target.hp / Math.max(1, target.maxHp);
+      if (prevPct >= 0.45 && curPct < 0.45) {
+        const ashara = this._getLivingAlly('ashara');
+        if (ashara && ashara !== attacker && !ashara.assistUsedThisTurn) {
+          this._triggerAssistHit(ashara, target, {
+            power: 0.95,
+            element: 'fire',
+            label: 'EXEC PURSUIT',
+            executeBonus: 0.28,
+            refundFocusOnKill: true,
+          });
+        }
+      }
     }
 
     if (prevHp > 0 && target.hp <= 0) {
@@ -787,6 +1091,20 @@ export class BattleEngine {
     this.activeUnit = actor;
     this.turnCount += 1;
     actor.turnsTaken += 1;
+
+    // Hybrid per-turn resets
+    actor.assistUsedThisTurn = false;
+    actor.shieldBombUsedThisTurn = false;
+    actor.pushbacksSinceTurn = 0;
+    actor.staggered = false;
+    if (!this.vanillaMode && actor.side === 'ally') {
+      if (actor.charId === 'zephyra' && this.exposedBackRowT > 0) {
+        this.exposedBackRowT -= 1;
+      }
+      if (actor.charId === 'nyx') {
+        this.nyxAmpStacks = 0;
+      }
+    }
     this._announceEnrage();
 
     // Tick Burn DoT at start of turn
@@ -812,7 +1130,10 @@ export class BattleEngine {
       }
     }
 
-    // Stun check: stunned unit loses its turn cleanly
+    // Stun check: stunned unit loses its turn cleanly (Absolute Singularity enemies are immune)
+    if (actor.stunT > 0 && actor.side === 'enemy' && this._hasTowerAffix('absolute_singularity')) {
+      actor.stunT = 0;
+    }
     if (actor.stunT > 0 && actor.hp > 0) {
       actor.stunT -= 1;
       actor.charging = false;
@@ -829,9 +1150,8 @@ export class BattleEngine {
     // Ally Harmonic Balance passive (+1 Focus every 2nd turn)
     if (actor.side === 'ally' && actor.passive?.id === 'harmonic' && actor.turnsTaken % 2 === 0) {
       const gain = Math.max(1, Math.round(passiveVal(actor) || 1));
-      if (this.focus < this.maxFocus) {
-        this.focus = Math.min(this.maxFocus, this.focus + gain);
-        this.pushFloater(actor, `+${gain} FOCUS`, '#cbd5e1');
+      const added = this._addFocus(gain, actor, `+${gain} FOCUS`);
+      if (added > 0) {
         actor.xpLog.tactics += 14 * this.getTurnDecay();
       }
     }
@@ -871,15 +1191,17 @@ export class BattleEngine {
     const actor = this.activeUnit;
     const decay = this.getTurnDecay();
 
-    const prevFocus = this.focus;
-    this.focus = Math.min(this.maxFocus, this.focus + 1);
+    const added = this._addFocus(1, null, '');
     const shieldAmt = Math.round(actor.maxHp * 0.15 * (1 + (actor.shieldPct || 0)));
     const prevShield = actor.shield;
     actor.shield = Math.min(actor.maxHp, actor.shield + shieldAmt);
     const actualShield = Math.max(0, actor.shield - prevShield);
 
-    if (this.focus > prevFocus) actor.xpLog.tactics += 12 * decay;
+    if (added > 0) actor.xpLog.tactics += 12 * decay;
     if (actualShield > 0) actor.xpLog.healed += actualShield * 0.5 * decay;
+    if (!this.vanillaMode && actor.charId === 'bram' && shieldAmt > 0) {
+      this._shareBramShield(actor, shieldAmt, 0.25);
+    }
 
     this.pushFloater(actor, `+1 FOC / +${shieldAmt} SHD`, '#facc15');
     this.pushFx('ring', { fromUnit: actor, toUnit: actor, color: '#facc15', label: 'BRACE', dur: 0.4 });
@@ -904,6 +1226,10 @@ export class BattleEngine {
 
     const taunters = foes.filter(f => f.tauntT > 0);
     if (sk.targetType === 'enemy_melee' || sk.targetType === 'enemy_pierce') {
+      // Zephyra Back-Row Expose: ally Melee & Pierce can reach Back Row directly!
+      if (!this.vanillaMode && actor.side === 'ally' && this.exposedBackRowT > 0) {
+        return taunters.length ? taunters : foes;
+      }
       const frontFoes = foes.filter(f => f.row === 'front');
       if (frontFoes.length > 0) {
         const frontTaunt = frontFoes.filter(f => f.tauntT > 0);
@@ -1094,6 +1420,42 @@ export class BattleEngine {
       }
     }
 
+    // 2.5 PRIORITY (Hybrid): Signature Focus Engines, Tank Signatures & Shield-Bomb Loom
+    if (!this.vanillaMode) {
+      const hasHighUltCarry = allies.some(a =>
+        (a.skills || []).some(sid => (SKILLS[sid]?.cost || 0) >= 5 && (SKILLS[sid]?.cost || 0) <= this.maxFocus)
+      );
+      if (usableSkills.includes('sig_harmonic_reservoir') && (this.focus < this.maxFocus || isSignatureSurgeActive(this, actor, 'sig_harmonic_reservoir'))) {
+        // Fuel & advance the strongest high-FOC Ult carry (or highest ATK ally)
+        const bestAlly = [...allies]
+          .filter(a => a !== actor)
+          .sort((a, b) => {
+            const aUlt = (a.skills || []).some(sid => (SKILLS[sid]?.cost || 0) >= 5 && (SKILLS[sid]?.cost || 0) <= this.maxFocus) ? 1 : 0;
+            const bUlt = (b.skills || []).some(sid => (SKILLS[sid]?.cost || 0) >= 5 && (SKILLS[sid]?.cost || 0) <= this.maxFocus) ? 1 : 0;
+            if (bUlt !== aUlt) return bUlt - aUlt;
+            return (this.effStat(b, 'atk') * (1 - (b.gauge || 0) / 140)) - (this.effStat(a, 'atk') * (1 - (a.gauge || 0) / 140));
+          })[0] || actor;
+        return { skillId: 'sig_harmonic_reservoir', target: bestAlly };
+      }
+      if (usableSkills.includes('sig_gale_conduit') && (this.focus < this.maxFocus || allies.filter(a => (a.buffs?.spdT || 0) <= 0).length >= 2)) {
+        return { skillId: 'sig_gale_conduit', target: actor };
+      }
+      if (usableSkills.includes('sig_wellspring_tide') && (lowestPct < 0.86 || this.focus < this.maxFocus || allies.some(a => a.debuffs.burnT > 0 || a.debuffs.defT > 0 || a.debuffs.atkT > 0))) {
+        return { skillId: 'sig_wellspring_tide', target: actor };
+      }
+      if (usableSkills.includes('sig_fortress_oath') && (actor.tauntT <= 0 || actor.shield < actor.maxHp * 0.35 || this.focus < this.maxFocus)) {
+        return { skillId: 'sig_fortress_oath', target: actor };
+      }
+      if (usableSkills.includes('sig_crystal_loom') && stance !== 'conserve') {
+        const loomSurged = isSignatureSurgeActive(this, actor, 'sig_crystal_loom');
+        const unshieldedCount = allies.filter(a => a.shield < a.maxHp * 0.12).length;
+        const holdingForApex = hasHighUltCarry && this.focus >= 5 && this.focus < this.maxFocus;
+        if ((loomSurged && !holdingForApex) || (unshieldedCount >= 2 && this.focus >= 2 && !holdingForApex)) {
+          return { skillId: 'sig_crystal_loom', target: actor };
+        }
+      }
+    }
+
     // 3. PRIORITY: Helpful Shield / Buff
     const frontAllies = allies.filter(a => a.row === 'front');
     const vulnerableFront = frontAllies
@@ -1162,23 +1524,43 @@ export class BattleEngine {
       : [];
     const breakerReserve = breakerCosts.length ? Math.min(...breakerCosts) : 0;
 
+    // Hybrid Focus Banking: if a living teammate carries a 5-7 FOC Ultimate reachable within maxFocus,
+    // prefer banking Focus when we are within 2 FOC of unleashing it!
+    let targetUltCost = 0;
+    if (!this.vanillaMode) {
+      for (const a of allies) {
+        for (const sid of (a.skills || [])) {
+          const c = SKILLS[sid]?.cost || 0;
+          if (c >= 5 && c <= this.maxFocus && !(a.skillCooldowns?.[sid] > 1)) {
+            if (c > targetUltCost) targetUltCost = c;
+          }
+        }
+      }
+    }
+    const shouldBankForUlt = !this.vanillaMode && targetUltCost >= 5 && this.focus >= targetUltCost - 2 && this.focus < targetUltCost && stance !== 'aggressive';
+    const squadShieldTotal = !this.vanillaMode ? allies.reduce((s, a) => s + (a.shield || 0), 0) : 0;
+
     for (const sid of offensiveIds) {
       const sk = SKILLS[sid];
       const stab = sk.element === actor.element ? 1.15 : 1.0;
       const atkVal = this.effStat(actor, 'atk');
       const cost = sk.cost || 0;
+      const isUlt = cost >= 5;
 
       for (const cand of candidateTargetsFor(sid)) {
         const affected = this.resolveAffectedTargets(actor, sid, cand);
         if (!affected.length) continue;
 
+        const isSurged = !this.vanillaMode && sk.isSignature && isSignatureSurgeActive(this, actor, sid, cand);
         let score = 0;
         let anyReaction = false;
         let anyKill = false;
 
         affected.forEach((t, idx) => {
           const pierceFalloff = sk.targetType === 'enemy_pierce' && idx > 0 ? 0.72 : 1.0;
-          const defVal = this.effStat(t, 'def') * Math.max(0.15, 1 - (sk.ignoreDef || 0));
+          let ignoreDef = sk.ignoreDef || 0;
+          if (sid === 'sig_aegis_sunder' && isSurged) ignoreDef = Math.max(ignoreDef, 0.65);
+          const defVal = this.effStat(t, 'def') * Math.max(0.15, 1 - ignoreDef);
           const elMult = getElementMultiplier(sk.element, t.element);
           const rx = resolveReaction(t.prime, sk.element);
           let dmgMult = elMult;
@@ -1192,6 +1574,9 @@ export class BattleEngine {
           if (actor.passive?.id === 'null_facet' && t.shield > 0) {
             dmgMult *= 1 + passiveVal(actor) * 0.5;
           }
+          if (!this.vanillaMode && t.staggered) {
+            dmgMult *= STAGGER_DMG_MULT;
+          }
 
           const shellMult = this._shellDamageMult(sk, sk.element, t);
           if (shellMult < 1.0) dmgMult *= shellMult;
@@ -1199,7 +1584,15 @@ export class BattleEngine {
           const thorned = this._hasEmberThorns(actor, t);
           if (thorned) dmgMult *= isMeleeSkill(sk) ? THORNS_MELEE_MULT : THORNS_RANGED_MULT;
 
-          const estDmg = atkVal * sk.power * pierceFalloff * stab * (100 / (100 + defVal * 1.35)) * dmgMult;
+          let estDmg = atkVal * sk.power * pierceFalloff * stab * (100 / (100 + defVal * 1.35)) * dmgMult;
+          if (!this.vanillaMode && sk.shieldToDmgPct > 0 && squadShieldTotal > 0) {
+            const bonusPct = sk.shieldToDmgPct + (sid === 'sig_worldbreaker_bastion' && isSurged ? 0.25 : 0);
+            const shieldBonus = Math.min(atkVal * 3.2, squadShieldTotal * bonusPct) * (100 / (100 + defVal * 1.35));
+            estDmg += shieldBonus;
+          }
+          if (!this.vanillaMode && sk.detonateBurn && t.debuffs.burnT > 0) {
+            estDmg += t.debuffs.burn * t.debuffs.burnT;
+          }
           score += estDmg;
 
           const threat = Math.min(2.5, threatOf(t) / avgThreat);
@@ -1207,6 +1600,8 @@ export class BattleEngine {
           if (isHealer(t)) score += HEALER_FLAT + estDmg * HEALER_DMG;
 
           if (shellMult >= SHELL_BREAK_MULT) score += SHELL_BREAK_SCORE;
+          if (!this.vanillaMode && sk.shatterShields && t.shield > 0) score += 95;
+          if (!this.vanillaMode && t.staggered) score += 28;
 
           if (rx) {
             anyReaction = true;
@@ -1272,6 +1667,21 @@ export class BattleEngine {
           score += (stance === 'support' ? 28 : 16);
         }
 
+        // Hybrid Signature & Ultimate synergy bonuses
+        if (!this.vanillaMode) {
+          if (isSurged) {
+            score += isUlt ? 165 : 85;
+          }
+          if (isUlt) {
+            score += 110 + cost * 22;
+            if (sk.shieldAllScale) score += 55;
+            if (sk.refundFocusOnCast) score += 40;
+          }
+          if (sk.isSignature && cost === 0) {
+            score += 52;
+          }
+        }
+
         if (sk.selfRecoilPct > 0 && actor.element !== 'prism' && actor.hp / Math.max(1, actor.maxHp) < 0.38) {
           score -= 48;
         }
@@ -1281,9 +1691,11 @@ export class BattleEngine {
           if (cost > 0) score += 22 * cost;
         } else if (stance === 'conserve') {
           if (cost === 0) score += 85;
-          else if (!anyKill && this.focus < this.maxFocus) score -= 45 * cost;
+          else if (!anyKill && !isUlt && this.focus < this.maxFocus) score -= 45 * cost;
         } else {
-          if (this.focus <= 1) {
+          if (shouldBankForUlt && cost > 0 && !isUlt && !anyKill) {
+            score -= 68 * cost;
+          } else if (this.focus <= 1) {
             if (cost === 0) score += 48;
             else if (!anyReaction && !anyKill) score -= 32;
           } else if (this.focus === 2) {
@@ -1301,7 +1713,7 @@ export class BattleEngine {
         }
 
         if (sk.focusGain > 0 && this.focus < this.maxFocus) {
-          score += (stance === 'conserve' ? 24 : 10) * sk.focusGain;
+          score += (stance === 'conserve' ? 24 : shouldBankForUlt ? 34 : 10) * sk.focusGain;
         }
 
         if (score > bestScore) {
@@ -1331,25 +1743,31 @@ export class BattleEngine {
 
   _estimateHitDamage(actor, skillId, target, idx = 0) {
     const sk = SKILLS[skillId];
-    if (!sk || !actor || !target || !(sk.power > 0)) return { dmg: 0, elMult: 1, shellMult: 1, reaction: null, isBreak: false, didExecute: false };
+    if (!sk || !actor || !target || !(sk.power > 0)) return { dmg: 0, elMult: 1, shellMult: 1, reaction: null, isBreak: false, didExecute: false, isSurged: false };
     const effElement = (skillId === 'boss_cataclysm' || skillId === 'overdrive_cataclysm')
       ? (actor.element || sk.element)
       : sk.element;
     const stabMult = effElement === actor.element ? 1.15 : 1.0;
     const modId = this._modId();
+    const isSurged = !this.vanillaMode && actor.side === 'ally' && !!sk.isSignature && isSignatureSurgeActive(this, actor, skillId, target);
     const pierceFalloff = sk.targetType === 'enemy_pierce' && idx > 0 ? 0.72 : 1.0;
     const atkVal = this.effStat(actor, 'atk');
     let defVal = this.effStat(target, 'def');
     let ignoreDef = sk.ignoreDef || 0;
+    if (skillId === 'sig_aegis_sunder' && isSurged) ignoreDef = Math.max(ignoreDef, 0.65);
     if (actor.passive?.id === 'faultline') ignoreDef += passiveVal(actor);
     defVal *= Math.max(0.15, 1 - ignoreDef);
 
-    const rawBase = atkVal * sk.power * pierceFalloff * stabMult * (100 / (100 + defVal * 1.35));
+    const defFactor = 100 / (100 + defVal * 1.35);
+    const rawBase = atkVal * sk.power * pierceFalloff * stabMult * defFactor;
     const elMult = getElementMultiplier(effElement, target.element);
     let finalMult = elMult;
     if (elMult > 1.0) {
       finalMult += (actor.weakPct || 0);
       if (actor.passive?.id === 'cinder_surge') finalMult += passiveVal(actor);
+      if (!this.vanillaMode && actor.side === 'ally' && (actor.shield || 0) > 0 && this._getLivingAlly('nyx')) {
+        finalMult += 0.15;
+      }
     }
     if (modId === 'high_tide' && effElement === 'water') finalMult *= 1.12;
     if (modId === 'kindle_updraft' && effElement === 'fire') finalMult *= 1.15;
@@ -1362,18 +1780,41 @@ export class BattleEngine {
       finalMult *= 1 + sk.executeBonus;
       didExecute = true;
     }
+    if (!this.vanillaMode) {
+      if (target.staggered) finalMult *= STAGGER_DMG_MULT;
+      if (actor.side === 'ally' && actor.row === 'back' && (effElement === 'fire' || target.prime === 'scorched')) {
+        const cinder = this._getLivingAlly('cinder');
+        if (cinder && cinder.row === 'front') finalMult *= 1.15;
+      }
+      if (isSurged) {
+        if (skillId === 'sig_undertow_spear') finalMult *= 1.20;
+        else if (skillId === 'sig_ashen_guillotine') finalMult *= 1.40;
+        else if (skillId === 'sig_absolute_zero') finalMult *= 1.45;
+        else if (skillId === 'sig_zephyr_riposte_storm') finalMult *= 1.48;
+        else if (skillId === 'sig_caldera_supernova') finalMult *= 1.30;
+        else if (skillId === 'sig_event_horizon') finalMult *= 1.18;
+        else if (skillId === 'sig_prismatic_singularity') finalMult *= 1.28;
+      }
+    }
     if (this._hasEmberThorns(actor, target)) finalMult *= isMeleeSkill(sk) ? THORNS_MELEE_MULT : THORNS_RANGED_MULT;
 
-    const dmg = Math.max(4, Math.round(rawBase * finalMult));
+    let dmg = Math.max(4, Math.round(rawBase * finalMult));
+    if (!this.vanillaMode && actor.side === 'ally' && sk.shieldToDmgPct > 0) {
+      const squadShield = this.living('ally').reduce((s, a) => s + (a.shield || 0), 0);
+      const pct = sk.shieldToDmgPct + (skillId === 'sig_worldbreaker_bastion' && isSurged ? 0.25 : 0);
+      const shieldBonus = Math.min(atkVal * 3.2, squadShield * pct) * defFactor;
+      dmg += Math.round(shieldBonus);
+    }
     const shellMult = this._shellDamageMult(sk, effElement, target);
     const reaction = target.prime ? resolveReaction(target.prime, effElement) : null;
     const isBreak = Boolean(
       (target.charging && (this._isOverdriveInterrupt(sk, actor, reaction) || elMult > 1.0)) ||
       (target.mirrorActive && this._isMirrorBreaker(sk, skillId)) ||
       (this._hasFrostLock(target) && effElement === 'fire') ||
-      (shellMult > 1.0 && target.shield > 0)
+      (shellMult > 1.0 && target.shield > 0) ||
+      (sk.shatterShields && target.shield > 0)
     );
-    return { dmg, elMult, shellMult, reaction, isBreak, didExecute };
+    return { dmg, elMult, shellMult, reaction, isBreak, didExecute, isSurged };
   }
 
   estimateSkillPreview(actor, skillId, preferredTarget = null) {
@@ -1384,6 +1825,7 @@ export class BattleEngine {
     const effElement = sk.element;
     const stabMult = effElement === actor.element ? 1.15 : 1.0;
     const modId = this._modId();
+    const isSurged = !this.vanillaMode && actor.side === 'ally' && !!sk.isSignature && isSignatureSurgeActive(this, actor, skillId, preferredTarget);
 
     if (isSupport) {
       let target = preferredTarget && valid.includes(preferredTarget) ? preferredTarget : (valid[0] || actor);
@@ -1414,6 +1856,7 @@ export class BattleEngine {
         mult: 1,
         reaction: null,
         isBreak,
+        isSurged,
         isCountered: false,
         aoeLabel: sk.targetType === 'ally_all' ? 'ALL' : '',
         targetName: target?.name || '',
@@ -1436,6 +1879,7 @@ export class BattleEngine {
       mult: est.elMult,
       reaction: est.reaction,
       isBreak: est.isBreak,
+      isSurged: est.isSurged,
       didExecute: est.didExecute,
       isCountered,
       aoeLabel,
@@ -1783,6 +2227,7 @@ export class BattleEngine {
       : sk.element;
     const stabMult = effElement === actor.element ? 1.15 : 1.0;
     const modId = this._modId();
+    const isSurged = !this.vanillaMode && actor.side === 'ally' && !!sk.isSignature && isSignatureSurgeActive(this, actor, skillId, primaryTarget);
 
     const freshEffects = {
       buffs: new Set(),
@@ -1795,13 +2240,30 @@ export class BattleEngine {
     };
 
     if (actor.side === 'ally') {
-      if (sk.cost > 0) this.focus = Math.max(0, this.focus - sk.cost);
-      if (sk.focusGain > 0) {
-        const prev = this.focus;
-        this.focus = Math.min(this.maxFocus, this.focus + sk.focusGain);
-        if (this.focus > prev) {
-          actor.xpLog.tactics += (this.focus - prev) * 10 * decay;
+      const cost = sk.cost || 0;
+      if (cost >= 6) this.metrics.ults6 += 1;
+      else if (cost >= 5) this.metrics.ults5 += 1;
+      if (isSurged) this.metrics.surges += 1;
+
+      if (cost > 0) {
+        this.focus = Math.max(0, this.focus - cost);
+        // Nyx Focus-Spend Aura: spending 2+ FOC grants Squad +10% ATK (max 3x until Nyx's turn)
+        if (!this.vanillaMode && cost >= 2) {
+          const nyx = this._getLivingAlly('nyx');
+          if (nyx && this.nyxAmpStacks < 3) {
+            this.nyxAmpStacks += 1;
+            this.pushFloater(nyx, `PRISM AMP ×${this.nyxAmpStacks}`, '#e879f9');
+          }
         }
+      }
+      if (sk.focusGain > 0) {
+        const added = this._addFocus(sk.focusGain, null, '');
+        if (added > 0) {
+          actor.xpLog.tactics += added * 10 * decay;
+        }
+      }
+      if (!this.vanillaMode && sk.refundFocusOnCast > 0) {
+        this._addFocus(sk.refundFocusOnCast, actor, `+${sk.refundFocusOnCast} FOC`);
       }
     }
 
@@ -1812,7 +2274,12 @@ export class BattleEngine {
       : skillId === 'overdrive_cataclysm'
         ? 'OVERDRIVE CATACLYSM'
         : sk.name;
-    this.addLog(`${actor.name} uses ${castName}!`);
+    this.addLog(`${actor.name} uses ${castName}${isSurged ? ' (+SURGE!)' : ''}!`);
+    if (isSurged && sk.isUltimate) {
+      this.pushFloater(actor, 'SURGE ULT!', '#facc15', true);
+    } else if (isSurged) {
+      this.pushFloater(actor, '+SURGE!', '#facc15');
+    }
 
     if (sk.selfGaugeBoost) {
       actor.gauge = Math.min(99, actor.gauge + sk.selfGaugeBoost);
@@ -1827,6 +2294,7 @@ export class BattleEngine {
       const enemyAoeDamp = actor.side === 'enemy' && (sk.healAllScale || sk.shieldAllScale) ? 0.65 : 1.0;
 
       for (const ally of targets) {
+        let tidalFlowApplied = false;
         // Healing
         const hScale = sk.healScale || sk.healAllScale || 0;
         if (hScale > 0) {
@@ -1843,10 +2311,11 @@ export class BattleEngine {
             actor.xpLog.healed += effectiveHeal * 1.15 * decay;
             gaveSupportAssist = true;
           }
-          if (actor.passive?.id === 'tidal_flow') {
+          if (actor.passive?.id === 'tidal_flow' && !tidalFlowApplied) {
+            tidalFlowApplied = true;
             ally.gauge = Math.min(99, ally.gauge + Math.round(passiveVal(actor) * 100));
           }
-          if (!playedSound) { sfx.heal(); playedSound = true; }
+          if (!playedSound) { if (!this.headless) sfx.heal(); playedSound = true; }
         }
 
         // Shielding
@@ -1854,6 +2323,7 @@ export class BattleEngine {
         if (sScale > 0) {
           const shieldAmt = Math.round((actor.maxHp * sScale + this.effStat(actor, 'def') * 0.8) * (1 + (actor.shieldPct || 0)) * stabMult * enemyAoeDamp);
           const prevShield = ally.shield;
+          const hadShield = prevShield > 0;
           ally.shield = Math.min(ally.maxHp, ally.shield + shieldAmt);
           const actualShieldGain = Math.max(0, ally.shield - prevShield);
           this.pushFloater(ally, `+${shieldAmt} SHD`, '#facc15');
@@ -1863,10 +2333,20 @@ export class BattleEngine {
             actor.xpLog.healed += cappedGain * 0.50 * decay;
             gaveSupportAssist = true;
           }
-          if (actor.passive?.id === 'tidal_flow') {
+          if (actor.passive?.id === 'tidal_flow' && !tidalFlowApplied) {
+            tidalFlowApplied = true;
             ally.gauge = Math.min(99, ally.gauge + Math.round(passiveVal(actor) * 100));
           }
-          if (!playedSound) { sfx.shield(); playedSound = true; }
+          // Mira Shield-Bomb Cross-Link on Shield refresh
+          if (!this.vanillaMode && actor.side === 'ally' && hadShield && ally.shield > 0) {
+            this._triggerShieldBomb(ally, prevShield);
+          }
+          // Bram Front Aura: shares Shield with Back Row
+          if (!this.vanillaMode && actor.side === 'ally' && actor.charId === 'bram' && ally === actor && shieldAmt > 0) {
+            const sharePct = (skillId === 'sig_fortress_oath' && isSurged) ? 0.35 : 0.25;
+            this._shareBramShield(actor, shieldAmt, sharePct);
+          }
+          if (!playedSound) { if (!this.headless) sfx.shield(); playedSound = true; }
         }
 
         // Taunt
@@ -1910,7 +2390,7 @@ export class BattleEngine {
             skillTacticsXp += 6 * decay;
             gaveSupportAssist = true;
           }
-          if (!playedSound) { sfx.heal(); playedSound = true; }
+          if (!playedSound) { if (!this.headless) sfx.heal(); playedSound = true; }
         }
 
         // Turn gauge boost
@@ -1923,7 +2403,28 @@ export class BattleEngine {
             skillTacticsXp += 6 * decay;
             gaveSupportAssist = true;
           }
-          if (!playedSound) { sfx.heal(); playedSound = true; }
+          if (!playedSound) { if (!this.headless) sfx.heal(); playedSound = true; }
+        }
+      }
+
+      // Support Signature +SURGE! payoffs
+      if (isSurged) {
+        if (skillId === 'sig_harmonic_reservoir') {
+          for (const a of this.living('ally')) {
+            a.buffs.atk = Math.max(a.buffs.atk, 0.15);
+            a.buffs.atkT = Math.max(a.buffs.atkT, 2);
+            if (a === actor) freshEffects.buffs.add('atkT');
+            this.pushFloater(a, '+15% ATK SURGE', '#facc15');
+          }
+        } else if (skillId === 'sig_gale_conduit') {
+          this._addFocus(1, actor, '+1 FOC SURGE');
+        } else if (skillId === 'sig_wellspring_tide') {
+          this._addFocus(1, actor, '+1 FOC SURGE');
+          const slowest = [...this.living('ally')].sort((a, b) => (a.gauge || 0) - (b.gauge || 0))[0];
+          if (slowest) {
+            slowest.gauge = Math.min(99, slowest.gauge + 22);
+            this.pushFloater(slowest, '+22% TIDE PULL', '#38bdf8');
+          }
         }
       }
 
@@ -1967,7 +2468,24 @@ export class BattleEngine {
     // === OFFENSIVE SKILLS ===
     let triggeredReaction = false;
     let triggeredWeak = false;
+    let anyCritThisCast = false;
+    let anyKillThisCast = false;
+    let firstHitTarget = null;
     let offTacticsXp = 0;
+    let prismShatterFocusProcs = 0;
+    let prismRefractProcs = 0;
+
+    const isAoE = sk.targetType === 'enemy_all' || sk.targetType === 'enemy_row' || sk.targetType === 'enemy_pierce';
+    const squadShieldTotal = (!this.vanillaMode && actor.side === 'ally' && sk.shieldToDmgPct > 0)
+      ? this.living('ally').reduce((s, a) => s + (a.shield || 0), 0)
+      : 0;
+    const nyxLiving = !this.vanillaMode && actor.side === 'ally' ? this._getLivingAlly('nyx') : null;
+    const cinderFront = !this.vanillaMode && actor.side === 'ally' && actor.row === 'back'
+      ? (() => { const c = this._getLivingAlly('cinder'); return c && c.row === 'front' ? c : null; })()
+      : null;
+    const zephyraFront = !this.vanillaMode && actor.side === 'ally' && actor.row === 'back'
+      ? (() => { const z = this._getLivingAlly('zephyra'); return z && z.row === 'front' ? z : null; })()
+      : null;
 
     for (const [idx, target] of targets.entries()) {
       // Riposte, Thornhide, Mirror Counter or Ember Thorns can drop the attacker mid-swing: a fallen unit stops hitting
@@ -1993,7 +2511,7 @@ export class BattleEngine {
         }
       }
 
-      // Mirage Step (Zephyra) evade passive: dodges & knocks attacker back 15% Turn Gauge
+      // Mirage Step (Zephyra) evade passive: dodges, knocks attacker back 15% Gauge & Exposes Back Row!
       if (target.passive?.id === 'mirage') {
         const dodge = passiveVal(target);
         if (Math.random() < dodge) {
@@ -2001,6 +2519,10 @@ export class BattleEngine {
           this.pushFx('ring', { toUnit: target, color: '#34d399', label: 'MIRAGE', dur: 0.38 });
           this._knockback(actor, 15, GAUGE_DEBT_FLOOR);
           this.pushFloater(actor, '-15% TURN', '#34d399');
+          if (!this.vanillaMode && target.side === 'ally' && target.row === 'front') {
+            this.exposedBackRowT = Math.max(this.exposedBackRowT, 2);
+            this.pushFloater(target, 'BACK EXPOSED!', '#34d399');
+          }
           if (target.side === 'ally') {
             target.xpLog.dmgTanked += 26 * decay;
             target.xpLog.tactics += 10 * decay;
@@ -2014,18 +2536,23 @@ export class BattleEngine {
       const targetHadMirror = !!target.mirrorActive;
       const targetWasBurning = target.debuffs.burnT > 0;
       const targetWasCharging = !!target.charging;
+      const targetWasSoaked = target.prime === 'soaked';
 
       const pierceFalloff = sk.targetType === 'enemy_pierce' && idx > 0 ? 0.72 : 1.0;
       const atkVal = this.effStat(actor, 'atk');
       let defVal = this.effStat(target, 'def');
 
       let ignoreDef = sk.ignoreDef || 0;
+      if (skillId === 'sig_aegis_sunder' && isSurged) {
+        ignoreDef = Math.max(ignoreDef, 0.65);
+      }
       if (actor.passive?.id === 'faultline') {
         ignoreDef += passiveVal(actor);
       }
       defVal *= Math.max(0.15, 1 - ignoreDef);
 
-      const rawBase = atkVal * sk.power * pierceFalloff * stabMult * (100 / (100 + defVal * 1.35));
+      const defFactor = 100 / (100 + defVal * 1.35);
+      const rawBase = atkVal * sk.power * pierceFalloff * stabMult * defFactor;
       const elMult = getElementMultiplier(effElement, target.element);
       let finalMult = elMult;
 
@@ -2034,6 +2561,9 @@ export class BattleEngine {
         finalMult += (actor.weakPct || 0);
         if (actor.passive?.id === 'cinder_surge') {
           finalMult += passiveVal(actor);
+        }
+        if (nyxLiving && (actor.shield || 0) > 0) {
+          finalMult += 0.15;
         }
       }
 
@@ -2054,23 +2584,64 @@ export class BattleEngine {
         finalMult *= 1 + passiveVal(actor);
       }
 
-      // Execute skill bonus (e.g. Cinder Execute): extra damage vs targets below 40% HP
+      // Execute skill bonus (e.g. Cinder Execute / Ashen Guillotine): extra damage vs targets below 40% HP
       if (sk.executeBonus > 0 && target.hp / Math.max(1, target.maxHp) < 0.40) {
         finalMult *= 1 + sk.executeBonus;
         didExecute = true;
+      }
+
+      // Hybrid cross-links & +SURGE! offensive multipliers
+      if (!this.vanillaMode) {
+        if (target.staggered) {
+          finalMult *= STAGGER_DMG_MULT;
+        }
+        if (cinderFront && (effElement === 'fire' || target.prime === 'scorched')) {
+          finalMult *= 1.15;
+        }
+        if (isSurged) {
+          if (skillId === 'sig_undertow_spear') finalMult *= 1.20;
+          else if (skillId === 'sig_ashen_guillotine') finalMult *= 1.40;
+          else if (skillId === 'sig_absolute_zero') finalMult *= 1.45;
+          else if (skillId === 'sig_zephyr_riposte_storm') finalMult *= 1.48;
+          else if (skillId === 'sig_caldera_supernova') finalMult *= 1.30;
+          else if (skillId === 'sig_event_horizon') finalMult *= 1.18;
+          else if (skillId === 'sig_prismatic_singularity') finalMult *= 1.28;
+        }
       }
 
       // Ember Thorns: resists melee & pierce, wide open to ranged skills
       const thorned = this._hasEmberThorns(actor, target);
       if (thorned) finalMult *= isMeleeSkill(sk) ? THORNS_MELEE_MULT : THORNS_RANGED_MULT;
 
-      const isCrit = Math.random() < (actor.crit + (sk.critBonus || 0));
-      if (isCrit) finalMult *= 1.45;
+      const critChance = actor.crit + (sk.critBonus || 0) + (zephyraFront ? 0.10 : 0);
+      const isCrit = Math.random() < critChance;
+      if (isCrit) {
+        anyCritThisCast = true;
+        let critMult = 1.45;
+        if (nyxLiving && (actor.shield || 0) > 0) critMult += 0.15;
+        if (isSurged && skillId === 'sig_tempest_barrage') critMult += 0.28;
+        finalMult *= critMult;
+      }
 
       const variance = 0.94 + Math.random() * 0.12;
       const preMitigation = Math.round(atkVal * sk.power * pierceFalloff * stabMult * finalMult * variance);
-      const dmg = Math.max(4, Math.round(rawBase * finalMult * variance));
+      let dmg = Math.max(4, Math.round(rawBase * finalMult * variance));
+
+      // Shield-to-DMG scaling (Aegis Sunder, Worldbreaker Bastion — keeps Squad Shields intact!)
+      if (!this.vanillaMode && actor.side === 'ally' && sk.shieldToDmgPct > 0 && squadShieldTotal > 0) {
+        const bonusPct = sk.shieldToDmgPct + (skillId === 'sig_worldbreaker_bastion' && isSurged ? 0.25 : 0);
+        const shieldBonus = Math.round(Math.min(atkVal * 4.0, squadShieldTotal * bonusPct) * defFactor * variance);
+        dmg += shieldBonus;
+      }
+
       const mitigated = Math.max(0, preMitigation - dmg);
+
+      // Shatter enemy shields prior to damage (Event Horizon)
+      if (!this.vanillaMode && sk.shatterShields && target.shield > 0) {
+        target.shield = 0;
+        target.shellActive = false;
+        this.pushFloater(target, 'SHIELD SHATTERED!', '#e879f9', true);
+      }
 
       // Null Facet (Nyx): deals +40% (+10%/Tier) bonus damage to Shields
       const nullFacet = actor.passive?.id === 'null_facet' && target.shield > 0;
@@ -2081,13 +2652,55 @@ export class BattleEngine {
         isWeak: elMult > 1.0,
         xpMult: 0.65,
         shieldDmgMult,
+        isAoE,
       });
+
+      if (target.hp <= 0) anyKillThisCast = true;
+      else if (!firstHitTarget) firstHitTarget = target;
 
       if (dmgRes.shieldBroken && shieldDmgMult > 1.0) {
         this.pushFloater(target, shellMult > 1.0 ? 'SHELL SHATTERED!' : 'SHIELD BREAK!', shellMult > 1.0 ? '#f59e0b' : '#e879f9', true);
         if (shellMult > 1.0) this.addLog(`${actor.name}'s ${castName} shatters ${target.name}'s Shell!`);
       } else if (shellMult >= SHELL_BREAK_MULT) {
         this.pushFloater(target, `SHELL CRACK ×${SHELL_BREAK_MULT}!`, '#f59e0b', true);
+      }
+
+      // Burn Detonation (Pyroclasm Nova, Caldera Supernova): explosive Burn burst without removing Burn
+      if (!this.vanillaMode && sk.detonateBurn && target.hp > 0 && target.debuffs.burnT > 0) {
+        const hpSlice = Math.min(Math.round(atkVal * 2.2), Math.round(target.maxHp * 0.04));
+        const detDmg = Math.max(8, Math.round(target.debuffs.burn * target.debuffs.burnT * 1.65) + hpSlice);
+        this.applyDamageToUnit(target, detDmg, 0, actor, decay, { xpMult: 0.65, isAoE });
+        this.pushFloater(target, `-${detDmg} DETONATE!`, '#f97316', true);
+        if (target.hp <= 0) anyKillThisCast = true;
+      }
+
+      // Apply Burn to all targets (Caldera Supernova)
+      if (!this.vanillaMode && sk.burnAllTurns > 0 && target.hp > 0) {
+        target.debuffs.burn = Math.max(target.debuffs.burn, Math.round(atkVal * 0.34));
+        target.debuffs.burnT = Math.max(target.debuffs.burnT, sk.burnAllTurns);
+        target.debuffs.burnSourceUid = actor.uid;
+      }
+
+      // Apply AoE stat debuff (Absolute Zero -SPD, Event Horizon -DEF)
+      if (!this.vanillaMode && sk.debuffAll && target.hp > 0) {
+        const dStat = sk.debuffAll.stat;
+        const dKey = dStat + 'T';
+        target.debuffs[dStat] = Math.max(target.debuffs[dStat] || 0, sk.debuffAll.pct);
+        target.debuffs[dKey] = Math.max(target.debuffs[dKey] || 0, sk.debuffAll.turns);
+        this.pushFloater(target, `-${dStat.toUpperCase()}`, '#38bdf8');
+      }
+
+      // Kael Front-Row Soak Sustain Aura: Back-row hits vs Soaked heal Front Row 6% HP (1x/turn)
+      if (!this.vanillaMode && actor.side === 'ally' && actor.row === 'back' && targetWasSoaked && dmg > 0 && this.kaelHealTurn !== this.turnCount) {
+        const kael = this._getLivingAlly('kael');
+        if (kael && kael.row === 'front') {
+          this.kaelHealTurn = this.turnCount;
+          for (const frontAlly of this.living('ally').filter(a => a.row === 'front')) {
+            const hAmt = Math.max(5, Math.round(frontAlly.maxHp * 0.06));
+            frontAlly.hp = Math.min(frontAlly.maxHp, frontAlly.hp + hAmt);
+            this.pushFloater(frontAlly, `+${hAmt} UNDERTOW`, '#38bdf8');
+          }
+        }
       }
 
       // Kindle Updraft modifier: Water skills hitting Burning foes heal the caster for 6% max HP
@@ -2136,8 +2749,8 @@ export class BattleEngine {
         if (actor.side === 'ally') offTacticsXp += 8 * decay;
       }
 
-      // Stun from skill
-      if (sk.stun && target.hp > 0) {
+      // Stun from skill (Absolute Singularity enemies are immune)
+      if (sk.stun && target.hp > 0 && !(target.side === 'enemy' && this._hasTowerAffix('absolute_singularity'))) {
         target.stunT = Math.max(target.stunT || 0, Number(sk.stun) || 1);
         this.pushFloater(target, 'STUNNED!', '#facc15');
         if (actor.side === 'ally') offTacticsXp += 12 * decay;
@@ -2176,12 +2789,16 @@ export class BattleEngine {
         if (actor.side === 'ally') offTacticsXp += 6 * decay;
       }
 
-      // Thornhide (Doran) passive: reflects 16% (+4%/Tier) damage taken back at attacker
+      // Thornhide (Doran) passive: reflects 16% (+4%/Tier) damage taken back at attacker + Hybrid +1 FOC Conduit (1x/turn)
       if (target.passive?.id === 'thornhide' && dmg > 0 && actor.hp > 0 && actor !== target) {
         const reflectDmg = Math.max(2, Math.round(dmg * passiveVal(target)));
-        this.applyDamageToUnit(actor, reflectDmg, 0, target, decay, { xpMult: 0.55 });
+        this.applyDamageToUnit(actor, reflectDmg, 0, target, decay, { xpMult: 0.55, isAssist: true });
         this.pushFloater(actor, `-${reflectDmg} THORNS`, '#f59e0b');
         this.pushFx('ring', { fromUnit: target, toUnit: actor, color: '#f59e0b', dur: 0.32 });
+        if (!this.vanillaMode && target.side === 'ally' && this.doranConduitTurn !== this.turnCount) {
+          this.doranConduitTurn = this.turnCount;
+          this._addFocus(1, target, '+1 FOC CONDUIT');
+        }
       }
 
       // Riposte (Kestrel) passive: 20% (+4%/Tier) chance to counterattack for 60% ATK when hit
@@ -2191,7 +2808,7 @@ export class BattleEngine {
           const cDef = this.effStat(actor, 'def');
           const cElMult = getElementMultiplier(target.element, actor.element);
           const cDmg = Math.max(4, Math.round(cAtk * 0.60 * (100 / (100 + cDef * 1.35)) * cElMult));
-          this.applyDamageToUnit(actor, cDmg, 0, target, decay, { isWeak: cElMult > 1.0, xpMult: 0.65 });
+          this.applyDamageToUnit(actor, cDmg, 0, target, decay, { isWeak: cElMult > 1.0, xpMult: 0.65, isAssist: true });
           target.lunge = 0.7;
           this.pushFloater(actor, `RIPOSTE! -${cDmg}`, '#34d399', true);
           this.pushFx('slash', { fromUnit: target, toUnit: actor, color: '#34d399', label: 'RIPOSTE', dur: 0.32 });
@@ -2213,7 +2830,7 @@ export class BattleEngine {
           const cDef = this.effStat(actor, 'def');
           const cElMult = getElementMultiplier(target.element, actor.element);
           const cDmg = Math.max(4, Math.round(cAtk * MIRROR_COUNTER_MULT * (100 / (100 + cDef * 1.35)) * cElMult));
-          this.applyDamageToUnit(actor, cDmg, 0, target, decay, { isWeak: cElMult > 1.0, xpMult: 0 });
+          this.applyDamageToUnit(actor, cDmg, 0, target, decay, { isWeak: cElMult > 1.0, xpMult: 0, isAssist: true });
           target.lunge = 0.75;
           this.pushFloater(actor, `MIRROR COUNTER! -${cDmg}`, '#e879f9', true);
           this.pushFx('slash', { fromUnit: target, toUnit: actor, color: '#e879f9', label: 'COUNTER', dur: 0.36 });
@@ -2224,7 +2841,7 @@ export class BattleEngine {
       // Ember Thorns Guardian mechanic: melee & pierce attackers burn for a chunk of their own max HP
       if (thorned && isMeleeSkill(sk) && actor.hp > 0) {
         const thornDmg = Math.max(4, Math.round(actor.maxHp * THORNS_RECOIL_PCT));
-        this.applyDamageToUnit(actor, thornDmg, 0, target, decay, { xpMult: 0 });
+        this.applyDamageToUnit(actor, thornDmg, 0, target, decay, { xpMult: 0, isAssist: true });
         this.pushFloater(actor, `Ember Thorns! -${thornDmg}`, '#fb923c', true);
         this.pushFx('ring', { fromUnit: target, toUnit: actor, color: '#fb923c', label: 'THORNS', dur: 0.4 });
         this.addLog(`Ember Thorns! ${target.name} burns ${actor.name} for ${thornDmg}. Ranged skills are safe.`);
@@ -2239,8 +2856,13 @@ export class BattleEngine {
 
         // Undercurrent (Corvus) passive boosts Reaction damage by +24% (+5%/Tier)
         const undercurrentBonus = actor.passive?.id === 'undercurrent' ? passiveVal(actor) : 0;
+        let surgeRxBonus = 0;
+        if (isSurged) {
+          if (skillId === 'sig_pyroclasm_nova' || skillId === 'sig_caldera_supernova') surgeRxBonus = 0.30;
+          else if (skillId === 'sig_abyssal_cataclysm') surgeRxBonus = 0.35;
+        }
         const reactionBase = reaction.effect === 'burst' ? preMitigation : dmg;
-        let rDmg = Math.max(6, Math.round(reactionBase * reaction.bonusMult * (1 + (actor.reactionPct || 0) + undercurrentBonus)));
+        let rDmg = Math.max(6, Math.round(reactionBase * reaction.bonusMult * (1 + (actor.reactionPct || 0) + undercurrentBonus + surgeRxBonus)));
 
         // Regional Map Battle Modifiers on reaction damage
         if (modId === 'high_tide' && reaction.id === 'mire') rDmg = Math.round(rDmg * 1.20);
@@ -2256,7 +2878,9 @@ export class BattleEngine {
             isWeak: false,
             xpMult: 0.75,
             shieldDmgMult: this._shellDamageMult(sk, effElement, target),
+            isAoE,
           });
+          if (target.hp <= 0) anyKillThisCast = true;
           this.pushFloater(target, `${reaction.name}! -${rDmg}`, reaction.color, true);
           this.addLog(`REACTION: ${reaction.name} on ${target.name} (-${rDmg})!`);
         } else {
@@ -2272,8 +2896,15 @@ export class BattleEngine {
           offTacticsXp += 20 * decay;
           if (modId === 'prism_refraction' && this._prismRefractTurn !== this.turnCount) {
             this._prismRefractTurn = this.turnCount;
-            this.focus = Math.min(this.maxFocus, this.focus + 1);
-            this.pushFloater(actor, '+1 FOCUS', '#e879f9');
+            this._addFocus(1, actor, '+1 FOCUS');
+          }
+          // Corvus Hybrid Re-Soak: 60% chance (100% on Abyssal Cataclysm) to re-Soak target after Reaction!
+          if (!this.vanillaMode && target.hp > 0 && actor.charId === 'corvus') {
+            const reSoakChance = skillId === 'sig_abyssal_cataclysm' ? 1.0 : 0.60;
+            if (Math.random() < reSoakChance) {
+              target.prime = 'soaked';
+              this.pushFloater(target, 'RE-SOAKED!', '#38bdf8');
+            }
           }
         }
 
@@ -2286,7 +2917,8 @@ export class BattleEngine {
             peer.debuffs.burnSourceUid = actor.uid;
             if (peer !== target) {
               const spread = Math.round(rDmg * 0.6);
-              this.applyDamageToUnit(peer, spread, 0, actor, decay, { xpMult: 0.65 });
+              this.applyDamageToUnit(peer, spread, 0, actor, decay, { xpMult: 0.65, isAoE: true });
+              if (peer.hp <= 0) anyKillThisCast = true;
               this.pushFloater(peer, `-${spread} WILDFIRE`, '#fb923c');
               this.pushFx('reaction_burst', { fromUnit: target, toUnit: peer, color: '#f97316', label: 'WILDFIRE', dur: 0.42 });
             }
@@ -2305,9 +2937,12 @@ export class BattleEngine {
           target.debuffs.spdT = 2;
         } else if (reaction.effect === 'refund_focus') {
           if (actor.side === 'ally') {
-            this.focus = Math.min(this.maxFocus, this.focus + 1);
-            this.pushFloater(actor, '+1 FOCUS', '#e879f9');
-            if (actor.passive?.id === 'refraction') {
+            if (this.vanillaMode || prismShatterFocusProcs < 2) {
+              prismShatterFocusProcs += 1;
+              this._addFocus(1, actor, '+1 FOCUS');
+            }
+            if (actor.passive?.id === 'refraction' && (this.vanillaMode || prismRefractProcs < 2)) {
+              prismRefractProcs += 1;
               const boost = Math.round(passiveVal(actor) * 100);
               actor.gauge = Math.min(99, actor.gauge + boost);
               this.pushFloater(actor, `REFRACT +${boost}%`, '#e879f9', true);
@@ -2332,7 +2967,7 @@ export class BattleEngine {
             this.applyDamageToUnit(target, staggerDmg, 0, actor, decay, { xpMult: 0.8 });
             this._knockback(target, OVERDRIVE_PUSHBACK);
             if (actor.side === 'ally') {
-              this.focus = Math.min(this.maxFocus, this.focus + 1);
+              this._addFocus(1, null, '');
               actor.xpLog.tactics += 35 * decay;
             }
             this.pushFloater(target, `INTERRUPTED! -${staggerDmg}`, '#38bdf8', true);
@@ -2347,7 +2982,7 @@ export class BattleEngine {
             target.charging = false;
             this._knockback(target, 30);
             if (actor.side === 'ally') {
-              this.focus = Math.min(this.maxFocus, this.focus + 1);
+              this._addFocus(1, null, '');
               actor.xpLog.tactics += 35 * decay;
             }
             this.pushFloater(target, 'INTERRUPTED!', '#38bdf8', true);
@@ -2360,7 +2995,135 @@ export class BattleEngine {
       }
     }
 
-    // advanceAll skill effect (e.g. Sky Flurry): carries the whole friendly squad up the Turn Timeline!
+    // === POST-HIT HYBRID OFFENSIVE SIGNATURE & ULTIMATE EFFECTS ===
+    if (!this.vanillaMode && actor.side === 'ally' && actor.hp > 0) {
+      // Self Shield on offensive signature (Crucible Vow, Vortex Guard, Zephyr Riposte Storm)
+      if (sk.selfShieldScale > 0) {
+        const shieldAmt = Math.round((actor.maxHp * sk.selfShieldScale + this.effStat(actor, 'def') * 0.65) * (1 + (actor.shieldPct || 0)) * stabMult);
+        const prevShield = actor.shield;
+        actor.shield = Math.min(actor.maxHp, actor.shield + shieldAmt);
+        this.pushFloater(actor, `+${shieldAmt} SHD`, '#facc15');
+        if (prevShield > 0 && actor.shield > 0) this._triggerShieldBomb(actor, prevShield);
+      }
+      // Squad Shield on offensive Ult (Worldbreaker Bastion)
+      if (sk.shieldAllScale > 0) {
+        const shieldAmt = Math.round((actor.maxHp * sk.shieldAllScale + this.effStat(actor, 'def') * 0.7) * (1 + (actor.shieldPct || 0)) * stabMult);
+        for (const a of this.living('ally')) {
+          const prevShield = a.shield;
+          a.shield = Math.min(a.maxHp, a.shield + shieldAmt);
+          this.pushFloater(a, `+${shieldAmt} SHD`, '#facc15');
+          if (prevShield > 0 && a.shield > 0) this._triggerShieldBomb(a, prevShield);
+        }
+      }
+      // Taunt on offensive signature (Crucible Vow, Vortex Guard, Worldbreaker Bastion)
+      if (sk.tauntTurns > 0) {
+        actor.tauntT = Math.max(actor.tauntT, sk.tauntTurns);
+        freshEffects.taunt = true;
+        this.pushFloater(actor, 'TAUNT', '#f59e0b');
+      }
+      // Squad Buff on offensive Ult (Event Horizon +20% ATK)
+      if (sk.buffAll) {
+        const statKey = sk.buffAll.stat;
+        const tKey = statKey + 'T';
+        for (const a of this.living('ally')) {
+          a.buffs[statKey] = Math.max(a.buffs[statKey] || 0, sk.buffAll.pct);
+          a.buffs[tKey] = Math.max(a.buffs[tKey] || 0, sk.buffAll.turns);
+          if (a === actor) freshEffects.buffs.add(tKey);
+          this.pushFloater(a, `+${statKey.toUpperCase()}`, '#e879f9');
+        }
+      }
+      // Re-Soak all living enemies (Abyssal Cataclysm)
+      if (sk.reapplySoakAll) {
+        for (const foe of this.living('enemy')) {
+          foe.prime = 'soaked';
+        }
+      }
+
+      // Specific Offensive +SURGE! payoffs
+      if (isSurged) {
+        if (skillId === 'sig_crucible_vow') {
+          const healAmt = Math.round(actor.maxHp * 0.18);
+          actor.hp = Math.min(actor.maxHp, actor.hp + healAmt);
+          this.pushFloater(actor, `+${healAmt} HEARTH`, '#4ade80');
+          // Share Hearthblood stacks with Front partner
+          const frontPartner = this.living('ally').find(a => a !== actor && a.row === 'front');
+          if (frontPartner) {
+            frontPartner.hearthStacks = Math.max(frontPartner.hearthStacks || 0, actor.hearthStacks || 0);
+            this.pushFloater(frontPartner, `HEARTH ×${frontPartner.hearthStacks}`, '#ef4444');
+          }
+        } else if (skillId === 'sig_undertow_spear') {
+          for (const frontAlly of this.living('ally').filter(a => a.row === 'front')) {
+            const hAmt = Math.round(frontAlly.maxHp * 0.14);
+            frontAlly.hp = Math.min(frontAlly.maxHp, frontAlly.hp + hAmt);
+            this.pushFloater(frontAlly, `+${hAmt} SURGE`, '#38bdf8');
+          }
+        } else if (skillId === 'sig_vortex_guard') {
+          this.exposedBackRowT = Math.max(this.exposedBackRowT, 2);
+          this.pushFloater(actor, 'BACK EXPOSED!', '#34d399', true);
+          this.showBanner('Back Row EXPOSED! Melee & Pierce skills can target enemy Back Row for 2 turns!', '#34d399');
+        } else if (skillId === 'sig_aegis_sunder') {
+          const shAmt = Math.round(actor.maxHp * 0.12 * (1 + (actor.shieldPct || 0)));
+          for (const friend of this.living('ally')) {
+            const prevSh = friend.shield;
+            friend.shield = Math.min(friend.maxHp, friend.shield + shAmt);
+            this.pushFloater(friend, `+${shAmt} AEGIS`, '#facc15');
+            if (prevSh > 0) this._triggerShieldBomb(friend, prevSh);
+          }
+        } else if (skillId === 'sig_pyroclasm_nova') {
+          const burnVal = Math.round(this.effStat(actor, 'atk') * 0.34);
+          for (const foe of this.living('enemy')) {
+            foe.debuffs.burn = Math.max(foe.debuffs.burn, burnVal);
+            foe.debuffs.burnT = Math.max(foe.debuffs.burnT, 2);
+            foe.debuffs.burnSourceUid = actor.uid;
+          }
+        } else if (skillId === 'sig_caldera_supernova' || skillId === 'sig_abyssal_cataclysm') {
+          this._addFocus(1, actor, '+1 FOC SURGE');
+        } else if (skillId === 'sig_ashen_guillotine' && anyKillThisCast) {
+          this._addFocus(2, actor, '+2 FOC EXEC');
+        } else if (skillId === 'sig_absolute_zero') {
+          for (const foe of this.living('enemy')) {
+            if (foe.debuffs.atkT > 0) foe.debuffs.atkT += 1;
+            if (foe.debuffs.defT > 0) foe.debuffs.defT += 1;
+            if (foe.debuffs.spdT > 0) foe.debuffs.spdT += 1;
+            if (foe.debuffs.burnT > 0) foe.debuffs.burnT += 1;
+          }
+        } else if (skillId === 'sig_tempest_barrage') {
+          actor.gauge = Math.min(99, actor.gauge + 10);
+        } else if (skillId === 'sig_zephyr_riposte_storm') {
+          this._addFocus(1, actor, '+1 FOC SURGE');
+        } else if (skillId === 'sig_worldbreaker_bastion') {
+          for (const foe of this.living('enemy')) {
+            this._knockback(foe, 24);
+          }
+          this._addFocus(1, actor, '+1 FOC SURGE');
+        } else if (skillId === 'sig_event_horizon') {
+          this._addFocus(1, actor, '+1 FOC SURGE');
+        } else if (skillId === 'sig_prismatic_singularity') {
+          actor.gauge = Math.min(99, actor.gauge + 30);
+          this.pushFloater(actor, '+30% SINGULARITY', '#e879f9');
+        }
+      }
+
+      // Abyssal Cataclysm restores 12% max HP to all living allies as the tide washes through
+      if (skillId === 'sig_abyssal_cataclysm') {
+        for (const friend of this.living('ally')) {
+          const hAmt = Math.round(friend.maxHp * 0.12 * (1 + (actor.healPct || 0)));
+          friend.hp = Math.min(friend.maxHp, friend.hp + hAmt);
+          this.pushFloater(friend, `+${hAmt} TIDE`, '#38bdf8');
+        }
+      }
+
+      // Sora Gale Assist (1x/turn): fires a free Wind strike when an ally lands a Crit or Reaction!
+      if (anyCritThisCast || triggeredReaction) {
+        const sora = this._getLivingAlly('sora');
+        const assistTarget = (firstHitTarget && firstHitTarget.hp > 0) ? firstHitTarget : this.living('enemy')[0];
+        if (sora && sora !== actor && !sora.assistUsedThisTurn && assistTarget) {
+          this._triggerAssistHit(sora, assistTarget, { power: 0.78, element: 'wind', label: 'GALE ASSIST', pushback: 14 });
+        }
+      }
+    }
+
+    // advanceAll skill effect (e.g. Sky Flurry / Tempest Barrage): carries the whole friendly squad up the Turn Timeline!
     if (sk.advanceAll > 0 && actor.hp > 0) {
       for (const friend of this.living(actor.side)) {
         friend.gauge = Math.min(99, friend.gauge + sk.advanceAll);
@@ -2382,9 +3145,11 @@ export class BattleEngine {
       this.addLog(`${actor.name} suffers -${recoil} volatile Prism recoil!`);
     }
 
-    if (triggeredReaction) sfx.reaction();
-    else if (triggeredWeak) sfx.weak();
-    else sfx.hit();
+    if (!this.headless) {
+      if (triggeredReaction) sfx.reaction();
+      else if (triggeredWeak) sfx.weak();
+      else sfx.hit();
+    }
 
     if (triggeredWeak || triggeredReaction) this.shake = Math.max(this.shake, 0.24);
     this.finishActorTurn(actor, decay, freshEffects);
@@ -2442,7 +3207,7 @@ export class BattleEngine {
             this.pushFx('heal_spark', { fromUnit: actor, toUnit: fallen, color: '#e879f9', label: 'SOUL LINK', dur: 0.55 });
             this.showBanner(`Soul Link! ${actor.name} revives ${fallen.name} at 35% HP!`, '#e879f9');
             this.addLog(`Soul Link! ${fallen.name} revives with ${fallen.hp} HP!`);
-            sfx.heal();
+            if (!this.headless) sfx.heal();
           } else {
             this.pushFloater(fallen, `REVIVE IN ${fallen.reviveCountdown}t`, '#e879f9');
             this.addLog(`Soul Link: ${fallen.name} revives in ${fallen.reviveCountdown} turn!`);
@@ -2464,6 +3229,9 @@ export class BattleEngine {
         const actualGain = Math.max(0, lowest.shield - prevShield);
         this.pushFloater(lowest, `+${amt} SHD`, '#f59e0b');
         this.pushFx('ring', { fromUnit: actor, toUnit: lowest, color: '#f59e0b', dur: 0.36 });
+        if (!this.vanillaMode && prevShield > 0 && lowest.shield > 0) {
+          this._triggerShieldBomb(lowest, prevShield);
+        }
         if (actualGain > 0) {
           actor.xpLog.healed += Math.min(actualGain, Math.round(lowest.maxHp * 0.35)) * 0.45 * decay;
         }
@@ -2528,7 +3296,9 @@ export class BattleEngine {
         const cap = Math.max(DEFEAT_XP_MIN_CAP, Math.round(xpNeededForLevel(inst.level, inst.tier) * DEFEAT_XP_LEVEL_SHARE));
         earned = Math.min(earned, cap / (CATCH_UP_XP * (1 + (this.globals.xpPct || 0))));
       }
-      const res = grantActionXp(this.state, a.charId, earned, a.xpLog, squadLv, squadTier);
+      const res = this.headless
+        ? { xpGranted: 0, levelsGained: 0, capped: false, newSkills: [] }
+        : grantActionXp(this.state, a.charId, earned, a.xpLog, squadLv, squadTier);
       xpReport.push({
         charId: a.charId,
         name: a.name,
@@ -2555,9 +3325,14 @@ export class BattleEngine {
     const flawless = won && this.allies.every(a => a.hp > 0);
 
     if (won) {
-      sfx.victory();
+      if (!this.headless) sfx.victory();
       if (!this.state.stats) {
         this.state.stats = { battlesWon: 0, reactionsTriggered: 0, nodesGathered: 0, flawlessWins: 0, bossesDefeated: 0 };
+      }
+
+      if (sq.isTower && sq.towerFloor) {
+        if (!this.state.tower) this.state.tower = { highestFloor: 0 };
+        this.state.tower.highestFloor = Math.max(this.state.tower.highestFloor || 0, sq.towerFloor);
       }
 
       if (this.practice) {
@@ -2609,26 +3384,32 @@ export class BattleEngine {
         if (sq.isBoss) this.state.stats.bossesDefeated += 1;
       }
 
-      const meta = { mapId: this.state.currentMapId };
-      const bountiesCompleted = [];
-      bountiesCompleted.push(...recordBountyEvent(this.state, 'win_battles', 1, meta));
-      if (this.allyReactionsTriggered > 0) {
-        bountiesCompleted.push(...recordBountyEvent(this.state, 'trigger_reactions', this.allyReactionsTriggered, meta));
+      if (!this.headless) {
+        const meta = { mapId: this.state.currentMapId };
+        const bountiesCompleted = [];
+        bountiesCompleted.push(...recordBountyEvent(this.state, 'win_battles', 1, meta));
+        if (this.allyReactionsTriggered > 0) {
+          bountiesCompleted.push(...recordBountyEvent(this.state, 'trigger_reactions', this.allyReactionsTriggered, meta));
+        }
+        if (sq.isBoss) bountiesCompleted.push(...recordBountyEvent(this.state, 'defeat_boss', 1, meta));
+        if (sq.isGuardian) bountiesCompleted.push(...recordBountyEvent(this.state, 'defeat_guardian', 1, meta));
+        if (flawless) bountiesCompleted.push(...recordBountyEvent(this.state, 'flawless_win', 1, meta));
+        this._bountiesCompleted = bountiesCompleted;
+      } else {
+        this._bountiesCompleted = [];
       }
-      if (sq.isBoss) bountiesCompleted.push(...recordBountyEvent(this.state, 'defeat_boss', 1, meta));
-      if (sq.isGuardian) bountiesCompleted.push(...recordBountyEvent(this.state, 'defeat_guardian', 1, meta));
-      if (flawless) bountiesCompleted.push(...recordBountyEvent(this.state, 'flawless_win', 1, meta));
-      this._bountiesCompleted = bountiesCompleted;
     } else {
       this._bountiesCompleted = [];
-      sfx.defeat();
+      if (!this.headless) sfx.defeat();
     }
 
-    const newlyReadyQuests = QUESTS
-      .filter(q => !this._readyQuestsBefore.has(q.id) && getQuestProgress(this.state, q).ready)
-      .map(q => ({ id: q.id, title: q.title, kind: q.kind, mapId: q.mapId }));
+    const newlyReadyQuests = this.headless
+      ? []
+      : QUESTS
+        .filter(q => !this._readyQuestsBefore.has(q.id) && getQuestProgress(this.state, q).ready)
+        .map(q => ({ id: q.id, title: q.title, kind: q.kind, mapId: q.mapId }));
 
-    saveState(this.state);
+    if (!this.headless) saveState(this.state);
     this.summary = {
       won,
       repeatDefeat,
@@ -2637,6 +3418,7 @@ export class BattleEngine {
       squadDef: this.squadDef,
       battleModifier: this.battleModifier,
       squadName: sq.name,
+      towerFloor: sq.towerFloor || 0,
       silverEarned,
       goldEarned,
       isFirstClear,
@@ -2647,6 +3429,8 @@ export class BattleEngine {
       bountiesCompleted: this._bountiesCompleted || [],
       flawless,
       reactionsTriggered: this.allyReactionsTriggered,
+      turns: this.turnCount,
+      metrics: { ...this.metrics },
     };
     if (this.onFinish) this.onFinish(this.summary);
   }

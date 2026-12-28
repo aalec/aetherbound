@@ -5980,3 +5980,179 @@ textarea::placeholder {
     white-space: nowrap;
   }
 }
+
+/* === HYBRID SYNERGY SYSTEM & AETHER SPIRE TOWER === */
+
+.nav-btn.is-spire {
+  border-color: rgba(250, 204, 21, 0.55);
+  background: linear-gradient(135deg, rgba(250, 204, 21, 0.18), rgba(192, 132, 252, 0.22));
+  color: #fde68a;
+  font-weight: 700;
+}
+
+.f-pip.overcap {
+  border-color: rgba(250, 204, 21, 0.55);
+  background: rgba(250, 204, 21, 0.12);
+}
+
+.f-pip.overcap.on {
+  border-color: #fde047;
+  background: linear-gradient(135deg, #facc15, #f59e0b);
+  box-shadow: 0 0 8px rgba(250, 204, 21, 0.72);
+}
+
+.overcap-text {
+  color: #fde047 !important;
+}
+
+.cost-tag.ult-tag {
+  border-color: rgba(250, 204, 21, 0.72);
+  background: linear-gradient(135deg, rgba(250, 204, 21, 0.22), rgba(168, 85, 247, 0.25));
+  color: #fef08a;
+  font-weight: 800;
+}
+
+.bskill-btn.is-surge {
+  border-color: rgba(250, 204, 21, 0.85) !important;
+  box-shadow: 0 0 0 1px rgba(250, 204, 21, 0.4), 0 0 14px rgba(250, 204, 21, 0.22);
+}
+
+.bskill-callout.is-surge {
+  border-color: rgba(250, 204, 21, 0.78);
+  background: rgba(250, 204, 21, 0.16);
+  color: #fef08a;
+  font-weight: 800;
+}
+
+.bhud-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+.bhud-auras {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+
+.aura-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--aura-col, #38bdf8) 55%, transparent);
+  background: color-mix(in srgb, var(--aura-col, #38bdf8) 14%, rgba(15, 23, 42, 0.65));
+  color: var(--aura-col, #bae6fd);
+  font-size: 10.5px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.aura-pill.is-exposed {
+  --aura-col: #fbbf24;
+  border-style: dashed;
+}
+
+.hybrid-aura-box {
+  margin-top: 8px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 1px solid rgba(250, 204, 21, 0.28);
+  background: linear-gradient(135deg, rgba(250, 204, 21, 0.08), rgba(129, 140, 248, 0.08));
+}
+
+.hybrid-aura-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.hybrid-role-pill {
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(129, 140, 248, 0.22);
+  border: 1px solid rgba(165, 180, 252, 0.45);
+  color: #e0e7ff;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.hybrid-cap-pill {
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(250, 204, 21, 0.18);
+  border: 1px solid rgba(250, 204, 21, 0.55);
+  color: #fef08a;
+  font-size: 11px;
+  font-weight: 800;
+}
+
+.hybrid-aura-line {
+  margin: 5px 0 0;
+  font-size: 12px;
+  line-height: 1.38;
+  color: var(--text-dim, #cbd5e1);
+}
+
+.skill-slot.is-ult-slot {
+  border-color: rgba(250, 204, 21, 0.48);
+  background: linear-gradient(135deg, rgba(250, 204, 21, 0.08), rgba(168, 85, 247, 0.08));
+}
+
+.core-badge.is-ult {
+  background: rgba(250, 204, 21, 0.2);
+  border-color: rgba(250, 204, 21, 0.55);
+  color: #fef08a;
+}
+
+.tower-controls {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+
+.tower-floor-input-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 8px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: rgba(15, 23, 42, 0.55);
+}
+
+.tower-floor-input-wrap input {
+  width: 58px;
+  background: transparent;
+  border: 0;
+  color: var(--text);
+  font-weight: 800;
+  font-size: 14px;
+  text-align: center;
+  outline: none;
+}
+
+.tower-affix-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+
+.tower-affix-chip {
+  padding: 4px 9px;
+  border-radius: 8px;
+  border: 1px solid rgba(244, 114, 182, 0.42);
+  background: rgba(244, 114, 182, 0.1);
+  color: #fbcfe8;
+  font-size: 11.5px;
+  line-height: 1.3;
+}
+
