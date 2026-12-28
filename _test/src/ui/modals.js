@@ -15,9 +15,18 @@ import { QUESTS, getQuestsForMap } from '../../../src/data/quests.js';
 import { TOME_SHOP_IDS } from '../../../src/data/skills.js';
 import {
   ALL_SKILLS as SKILLS,
+  DISCIPLINES,
   FOCUS_CAP_BONUS,
+  HERO_CURATED_CONFIG,
   HERO_HYBRID_META,
   HYBRID_SKILLS,
+  HYBRID_SKILL_SLOTS,
+  computeHybridCharacterStats,
+  getAllowedFlexPool,
+  getHeroDiscipline,
+  getHybridHeroDef,
+  getTomeDiscipline,
+  isLegalFlexSkill,
   resolveHybridEquippedSkills,
 } from '../data/synergyHybrid.js';
 import { TOWER_MAX_DESIGNED_FLOOR, getTowerFloorSquad } from '../data/tower.js';
@@ -596,7 +605,7 @@ export class ModalManager {
     this.loadoutSlot = 0;
     this.filters = {
       gearView: 'buy', gearRole: 'all', gearSlot: 'all', bagSlot: 'all',
-      gearSort: 'fit', tomeElement: 'all', matQty: '1',
+      gearSort: 'fit', tomeElement: 'all', tomeDiscipline: 'all', matQty: '1',
     };
     this.otherQuestIds = null;
     this.pickingSkillSlot = null;
@@ -1542,7 +1551,8 @@ export class ModalManager {
 
   renderBuildBody(state, ch, inst, unlocked, activeIds) {
     this._viewedBuildCharId = ch.id;
-    const stats = computeCharacterStats(state, ch.id);
+    const hch = getHybridHeroDef(ch.id) || ch;
+    const stats = computeHybridCharacterStats(state, ch.id);
     const cap = getTierLevelCap(inst.tier);
     const capped = atLevelCap(inst);
     const xpNext = xpNeededForLevel(inst.level, inst.tier);
@@ -1551,11 +1561,12 @@ export class ModalManager {
     const isActive = inFront || inBack;
     const leaderId = getLeaderId(state);
     const isLeader = isActive && ch.id === leaderId;
+    const disc = getHeroDiscipline(ch.id);
 
     // Stat bars compare against the best hero on the roster
     const caps = { maxHp: 180, atk: 42, def: 30, spd: 38 };
     for (const c of unlocked) {
-      const s = computeCharacterStats(state, c.id);
+      const s = computeHybridCharacterStats(state, c.id);
       for (const k of Object.keys(caps)) caps[k] = Math.max(caps[k], s[k]);
     }
     const statBar = (label, key) => `
@@ -1592,20 +1603,19 @@ export class ModalManager {
     const bench = unlocked.filter(c => !activeIds.includes(c.id));
     const posLabel = inFront ? 'Front Row' : inBack ? 'Back Row' : 'Bench';
 
-    const fixedSkills = getFixedSkillsForChar(ch.id);
-    const normalizedSkills = resolveHybridEquippedSkills(ch.id, normalizeEquippedSkills(ch.id, inst.equippedSkills), ch.startingSkills);
+    const normalizedSkills = resolveHybridEquippedSkills(ch.id, inst.equippedSkills, ch.startingSkills);
     const hybridMeta = HERO_HYBRID_META[ch.id] || null;
     const hybridCapBonus = FOCUS_CAP_BONUS[ch.id] || 0;
     const hybridSigSkill = hybridMeta ? HYBRID_SKILLS[hybridMeta.sigSkillId] : null;
     const skillSlot = (idx) => {
       const sk = SKILLS[normalizedSkills[idx]];
-      const isFixed = idx < fixedSkills.length;
-      if (!sk) return `<div class="slot-wrap"><button class="skill-slot empty" data-slot-idx="${idx}">Add skill (Flex slot)</button></div>`;
+      const isFixed = idx < FIXED_SKILL_SLOTS;
+      if (!sk) return `<div class="slot-wrap"><button class="skill-slot empty" data-slot-idx="${idx}">Pick Curated Flex</button></div>`;
       if (isFixed) {
         const isUlt = (sk.cost || 0) >= 5;
         const badgeLabel = idx === 1
           ? (isUlt ? `${sk.cost} FOC Ult` : 'Signature')
-          : 'Core';
+          : 'Basic';
         return `
           <div class="slot-wrap">
             <div class="skill-slot is-fixed ${isUlt ? 'is-ult-slot' : ''}" title="${esc(sk.desc)} — Core skill fixed to ${ch.name}">
@@ -1616,13 +1626,16 @@ export class ModalManager {
         `;
       }
       const isNew = isSkillUnseen(inst, sk);
+      const tomeDisc = getTomeDiscipline(sk.id);
+      const originBadge = tomeDisc
+        ? `<span class="flex-origin-pill is-tome" style="--disc-col:${tomeDisc.color}">Tome</span>`
+        : '<span class="flex-origin-pill">Aspect</span>';
       return `
         <div class="slot-wrap">
-          <button class="skill-slot" data-slot-idx="${idx}" title="${sk.desc}">
-            <div class="skill-line">${elDot(sk.element)}<strong>${sk.name}</strong>${isNew ? '<span class="new-badge">New</span>' : ''}${skillTags(sk, ch.element)}</div>
+          <button class="skill-slot" data-slot-idx="${idx}" title="${esc(sk.desc)} — Click to swap Curated Flex">
+            <div class="skill-line">${elDot(sk.element)}<strong>${sk.name}</strong>${originBadge}${isNew ? '<span class="new-badge">New</span>' : ''}${skillTags(sk, ch.element)}</div>
             <p>${sk.desc}</p>
           </button>
-          <button class="slot-clear" data-unequip-idx="${idx}" aria-label="Remove ${sk.name}">${ICONS.close}</button>
         </div>
       `;
     };
@@ -1644,6 +1657,7 @@ export class ModalManager {
               <div class="hero-id">
                 <div class="hero-name">
                   <strong>${ch.name}</strong>${elBadge(ch.element)}
+                  ${disc ? `<span class="discipline-pill" style="--disc-col:${disc.color}" title="${esc(disc.identity)}">${esc(disc.name)}</span>` : ''}
                   <span class="pos-pill ${isActive ? 'is-active' : ''}" title="Change formation in Team Setup">${posLabel}</span>
                   ${isLeader ? '<span class="leader-tag" title="Squad Leader: walks in front and grants +1 Tier Global Bonus">★ Leader</span>' : ''}
                 </div>
@@ -1669,7 +1683,7 @@ export class ModalManager {
             </div>
 
             <div class="trait-row">
-              <div class="trait"><strong>${ch.passive.name}</strong><p>${ch.passive.desc}</p></div>
+              <div class="trait"><strong>${hch.passive.name}</strong><p>${hch.passive.desc}</p></div>
               <div class="trait ${isLeader ? 'is-leader-perk' : ''}">
                 <strong>Global Bonus${isLeader ? ' <span class="leader-tag">Leader +1</span>' : ''}</strong>
                 <p>${ch.globalLabel.replace(' per Rank-Up', ' per Tier')}${isLeader ? ' (active +1)' : ''}</p>
@@ -1689,13 +1703,13 @@ export class ModalManager {
 
             ${this.ascendRow(state, ch, inst)}
 
-            <div class="section-lbl">Skills <span class="xs muted">· 2 Core (Signature), 2 Flex</span>${hasUnseenSkills(inst) ? '<span class="new-badge">New</span>' : ''}</div>
-            <div class="skill-slots">${[0, 1, 2, 3].map(skillSlot).join('')}</div>
+            <div class="section-lbl">Skills <span class="xs muted">· Basic + Signature + 1 ${disc ? `${disc.name} ` : ''}Flex</span>${hasUnseenSkills(inst) ? '<span class="new-badge">New</span>' : ''}</div>
+            <div class="skill-slots">${[0, 1, 2].map(skillSlot).join('')}</div>
 
             <div class="section-lbl section-lbl-action">
               <span>Gear</span>
               <span class="section-actions">
-                <button class="btn-ghost btn-sm" id="btnAutoEquipHero" title="Picks the best free gear for a ${ROLE_LABEL[ch.role]}">Auto-Equip</button>
+                <button class="btn-ghost btn-sm" id="btnAutoEquipHero" title="Picks the best free gear for a ${ROLE_LABEL[hch.role] || ROLE_LABEL[ch.role]}">Auto-Equip</button>
                 <button class="btn-ghost btn-sm" id="btnAutoEquipSquad" title="Gives each active hero the best gear for their role">Auto-Equip Squad</button>
               </span>
             </div>
@@ -1929,34 +1943,72 @@ export class ModalManager {
 
   skillPicker(state, ch, inst) {
     if (this.pickingSkillSlot === null || this.pickingSkillSlot < FIXED_SKILL_SLOTS) return '';
-    const fixedSet = new Set(getFixedSkillsForChar(ch.id));
-    const normalized = normalizeEquippedSkills(ch.id, inst.equippedSkills);
-    const current = SKILLS[normalized[this.pickingSkillSlot]];
+    const disc = getHeroDiscipline(ch.id);
+    const cfg = HERO_CURATED_CONFIG[ch.id];
+    const aspectSet = new Set(cfg?.aspects || []);
+    const ownedTomes = new Set(state.ownedTomes || []);
+    const learnedSet = new Set(inst.learnedSkills || []);
+    const normalized = resolveHybridEquippedSkills(ch.id, inst.equippedSkills, ch.startingSkills);
+    const currentId = normalized[2];
+    const current = SKILLS[currentId];
+    const pool = getAllowedFlexPool(ch.id).filter(sid => SKILLS[sid]);
+
+    const unlocked = [];
+    const locked = [];
+    for (const sid of pool) {
+      const sk = SKILLS[sid];
+      const isAspect = aspectSet.has(sid);
+      const isAvailable = isAspect || ownedTomes.has(sid) || learnedSet.has(sid) || sid === currentId;
+      if (isAvailable) unlocked.push({ sk, isAspect });
+      else locked.push({ sk, isAspect });
+    }
+
+    const renderOption = ({ sk, isAspect }, isLocked) => {
+      const isCurrent = sk.id === currentId;
+      const tomeDisc = getTomeDiscipline(sk.id);
+      const isNew = !isLocked && isSkillUnseen(inst, sk, this._pickerNewSkills);
+      const originBadge = isAspect
+        ? '<span class="flex-origin-pill">Hero Aspect</span>'
+        : (tomeDisc
+          ? `<span class="flex-origin-pill is-tome" style="--disc-col:${tomeDisc.color}">${esc(tomeDisc.name)} Tome</span>`
+          : '');
+      if (isLocked) {
+        return `
+          <div class="picker-item is-locked" title="Buy ${esc(sk.name)} in Town → Tomes to unlock">
+            <div class="skill-line">
+              ${elDot(sk.element)}<strong>${sk.name}</strong>
+              ${originBadge}
+              <span class="affinity-tag">Town Tome</span>
+              ${skillTags(sk, ch.element)}
+            </div>
+            <p>${sk.desc}</p>
+          </div>
+        `;
+      }
+      return `
+        <button class="picker-item ${isCurrent ? 'current' : ''}" data-pick-skill="${sk.id}">
+          <div class="skill-line">
+            ${elDot(sk.element)}<strong>${sk.name}</strong>
+            ${originBadge}
+            ${isNew ? '<span class="new-badge">New</span>' : ''}
+            ${isCurrent ? '<span class="affinity-tag equipped-tag">Equipped</span>' : ''}
+            ${skillTags(sk, isCurrent ? null : ch.element)}
+          </div>
+          <p>${sk.desc}</p>
+        </button>
+      `;
+    };
+
     return `
       <div class="skill-picker">
         <div class="picker-head">
-          <strong>${current ? `Replace ${current.name}` : 'Add a flex skill'}</strong>
+          <strong>${current ? `Swap Flex · ${current.name}` : 'Choose Curated Flex'}</strong>
           <button class="btn-ghost btn-sm" id="closeSkillPicker">Cancel</button>
         </div>
+        ${disc ? `<p class="xs muted" style="margin:0 0 6px">${esc(disc.name)} Discipline (${esc(disc.identity)}) + ${esc(ch.name)}'s 2 Hero Aspects</p>` : ''}
         <div class="picker-list" data-scroll="picker">
-          ${getAvailableSkillsForChar(state, ch.id)
-            .filter(sk => !fixedSet.has(sk.id))
-            .map(sk => {
-              const isCurrent = sk === current;
-              const equipped = normalized.includes(sk.id);
-              const isNew = isSkillUnseen(inst, sk, this._pickerNewSkills);
-              return `
-                <button class="picker-item ${isCurrent ? 'current' : ''}" data-pick-skill="${sk.id}">
-                  <div class="skill-line">
-                    ${elDot(sk.element)}<strong>${sk.name}</strong>
-                    ${isNew ? '<span class="new-badge">New</span>' : ''}
-                    ${equipped ? '<span class="affinity-tag equipped-tag">Equipped</span>' : ''}
-                    ${skillTags(sk, equipped ? null : ch.element)}
-                  </div>
-                  <p>${sk.desc}</p>
-                </button>
-              `;
-            }).join('') || '<p class="empty-note">Level up or buy Skill Tomes in Town to unlock more skills for your Flex slots.</p>'}
+          ${unlocked.map(o => renderOption(o, false)).join('')}
+          ${locked.map(o => renderOption(o, true)).join('')}
         </div>
       </div>
     `;
@@ -2025,31 +2077,20 @@ export class ModalManager {
       this.render();
     });
 
-    // Slots 0-1 are fixed Core skills; only Flex slots 2-3 can be customized
+    // Strong Hybrid 3-skill contract: [0: Bespoke Basic, 1: Exclusive Signature, 2: 1 Curated Flex]
     const setSkills = (next) => {
       sfx.tap();
-      const normalized = normalizeEquippedSkills(ch.id, next);
-      if (!hasZeroFocusSkill(normalized)) {
-        this.toast('Keep at least one +1 FOC skill with no cooldown', '#f59e0b');
-        return;
-      }
-      inst.equippedSkills = normalized;
+      const resolved = resolveHybridEquippedSkills(ch.id, next, ch.startingSkills);
+      inst.equippedSkills = resolved;
       saveState(state);
       this.pickingSkillSlot = null;
       this._pickerNewSkills = null;
       this.render();
     };
 
-    this.on('[data-unequip-idx]', (el) => {
-      const idx = Number(el.dataset.unequipIdx);
-      if (idx < FIXED_SKILL_SLOTS) return;
-      const cur = normalizeEquippedSkills(ch.id, inst.equippedSkills);
-      setSkills(cur.filter((id, i) => id && i !== idx));
-    });
-
     this.on('[data-slot-idx]', (el) => {
       const idx = Number(el.dataset.slotIdx);
-      if (idx < FIXED_SKILL_SLOTS) return;
+      if (idx < FIXED_SKILL_SLOTS || idx >= HYBRID_SKILL_SLOTS) return;
       sfx.tap();
       this._pickerNewSkills = hasUnseenSkills(inst) ? new Set(inst.unseenSkills) : null;
       if (this._clearUnseenForChar(state, ch.id)) this.onStateChanged();
@@ -2067,21 +2108,11 @@ export class ModalManager {
     this.on('[data-pick-skill]', (el) => {
       const skId = el.dataset.pickSkill;
       const idx = this.pickingSkillSlot;
-      if (idx === null || idx < FIXED_SKILL_SLOTS) return;
-      const fixedSet = new Set(getFixedSkillsForChar(ch.id));
-      if (fixedSet.has(skId)) return;
-      const next = normalizeEquippedSkills(ch.id, inst.equippedSkills);
-      const existingIdx = next.indexOf(skId);
-      if (existingIdx >= FIXED_SKILL_SLOTS && existingIdx !== idx) {
-        // Already equipped in the other Flex slot: swap them
-        const prev = next[idx];
-        next[idx] = skId;
-        if (prev) next[existingIdx] = prev;
-        else next.splice(existingIdx, 1);
-      } else {
-        next[idx] = skId;
-      }
-      setSkills(next.filter(Boolean));
+      if (idx === null || idx < FIXED_SKILL_SLOTS || idx >= HYBRID_SKILL_SLOTS) return;
+      if (!isLegalFlexSkill(ch.id, skId)) return;
+      const next = resolveHybridEquippedSkills(ch.id, inst.equippedSkills, ch.startingSkills);
+      next[2] = skId;
+      setSkills(next);
     });
   }
 
@@ -2369,22 +2400,31 @@ export class ModalManager {
   townTomes(state) {
     const stockedElements = new Set(TOME_SHOP_IDS.map(sid => SKILLS[sid]?.element).filter(Boolean));
     const tomeElement = stockedElements.has(this.filters.tomeElement) ? this.filters.tomeElement : 'all';
+    const tomeDiscipline = DISCIPLINES[this.filters.tomeDiscipline] ? this.filters.tomeDiscipline : 'all';
     const elements = [ALL, ...Object.values(ELEMENTS).filter(e => stockedElements.has(e.id)).map(e => ({ id: e.id, label: e.name }))];
-    const tomes = TOME_SHOP_IDS.filter(sid => SKILLS[sid] && TOME_PRICES[sid] && (tomeElement === 'all' || SKILLS[sid].element === tomeElement));
+    const disciplines = [ALL, ...Object.values(DISCIPLINES).map(d => ({ id: d.id, label: d.name }))];
+    const tomes = TOME_SHOP_IDS.filter(sid => {
+      if (!SKILLS[sid] || !TOME_PRICES[sid]) return false;
+      if (tomeElement !== 'all' && SKILLS[sid].element !== tomeElement) return false;
+      if (tomeDiscipline !== 'all' && getTomeDiscipline(sid)?.id !== tomeDiscipline) return false;
+      return true;
+    });
     return `
       <div class="filter-row">
+        ${pills('tomeDiscipline', disciplines, tomeDiscipline, 'Filter by discipline')}
         ${pills('tomeElement', elements, tomeElement, 'Filter by element')}
-        <span class="section-note">Tactical counters &amp; utility for any hero's Flex skill slots</span>
+        <span class="section-note">Each Tome belongs to 1 of 4 Disciplines — equippable in the Flex slot of matching heroes</span>
       </div>
       <div class="shop-grid">
         ${tomes.map(sid => {
           const sk = SKILLS[sid];
+          const disc = getTomeDiscipline(sid);
           return `
             <div class="shop-card">
               <div class="skill-line">${elDot(sk.element)}<strong>${sk.name}</strong>${skillTags(sk)}</div>
               <p>${sk.desc}</p>
               <div class="shop-foot">
-                <span>${ELEMENTS[sk.element]?.name || ''}</span>
+                <span>${disc ? `<span class="discipline-pill" style="--disc-col:${disc.color}" title="${esc(disc.identity)}">${esc(disc.name)}</span>` : (ELEMENTS[sk.element]?.name || '')}</span>
                 ${state.ownedTomes.includes(sid)
                   ? '<span class="done-text">Owned</span>'
                   : buyButton(state, `data-buy-tome="${sid}"`, `Buy ${sk.name}`, getShopCost(state, TOME_PRICES[sid]))}
@@ -2979,14 +3019,18 @@ export class ModalManager {
     const counterActions = [];
     for (const sk of [...mentioned, ...backups]) {
       if (counterActions.length >= MAX_COUNTER_SKILLS) break;
-      const equippedBy = activeIds.find(id => (state.roster[id]?.equippedSkills || []).includes(sk.id));
+      const equippedBy = activeIds.find(id => resolveHybridEquippedSkills(id, state.roster[id]?.equippedSkills, CHAR_BY_ID[id]?.startingSkills).includes(sk.id));
       if (equippedBy) {
         counterActions.push(`<span class="counter-pill is-equipped">✓ ${esc(sk.name)} equipped</span>`);
       } else {
-        const ownedOrLearned = (state.ownedTomes || []).includes(sk.id)
-          || activeIds.some(id => (state.roster[id]?.learnedSkills || []).includes(sk.id))
-          || activeIds.some(id => getAvailableSkillsForChar(state, id).some(s => s.id === sk.id));
-        if (ownedOrLearned) {
+        const canEquip = activeIds.some(id => {
+          if (!isLegalFlexSkill(id, sk.id)) return false;
+          const isAspect = (HERO_CURATED_CONFIG[id]?.aspects || []).includes(sk.id);
+          return isAspect
+            || (state.ownedTomes || []).includes(sk.id)
+            || (state.roster[id]?.learnedSkills || []).includes(sk.id);
+        });
+        if (canEquip) {
           counterActions.push(`<button class="btn-ghost btn-sm counter-equip-btn" data-quick-equip-skill="${sk.id}">Equip ${esc(sk.name)}</button>`);
         }
       }
@@ -3035,28 +3079,28 @@ export class ModalManager {
     const sk = SKILLS[skillId];
     if (!sk) return;
     const activeIds = getActivePartyIds(state);
-    if (activeIds.some(id => (state.roster[id]?.equippedSkills || []).includes(skillId))) return;
+    if (activeIds.some(id => resolveHybridEquippedSkills(id, state.roster[id]?.equippedSkills, CHAR_BY_ID[id]?.startingSkills).includes(skillId))) return;
 
     const eligible = activeIds.filter(id => {
       const inst = state.roster[id];
-      if (!inst) return false;
+      if (!inst || !isLegalFlexSkill(id, skillId)) return false;
+      if ((HERO_CURATED_CONFIG[id]?.aspects || []).includes(skillId)) return true;
       if ((state.ownedTomes || []).includes(skillId)) return true;
-      if ((inst.learnedSkills || []).includes(skillId)) return true;
-      return getAvailableSkillsForChar(state, id).some(s => s.id === skillId);
+      return (inst.learnedSkills || []).includes(skillId);
     });
     if (!eligible.length) {
-      this.toast(`No active hero can equip ${sk.name}`, '#f59e0b');
+      this.toast(`No active hero's Discipline can equip ${sk.name}`, '#f59e0b');
       return;
     }
 
     const isSupportSkill = sk.targetType === 'self' || sk.targetType.startsWith('ally');
     const scoreHero = (id) => {
-      const ch = CHAR_BY_ID[id];
+      const ch = getHybridHeroDef(id) || CHAR_BY_ID[id];
       const inst = state.roster[id];
       let score = 0;
       if (ch?.element === sk.element) score += 30;
-      if ((inst.learnedSkills || []).includes(skillId)) score += 25;
-      if ((inst.equippedSkills || []).filter(Boolean).length < 4) score += 15;
+      if ((HERO_CURATED_CONFIG[id]?.aspects || []).includes(skillId)) score += 25;
+      if ((inst.learnedSkills || []).includes(skillId)) score += 15;
       if (isSupportSkill && ['support', 'healer'].includes(ch?.role)) score += 10;
       if (!isSupportSkill && ch?.role === 'carry') score += 10;
       return score;
@@ -3066,40 +3110,14 @@ export class ModalManager {
     const bestId = eligible[0];
     const ch = CHAR_BY_ID[bestId];
     const inst = state.roster[bestId];
-    const cur = normalizeEquippedSkills(bestId, inst.equippedSkills || []);
-    let next = null;
-
-    if (cur.length < 4) {
-      const cand = normalizeEquippedSkills(bestId, [...cur, skillId]);
-      if (hasZeroFocusSkill(cand) || !hasZeroFocusSkill(cur)) next = cand;
-    } else {
-      // Only replace a Flex slot (index >= FIXED_SKILL_SLOTS), preferring the back slot (3 -> 2)
-      for (const preferNonBasic of [true, false]) {
-        for (let i = cur.length - 1; i >= FIXED_SKILL_SLOTS; i--) {
-          const existing = SKILLS[cur[i]];
-          const isBasic = !!(existing && existing.cost === 0 && !existing.cooldown);
-          if (preferNonBasic && isBasic) continue;
-          const cand = [...cur];
-          cand[i] = skillId;
-          const normalized = normalizeEquippedSkills(bestId, cand);
-          if (hasZeroFocusSkill(normalized)) {
-            next = normalized;
-            break;
-          }
-        }
-        if (next) break;
-      }
-    }
-
-    if (!next) {
-      this.toast(`Could not slot ${sk.name} into a Flex slot`, '#f59e0b');
-      return;
-    }
+    const cur = resolveHybridEquippedSkills(bestId, inst.equippedSkills || [], ch?.startingSkills);
+    const cand = [cur[0], cur[1], skillId];
+    const next = resolveHybridEquippedSkills(bestId, cand, ch?.startingSkills);
 
     inst.equippedSkills = next;
     saveState(state);
     sfx.pickup();
-    this.toast(`Equipped ${sk.name} on ${ch.name}`, '#4ade80');
+    this.toast(`Equipped ${sk.name} in ${ch.name}'s Flex slot`, '#4ade80');
     this._changed();
   }
 

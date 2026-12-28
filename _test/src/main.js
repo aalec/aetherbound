@@ -2,7 +2,13 @@ import { CHARACTERS, CHAR_BY_ID } from '../../src/data/characters.js';
 import { ELEMENTS } from '../../src/data/elements.js';
 import { EQUIPMENT, MATERIALS, TOME_PRICES } from '../../src/data/items.js';
 import { QUESTS } from '../../src/data/quests.js';
-import { ALL_SKILLS as SKILLS, getActiveRowAuras } from './data/synergyHybrid.js';
+import {
+  ALL_SKILLS as SKILLS,
+  HERO_CURATED_CONFIG,
+  computeHybridCharacterStats,
+  getActiveRowAuras,
+  resolveHybridEquippedSkills,
+} from './data/synergyHybrid.js';
 import { TOWER_PORTAL, getTowerFloorSquad } from './data/tower.js';
 import { getMap } from '../../src/data/world.js';
 import { AUTO_SPAR_RATES, BattleEngine } from './engine/battle.js';
@@ -1160,7 +1166,7 @@ function renderBattleHud() {
   }
 
   const showSkills = isPlayerTurn && !effectiveAuto && !hasZeroAffordable;
-  const skillCols = showSkills ? Math.max(1, actor.skills.length) : 4;
+  const skillCols = showSkills ? Math.max(1, actor.skills.length) : 3;
   const preferredTarget = hoverUid ? battle.allUnits.find(u => u.uid === hoverUid && u.hp > 0) : null;
 
   let gridHtml = '';
@@ -2042,14 +2048,16 @@ function createTowerTestState() {
     }
     const baseSkills = [...(ch.startingSkills || [])];
     const learnsetSkills = Object.values(ch.learnset || {});
+    const defaultFlex = HERO_CURATED_CONFIG[ch.id]?.defaultFlex;
+    const hybridSkills = resolveHybridEquippedSkills(ch.id, [null, null, defaultFlex], baseSkills);
     Object.assign(st.roster[ch.id], {
       unlocked: true,
       level: 100,
       tier: 5,
       xp: 0,
       hpPct: 1.0,
-      learnedSkills: [...new Set([...baseSkills, ...learnsetSkills, ...allTomes])],
-      equippedSkills: [...baseSkills],
+      learnedSkills: [...new Set([...baseSkills, ...learnsetSkills, ...allTomes, ...hybridSkills])],
+      equippedSkills: hybridSkills,
       equip,
     });
   }
@@ -2060,12 +2068,12 @@ function createTowerTestState() {
     }
   }
   st.nextEquipUid = uidSeq;
-  st.party = { front: ['bram', 'doran'], back: ['lyra', 'nyx', 'vex'] };
+  st.party = { front: ['bram', 'tessa'], back: ['lyra', 'nyx', 'vex'] };
   st.leaderId = 'lyra';
   st.player.x = TOWER_PORTAL.x;
   st.player.y = TOWER_PORTAL.y + 52;
   for (const ch of CHARACTERS) {
-    const stats = computeCharacterStats(st, ch.id);
+    const stats = computeHybridCharacterStats(st, ch.id);
     st.roster[ch.id].hp = stats.maxHp;
     st.roster[ch.id].hpPct = 1.0;
   }
