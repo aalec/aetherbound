@@ -3,8 +3,8 @@
  *
  * Uses discovered campaign bosses, guardians, elites, and Rival Hero Shadow squads
  * in multi-boss and themed combinations. Starts approachable right after Map 20
- * (Floor 1) and scales smoothly up to Floor 100, where enemy power and Singularity
- * affixes make Floor 100 an unbreakable apex ceiling.
+ * (Floor 1) and scales along a single smooth continuous stat curve (no arbitrary
+ * Tower-only rules or step-function cliffs), steepening naturally near the Floor 100 limit.
  */
 
 export const TOWER_PORTAL = {
@@ -351,66 +351,50 @@ const ROTATING_TEMPLATES = [
   },
 ];
 
+/** Interleaved rotation order so high-sustain, control, and burst encounters alternate evenly across every 5-floor band. */
+const ROTATING_ORDER = [0, 7, 3, 9, 1, 11, 5, 8, 4, 10, 6, 2];
+
+/** Normalized base squad stat budgets (preserving each unit's relative boss/wall/caster silhouette without template HP whiplash). */
+const SQUAD_BUDGETS = {
+  regular:   { hpSum: 155000, atkAvg: 128000, defAvg: 104, spdAvg: 1280 },
+  miniBoss:  { hpSum: 158000, atkAvg: 129000, defAvg: 104, spdAvg: 1280 },
+  milestone: { hpSum: 162000, atkAvg: 131000, defAvg: 104, spdAvg: 1280 },
+};
+
 /**
- * Returns active escalating Tower Affixes for a given floor (1..∞).
- * Guarantees Floors 90–100 are an unbreakable ceiling even against cheese/stall builds.
+ * Returns active Tower Affixes for a given floor.
+ * Intentionally empty: the Spire uses the exact same combat rules as the rest of the game
+ * (no arbitrary floor-gated mechanics), relying purely on smooth continuous stat scaling.
  */
-export function getTowerAffixes(floor) {
-  const f = Math.max(1, Math.floor(Number(floor) || 1));
-  const affixes = [];
-  if (f >= 25) {
-    affixes.push({
-      id: 'spire_resilience',
-      name: 'Spire Resilience',
-      desc: 'Foes resist pushback by 50% after 1 knockback per turn cycle.',
-      color: '#38bdf8',
-    });
-  }
-  if (f >= 50) {
-    affixes.push({
-      id: 'spire_ascendancy',
-      name: 'Spire Ascendancy',
-      desc: 'Foes open with +18% Turn Gauge and a 15% Max HP Spire Ward Shield.',
-      color: '#f59e0b',
-    });
-  }
-  if (f >= 75) {
-    affixes.push({
-      id: 'spire_cataclysm',
-      name: 'Spire Cataclysm',
-      desc: 'Enrage starts at Turn 34 (+18% ATK/turn) & enemy hits pierce 20% through Shields.',
-      color: '#ef4444',
-    });
-  }
-  if (f >= 90) {
-    affixes.push({
-      id: 'absolute_singularity',
-      name: 'Absolute Singularity',
-      desc: 'Foes are immune to Stun & sub-0% Stagger, start at +42% Gauge, and deal +35% true resonance.',
-      color: '#e879f9',
-    });
-  }
-  return affixes;
+export function getTowerAffixes(_floor) {
+  return [];
 }
 
 /**
- * Computes Floor 1 -> 100+ stat scaling multipliers.
+ * Computes Floor 1 -> 100+ stat scaling multipliers along a single smooth continuous curve:
+ *   scale(f) = s0 * exp(a * u + b * u^14),  where u = (f - 1) / 99
+ *
  * Calibrated empirically against maxed Tier 5 Lv.100 Rank-5-Gear squads:
- *  - Floor 1: approachable (~0.80x M20 Boss HP, ~0.78x ATK, ~1.05x SPD)
- *  - Floors 20–75: steep, continuous stratification separating Random Auto -> Synergy Auto -> S-Tier Tactical
- *  - Floor 100: ~95x HP, ~14x ATK, ~4.2x SPD + Absolute Singularity => mathematically impossible (0% win rate)
+ *  - Floor 1: approachable (~100% clear right after Map 20)
+ *  - Floors 1–84: steady, uniform log-linear climb (~1.58%/fl HP, ~1.19%/fl ATK) so every
+ *    synergy tier stratifies cleanly without abrupt cliffs or plateaus
+ *  - Floors 85–100: smooth u^14 term naturally steepens toward an apex ceiling at Floor 100
+ *    (0% clear across all squads without any arbitrary Tower-only rules)
+ *  - Floors > 100: C1-continuous tangent extension beyond u = 1 so high floors stay finite.
  */
 export function getTowerScale(floor) {
   const f = Math.max(1, Math.floor(Number(floor) || 1));
-  const x = f - 1;
-  const lateBoost = f > 72 ? Math.pow(1.068, f - 72) : 1;
-  const apexWall = f > 86 ? Math.pow(1.16, f - 86) : 1;
+  const u = (f - 1) / 99;
+  const p = 14;
+  // Exact u^14 for F1..F100, then C1-continuous linear continuation above F100 (capped for finite arithmetic)
+  const up = u <= 1 ? Math.pow(u, p) : Math.min(4.5, 1 + p * (u - 1));
+  const uLin = Math.min(u, 3.0);
 
   return {
-    hp:  0.46 * Math.pow(1.0182, x) * lateBoost * apexWall,
-    atk: 0.46 * Math.pow(1.0132, x) * (f > 72 ? Math.pow(1.042, f - 72) : 1) * (f > 86 ? Math.pow(1.09, f - 86) : 1),
-    def: 0.72 * Math.pow(1.0105, x) * (f > 78 ? Math.pow(1.038, f - 78) : 1),
-    spd: 0.86 * Math.pow(1.0070, x) * (f > 76 ? Math.pow(1.028, f - 76) : 1),
+    hp:  0.72 * Math.exp(1.56 * uLin + 3.45 * up),
+    atk: 0.68 * Math.exp(1.18 * uLin + 2.45 * up),
+    def: 0.84 * Math.exp(0.75 * uLin + 1.45 * up),
+    spd: 0.96 * Math.exp(0.48 * uLin + 1.15 * up),
   };
 }
 
@@ -430,33 +414,52 @@ export function getTowerFloorSquad(floor) {
     const mKeys = Object.keys(MILESTONE_FLOORS).map(Number).sort((a, b) => a - b);
     tpl = MILESTONE_FLOORS[mKeys[((f / 10) - 1) % mKeys.length]];
   } else {
-    // Deterministic rotation across all 12 rich multi-boss & rival templates
-    const idx = (f - 1 - Math.floor((f - 1) / 10)) % ROTATING_TEMPLATES.length;
-    tpl = ROTATING_TEMPLATES[idx];
+    // Deterministic interleaved rotation across all 12 multi-boss & rival templates
+    const rotPos = (f - 1 - Math.floor((f - 1) / 10)) % ROTATING_TEMPLATES.length;
+    tpl = ROTATING_TEMPLATES[ROTATING_ORDER[rotPos]];
   }
 
   const scale = getTowerScale(f);
-  const milestoneMult = isMilestone ? 1.12 : isMiniBoss ? 1.06 : 1.0;
+  const budget = isMilestone ? SQUAD_BUDGETS.milestone : isMiniBoss ? SQUAD_BUDGETS.miniBoss : SQUAD_BUDGETS.regular;
   const affixes = getTowerAffixes(f);
   const modId = tpl.battleModifier || TOWER_MODIFIERS[(f - 1) % TOWER_MODIFIERS.length];
 
-  const units = tpl.units.map(u => {
+  const rawUnits = tpl.units.map(u => {
     const base = TOWER_ARCHETYPES[u.kind] || TOWER_ARCHETYPES.brute;
     const m = u.mult || {};
     return {
-      name: u.name,
-      element: u.element,
-      row: u.row,
-      kind: u.kind,
-      skills: [...u.skills],
-      hp: Math.round(base.hp * scale.hp * milestoneMult * (m.hp || 1)),
-      atk: Math.round(base.atk * scale.atk * milestoneMult * (m.atk || 1)),
-      def: Math.round(base.def * scale.def * (m.def || 1)),
-      spd: Math.round(base.spd * scale.spd * (m.spd || 1)),
-      ...(base.isBoss || isMilestone && u.kind === 'guardian' ? { isBoss: true } : {}),
-      ...(base.isGuardian ? { isGuardian: true } : {}),
+      u,
+      base,
+      rawHp:  base.hp  * (m.hp  || 1),
+      rawAtk: base.atk * (m.atk || 1),
+      rawDef: base.def * (m.def || 1),
+      rawSpd: base.spd * (m.spd || 1),
     };
   });
+
+  const rawHpSum  = rawUnits.reduce((s, r) => s + r.rawHp, 0);
+  const rawAtkAvg = rawUnits.reduce((s, r) => s + r.rawAtk, 0) / Math.max(1, rawUnits.length);
+  const rawDefAvg = rawUnits.reduce((s, r) => s + r.rawDef, 0) / Math.max(1, rawUnits.length);
+  const rawSpdAvg = rawUnits.reduce((s, r) => s + r.rawSpd, 0) / Math.max(1, rawUnits.length);
+
+  const hpNorm  = budget.hpSum  / Math.max(1, rawHpSum);
+  const atkNorm = budget.atkAvg / Math.max(1, rawAtkAvg);
+  const defNorm = budget.defAvg / Math.max(1, rawDefAvg);
+  const spdNorm = budget.spdAvg / Math.max(1, rawSpdAvg);
+
+  const units = rawUnits.map(({ u, base, rawHp, rawAtk, rawDef, rawSpd }) => ({
+    name: u.name,
+    element: u.element,
+    row: u.row,
+    kind: u.kind,
+    skills: [...u.skills],
+    hp:  Math.max(100, Math.round(rawHp  * hpNorm  * scale.hp)),
+    atk: Math.max(100, Math.round(rawAtk * atkNorm * scale.atk)),
+    def: Math.max(10,  Math.round(rawDef * defNorm * scale.def)),
+    spd: Math.max(100, Math.round(rawSpd * spdNorm * scale.spd)),
+    ...(base.isBoss || (isMilestone && u.kind === 'guardian') ? { isBoss: true } : {}),
+    ...(base.isGuardian ? { isGuardian: true } : {}),
+  }));
 
   const rewardSilver = Math.round(900 + f * 180);
   const rewardGold = Math.round(25 + f * 6);
