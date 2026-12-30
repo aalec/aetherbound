@@ -7,6 +7,8 @@
  * Tower-only rules or step-function cliffs), steepening naturally near the Floor 100 limit.
  */
 
+export const TOWER_MAX_DESIGNED_FLOOR = 100;
+
 export const TOWER_PORTAL = {
   mapId: 'map_20',
   x: 1250,
@@ -483,7 +485,7 @@ export function getTowerFloorSquad(floor) {
     battleModifier: modId,
     towerAffixes: affixes,
     silver: rewardSilver,
-    gold: rewardGold,
+    gold: 0,
     firstGold: isMilestone ? rewardGold * 2 : rewardGold,
     rematchGold: Math.round(rewardGold * 0.4),
     mats,

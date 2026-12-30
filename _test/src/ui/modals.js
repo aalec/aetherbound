@@ -309,7 +309,7 @@ function skillTags(sk, heroElement = null) {
   return `
     ${sk.element === heroElement ? '<span class="affinity-tag" title="Matches this hero\'s element">+15%</span>' : ''}
     ${sk.cooldown > 0 ? `<span class="cost-tag cd-tag">CD ${sk.cooldown}t</span>` : ''}
-    <span class="cost-tag ${sk.cost === 0 ? 'free' : ''}">${sk.cost === 0 ? '+1 FOC' : `${sk.cost} FOC`}</span>
+    <span class="cost-tag ${sk.cost === 0 ? 'free' : ''}">${sk.cost === 0 ? `+${sk.focusGain || 1} FOC` : `${sk.cost} FOC`}</span>
   `;
 }
 
@@ -3495,7 +3495,9 @@ export class ModalManager {
   renderTowerModal() {
     const state = this.getState();
     const highest = Math.max(0, Number(state.tower?.highestFloor) || 0);
-    const floor = Math.max(1, Math.floor(Number(this.towerFloor) || 1));
+    const isSandbox = Boolean(state.tower?.sandbox);
+    const maxSelectable = isSandbox ? 999 : Math.max(1, highest + 1);
+    const floor = Math.max(1, Math.min(maxSelectable, Math.floor(Number(this.towerFloor) || 1)));
     this.towerFloor = floor;
     const sq = getTowerFloorSquad(floor);
     const mod = battleModifierInfo(sq.battleModifier);
@@ -3518,7 +3520,7 @@ export class ModalManager {
     };
 
     const setFloor = (nextF) => {
-      this.towerFloor = Math.max(1, Math.min(999, Math.floor(Number(nextF) || 1)));
+      this.towerFloor = Math.max(1, Math.min(maxSelectable, Math.floor(Number(nextF) || 1)));
       this.render();
     };
 
@@ -3537,12 +3539,12 @@ export class ModalManager {
             <button class="btn-ghost btn-sm" id="btnTowerM1">-1</button>
             <label class="tower-floor-input-wrap">
               <span class="xs muted">Floor</span>
-              <input id="towerFloorInput" type="number" min="1" max="999" value="${floor}" />
+              <input id="towerFloorInput" type="number" min="1" max="${maxSelectable}" value="${floor}" />
             </label>
             <button class="btn-ghost btn-sm" id="btnTowerP1">+1</button>
             <button class="btn-ghost btn-sm" id="btnTowerP10">+10</button>
             <button class="btn-ghost btn-sm" id="btnTowerNext">Next (F${Math.min(TOWER_MAX_DESIGNED_FLOOR, highest + 1)})</button>
-            <button class="btn-ghost btn-sm" id="btnTower100">F100</button>
+            ${(isSandbox || highest >= 99) ? '<button class="btn-ghost btn-sm" id="btnTower100">F100</button>' : ''}
           </div>
 
           ${affixes.length ? `
@@ -3603,7 +3605,7 @@ export class ModalManager {
     this.on('#btnTowerP1', () => { sfx.tap(); setFloor(floor + 1); });
     this.on('#btnTowerP10', () => { sfx.tap(); setFloor(floor + 10); });
     this.on('#btnTowerNext', () => { sfx.tap(); setFloor(Math.min(TOWER_MAX_DESIGNED_FLOOR, highest + 1)); });
-    this.on('#btnTower100', () => { sfx.tap(); setFloor(100); });
+    if (isSandbox || highest >= 99) this.on('#btnTower100', () => { sfx.tap(); setFloor(100); });
     const input = this.root.querySelector('#towerFloorInput');
     if (input) {
       input.onchange = () => setFloor(input.value);

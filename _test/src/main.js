@@ -53,7 +53,27 @@ const worldControls = document.getElementById('worldControls');
 const modalRoot = document.getElementById('modalRoot');
 const toastEl = document.getElementById('toastBox');
 
-let state = loadState();
+const TOWER_SAVE_KEY = 'aetherbound_test_tower_v1';
+function hydrateTowerProgress(st) {
+  let highest = Math.max(0, Number(st?.tower?.highestFloor) || 0);
+  try {
+    const raw = localStorage.getItem(TOWER_SAVE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      highest = Math.max(highest, Number(parsed?.highestFloor) || 0);
+    }
+  } catch {
+    // Ignore storage errors
+  }
+  for (const key of Object.keys(st?.firstClearedEnemies || {})) {
+    const m = /^tower_f(\d+)$/.exec(key);
+    if (m) highest = Math.max(highest, Number(m[1]) || 0);
+  }
+  st.tower = { ...(st.tower || {}), highestFloor: highest };
+  return st;
+}
+
+let state = hydrateTowerProgress(loadState());
 let mode = 'world'; // 'world' | 'battle'
 let battle = null;
 let summaryTimeoutId = null;
@@ -575,19 +595,30 @@ function leaveBattleState() {
   renderWorldControls();
 }
 
+function isSpireUnlocked(st = state) {
+  return Boolean(st?.tower?.sandbox || st?.unlockedSystems?.endgamePin || st?.firstClearedEnemies?.m20_boss_1 || (st?.tower?.highestFloor || 0) > 0);
+}
+
 function openTowerModal(floor = null) {
   clearMovementState();
+  if (!isSpireUnlocked(state)) {
+    showToast('Defeat the Map 20 Boss to unseal The Aether Spire.', '#f59e0b');
+    return;
+  }
   modals.openTower((selectedFloor, { autoClimb = false } = {}) => {
     startTowerFloor(selectedFloor, { autoClimb });
   }, floor);
 }
 
 function startTowerFloor(floor, { autoClimb = false } = {}) {
-  const f = Math.max(1, Math.floor(Number(floor) || 1));
+  const highest = Math.max(0, Number(state.tower?.highestFloor) || 0);
+  const maxAllowed = state.tower?.sandbox ? 999 : Math.max(1, highest + 1);
+  const f = Math.max(1, Math.min(maxAllowed, Math.floor(Number(floor) || 1)));
   const sq = getTowerFloorSquad(f);
+  const alreadyCleared = Boolean(state.firstClearedEnemies?.[sq.id]);
   towerClimbActive = Boolean(autoClimb);
   if (autoClimb) autoBattle = true;
-  startBattle(sq, { practice: false, autoSpar: false, keepTowerClimb: autoClimb });
+  startBattle(sq, { practice: alreadyCleared, autoSpar: false, keepTowerClimb: autoClimb });
 }
 
 function stopTowerClimb() {
@@ -940,7 +971,7 @@ function renderTopBar() {
     </div>
     <div class="top-right">
       ${mode === 'world' ? `
-        ${state.currentMapId === 'map_20' ? '<button class="nav-btn is-spire" id="btnSpire" title="The Aether Spire (Infinite Tower)">Spire</button>' : ''}
+        ${state.currentMapId === 'map_20' && isSpireUnlocked(state) ? '<button class="nav-btn is-spire" id="btnSpire" title="The Aether Spire (Infinite Tower)">Spire</button>' : ''}
         <button class="nav-btn" id="btnSquad" title="Squad &amp; Builds (P)">Squad</button>
         <button class="nav-btn ${readyQ > 0 ? 'is-active' : ''}" id="btnTown" title="Town, Quests &amp; Bounties (T)">Town${readyQ > 0 ? ` (${readyQ})` : ''}</button>
         <button class="nav-btn ${atlasAlerts > 0 ? 'is-active' : ''}" id="btnAtlas" title="World Map (M)">Map${atlasAlerts > 0 ? ` (${atlasAlerts})` : ''}</button>
@@ -1181,7 +1212,7 @@ function renderBattleHud() {
       const isAffinity = sk.element === actor.element;
       const isUlt = (sk.cost || 0) >= 5;
       const costClass = cd > 0 ? 'cost-tag cd-tag' : (sk.cost === 0 ? 'cost-tag free' : (isUlt ? 'cost-tag ult-tag' : 'cost-tag'));
-      const costLabel = cd > 0 ? `CD ${cd}t` : (sk.cost === 0 ? '+1 FOC' : `${sk.cost} FOC`);
+      const costLabel = cd > 0 ? `CD ${cd}t` : (sk.cost === 0 ? `+${sk.focusGain || 1} FOC` : `${sk.cost} FOC`);
       const costStyle = (cd > 0 || isUlt) ? '' : ` style="border-color:${el.color}66;color:${el.color}"`;
       const est = typeof battle.estimateSkillPreview === 'function'
         ? battle.estimateSkillPreview(actor, sid, preferredTarget)
@@ -2016,6 +2047,7 @@ function createTowerTestState() {
   st.townUpgradeLevels = { smithy: 5, apothecary: 5, wayfinder: 5, academy: 5, exchange: 5, sanctum: 5 };
   st.defeatedEnemies = { m20_boss_1: true };
   st.firstClearedEnemies = { m20_boss_1: true };
+  st.tower = { highestFloor: 0, sandbox: true };
   st.silver = 500000;
   st.gold = 50000;
   const allTomes = Object.keys(TOME_PRICES);

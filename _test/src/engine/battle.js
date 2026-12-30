@@ -1137,7 +1137,7 @@ export class BattleEngine {
       this.pushFloater(actor, `${mechLabel.toUpperCase()} +${amt}`, '#f59e0b', true);
       this.pushFx('ring', { toUnit: actor, color: '#f59e0b', label: 'SHELL', dur: 0.48 });
       this.addLog(`${actor.name} activates ${mechLabel} (+${amt} Shield)!`);
-      sfx.shield();
+      if (!this.headless) sfx.shield();
     } else if (mech === 'tide_mend' && actor.turnsTaken % 2 === 0) {
       const wounded = this.living('enemy').filter(f => f.hp < f.maxHp);
       const lowestOnly = this.squadDef.mendTarget === 'lowest';
@@ -3996,8 +3996,8 @@ export class BattleEngine {
       const rawAction = a.xpLog.dmgDealt + a.xpLog.dmgTanked + a.xpLog.healed + a.xpLog.tactics;
       const scaleFactor = baseBattleXpBudget / Math.max(95, this.totalEnemyPower * 0.34);
       let earned = Math.min(maxSingleUnitXp, Math.round(rawAction * scaleFactor * resultMult));
-      if (a.turnsTaken > 0 && rawAction > 0) {
-        const floorXp = Math.round(Math.min(baseBattleXpBudget * 0.93, avgRawAction * scaleFactor * 0.93) * resultMult);
+      if (won || (a.turnsTaken > 0 && rawAction > 0)) {
+        const floorXp = Math.round(Math.min(baseBattleXpBudget * 0.93, Math.max(avgRawAction * scaleFactor, baseBattleXpBudget * 0.78) * 0.93) * resultMult);
         earned = Math.max(earned, floorXp, firstClearXp);
       }
       if (this.practice) {
@@ -4045,6 +4045,13 @@ export class BattleEngine {
       if (sq.isTower && sq.towerFloor) {
         if (!this.state.tower) this.state.tower = { highestFloor: 0 };
         this.state.tower.highestFloor = Math.max(this.state.tower.highestFloor || 0, sq.towerFloor);
+        if (!this.headless && !this.state.tower.sandbox) {
+          try {
+            localStorage.setItem('aetherbound_test_tower_v1', JSON.stringify({ highestFloor: this.state.tower.highestFloor }));
+          } catch {
+            // Ignore storage errors
+          }
+        }
       }
 
       if (this.practice) {

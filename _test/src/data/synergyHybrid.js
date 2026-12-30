@@ -82,7 +82,7 @@ export const HERO_CURATED_CONFIG = {
   zephyra: { discipline: 'conduit',     aspects: ['updraft_gust', 'zephyr_veil'],     defaultFlex: 'tailwind_pulse' },
 
   // Guardians (5)
-  bram:    { discipline: 'guardian',    aspects: ['earthen_aegis', 'crag_breaker'],   defaultFlex: 'null_barrier' },
+  bram:    { discipline: 'guardian',    aspects: ['earthen_aegis', 'crag_breaker'],   defaultFlex: 'crag_breaker' },
   doran:   { discipline: 'guardian',    aspects: ['thorn_bastion', 'crag_breaker'],   defaultFlex: 'thorn_bastion' },
   mira:    { discipline: 'guardian',    aspects: ['earthen_aegis', 'glacier_wall'],   defaultFlex: 'null_barrier' },
   nori:    { discipline: 'guardian',    aspects: ['soothing_rain', 'spring_mend'],    defaultFlex: 'soothing_rain' },
@@ -774,7 +774,7 @@ export const HYBRID_SKILLS = {
   sig_event_horizon: {
     id: 'sig_event_horizon',
     ownerId: 'nyx',
-    name: 'Eclipse Siphon',
+    name: 'Event Horizon',
     element: 'prism',
     cost: 3,
     cooldown: 2,
