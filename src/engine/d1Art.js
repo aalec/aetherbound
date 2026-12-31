@@ -1,6 +1,6 @@
 // D1 Crisp Botanical — Illustrated Hero Figures, Painted Portraits & Gouache Foes
-// Extracted cleanly from the approved D1 prototype for the _test sandbox.
-import { ELEMENTS } from "../../../src/data/elements.js";
+// Crisp Botanical illustrated art helpers & palette system.
+import { ELEMENTS } from "../data/elements.js";
 
 const watercolorModule = (() => {
 const ART_RES = 2;

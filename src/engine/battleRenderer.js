@@ -1,14 +1,43 @@
 import { ELEMENTS, getElementMultiplier, resolveReaction } from '../data/elements.js';
 import { SKILLS } from '../data/skills.js';
 import { GOLD, GOLD_LT, INK, SERIF, TAU, fill, glow, light, mix, rgba, starD } from './artkit.js';
-import { ARENA, drawArena, drawArenaMotes, drawPad } from './battleArena.js';
+import { ARENA, drawArena, drawArenaMotes } from './battleArena.js';
 import { drawBattleFx, floaterMetrics } from './battleFx.js';
+import { hasD1Foe, hasD1Hero } from './d1Art.js';
 import { drawCharacterBody, renderCharacterAvatarCanvas } from './sprites.js';
 
 export { drawCharacterBody };
 
-const PLATE = 'rgba(15, 23, 42, 0.90)';
+const PLATE = 'rgba(13, 21, 28, 0.92)';
 const UI_FONT = '-apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif';
+
+// D1 Crisp Botanical stage grading — balanced per-arena so bright stages stay high-contrast and dark stages preserve sky landmarks & silhouettes
+const D1_GRADE = {
+  meadow:      { sky: '#08201e', floor: '#d9f2a0', edge: '#04100d', skyA: 0.62, satA: 0.40, fTop: '#646e82', fMid: '#a0a8b8', fBot: '#70788e', glowA: 0.24, edgeA: 0.60 },
+  quarry:      { sky: '#1a1420', floor: '#ffdca0', edge: '#0e0a0c', skyA: 0.56, satA: 0.36, fTop: '#626a7e', fMid: '#98a0b0', fBot: '#6c7488', glowA: 0.22, edgeA: 0.58 },
+  shoals:      { sky: '#06263d', floor: '#ffe8b0', edge: '#03141f', skyA: 0.54, satA: 0.34, fTop: '#566276', fMid: '#8892a4', fBot: '#646e82', glowA: 0.14, edgeA: 0.56 },
+  river:       { sky: '#061d36', floor: '#c8f4ff', edge: '#03101e', skyA: 0.58, satA: 0.36, fTop: '#646e82', fMid: '#a0a8b8', fBot: '#70788e', glowA: 0.24, edgeA: 0.58 },
+  cavern:      { sky: '#0a0a1c', floor: '#ffd28c', edge: '#05050f', skyA: 0.26, satA: 0.20, fTop: '#828ca0', fMid: '#bcc4d4', fBot: '#8c96aa', glowA: 0.26, edgeA: 0.48 },
+  ember:       { sky: '#1c0610', floor: '#ffa466', edge: '#0f0307', skyA: 0.26, satA: 0.18, fTop: '#969eb0', fMid: '#ced6e4', fBot: '#9ea6b8', glowA: 0.28, edgeA: 0.44 },
+  caldera:     { sky: '#1e0508', floor: '#ff9658', edge: '#110204', skyA: 0.22, satA: 0.16, fTop: '#969eb0', fMid: '#ced6e4', fBot: '#9ea6b8', glowA: 0.28, edgeA: 0.44 },
+  steppe:      { sky: '#201018', floor: '#ffc890', edge: '#0f070a', skyA: 0.50, satA: 0.32, fTop: '#6a7286', fMid: '#a2aab8', fBot: '#747c90', glowA: 0.22, edgeA: 0.56 },
+  gale:        { sky: '#072226', floor: '#b8f5e0', edge: '#041316', skyA: 0.56, satA: 0.36, fTop: '#646e82', fMid: '#9ea8b8', fBot: '#6e788e', glowA: 0.22, edgeA: 0.58 },
+  crags:       { sky: '#0c1624', floor: '#d4e6f8', edge: '#060c14', skyA: 0.54, satA: 0.34, fTop: '#586276', fMid: '#8a94a6', fBot: '#667084', glowA: 0.14, edgeA: 0.56 },
+  prism:       { sky: '#150b2b', floor: '#e2b8ff', edge: '#0a0518', skyA: 0.28, satA: 0.18, fTop: '#7e869c', fMid: '#b6bed0', fBot: '#8890a6', glowA: 0.24, edgeA: 0.48 },
+  sanctum:     { sky: '#14172a', floor: '#ffe6a8', edge: '#090b16', skyA: 0.20, satA: 0.16, fTop: '#9aa2b6', fMid: '#d2dae8', fBot: '#a2aab8', glowA: 0.28, edgeA: 0.42 },
+  trench:      { sky: '#031224', floor: '#8ce6ff', edge: '#020812', skyA: 0.28, satA: 0.20, fTop: '#8894aa', fMid: '#c4d0e0', fBot: '#94a0b4', glowA: 0.26, edgeA: 0.46 },
+  ruins:       { sky: '#121826', floor: '#d8e4f0', edge: '#070a12', skyA: 0.30, satA: 0.20, fTop: '#80889e', fMid: '#b8c0d2', fBot: '#8a92a8', glowA: 0.24, edgeA: 0.48 },
+  convergence: { sky: '#100826', floor: '#d8b4fe', edge: '#060312', skyA: 0.16, satA: 0.12, fTop: '#b4bad0', fMid: '#e4e8f4', fBot: '#bcc2d6', glowA: 0.30, edgeA: 0.38 },
+};
+
+// Subtle rim/ground separation contrast for non-D1 enemies in dark/cool arenas
+const DARK_ARENA_RIM = {
+  trench:      { halo: '#c8f4ff', ring: '#d8f6ff', haloA: 0.34, ringA: 0.58 },
+  cavern:      { halo: '#fde68a', ring: '#fef3c7', haloA: 0.28, ringA: 0.48 },
+  sanctum:     { halo: '#fef3c7', ring: '#fde68a', haloA: 0.26, ringA: 0.46 },
+  convergence: { halo: '#ede9fe', ring: '#f5f3ff', haloA: 0.28, ringA: 0.48 },
+  prism:       { halo: '#f5d0fe', ring: '#fae8ff', haloA: 0.28, ringA: 0.48 },
+};
 
 /** Vertical distance from a unit's origin to its feet, before unit scale. */
 const footOf = (layout) => (layout.shortLandscape ? 19 : layout.compact ? 19 : 22);
@@ -221,8 +250,6 @@ export class BattleRenderer {
       };
     }
 
-    const toScreen = (pts) => pts.map(pt => ({ x: ox + pt.x * scale, y: oy + pt.y * scale }));
-
     if (compact) {
       // Portrait stages are taller than the formation, so the rows spread down into the spare ground
       const availH = viewH - topMargin - botMargin;
@@ -257,14 +284,31 @@ export class BattleRenderer {
       };
     }
 
-    // Bigger units spread down into the lower field, which also leaves headroom for combat text
-    const backYs = layout.wide ? [134, 279, 424] : [118, 258, 398];
-    const frontYs = layout.wide ? [204, 356] : [188, 334];
+    // Desktop: expand 3-row vertical rhythm across the full lower arena (~200–220px separation)
+    // so under-foot HP plates & docked chips NEVER overlap the head, crown, or staff of the unit below,
+    // while keeping bottom-row plates cleanly inside the canvas (>= 10px from canvas bottom).
+    const s = layout.spriteBaseScale;
+    const plateH = 25;
+    const plateBottomOffset = footOf(layout) * s + 4 + plateH;
+    const timelineBottom = 54;
+    const minRow0Y = timelineBottom + Math.round(70 * s);
+    const desiredBottomPad = viewH >= 600 ? 24 : 16;
+    const maxRow2Y = viewH - plateBottomOffset - desiredBottomPad;
+    const availSpan = Math.max(180, maxRow2Y - minRow0Y);
+    const targetMaxStep = layout.wide ? 218 : 200;
+    const step = Math.min(targetMaxStep, availSpan / 2);
+    const spare = Math.max(0, availSpan - step * 2);
+    const row2Y = maxRow2Y - spare * 0.25;
+    const row1Y = row2Y - step;
+    const row0Y = row1Y - step;
+    const backYs = [row0Y, row1Y, row2Y];
+    const frontYs = [row0Y + step * 0.5, row1Y + step * 0.5];
     const backXs = [142, 174, 142];
-    const allyBack = toScreen(backYs.map((y, i) => ({ x: backXs[i], y })));
-    const allyFront = toScreen(frontYs.map(y => ({ x: 374, y })));
-    const enemyFront = toScreen(frontYs.map(y => ({ x: logicalW - 374, y })));
-    const enemyBack = toScreen(backYs.map((y, i) => ({ x: logicalW - backXs[i], y })));
+    const toX = (lx) => ox + lx * scale;
+    const allyBack = backYs.map((y, i) => ({ x: toX(backXs[i]), y }));
+    const allyFront = frontYs.map(y => ({ x: toX(374), y }));
+    const enemyFront = frontYs.map(y => ({ x: toX(logicalW - 374), y }));
+    const enemyBack = backYs.map((y, i) => ({ x: toX(logicalW - backXs[i]), y }));
     return {
       allyBack,
       allyFront,
@@ -281,8 +325,8 @@ export class BattleRenderer {
         enemyFront: enemyFront[0].x,
         enemyBack: enemyBack[0].x,
       },
-      laneTopY: oy + 58 * scale,
-      laneBotY: oy + (layout.logicalH - 12) * scale,
+      laneTopY: Math.max(topMargin + 2, row0Y - 62 * s),
+      laneBotY: Math.min(viewH - 10, row2Y + plateBottomOffset + 6),
     };
   }
 
@@ -367,8 +411,9 @@ export class BattleRenderer {
     const backFeet = slots.allyBack[0].y + footOf(this.layout) * spriteBaseScale;
     const horizonY = Math.max(viewH * 0.2, Math.min(viewH * 0.46, backFeet - 17 * spriteBaseScale));
     drawArena(ctx, biome, viewW, viewH, horizonY, spriteBaseScale, time);
+    this._drawStageGrade(ctx, biome, viewW, viewH, horizonY);
 
-    // 2. Tactical lane dividers & row labels
+    // 2. Subtle tactical arena divider lines (no cluttered FRONT/BACK text)
     this._drawArenaLanes(ctx, slots, this.layout);
 
     // 3. Compute unit screen positions & valid/preview targeting sets
@@ -403,7 +448,18 @@ export class BattleRenderer {
     }
 
     // 4. Grounded Tactical Formation Rune Pads ONLY for occupied slots
-    this._drawFormationPads(ctx, battle, pos, this.layout, time);
+    this._drawFormationPads(ctx, battle, pos, this.layout, time, biome);
+
+    // 4b. Compute deterministic enemy intents & shield-aware incoming HP map
+    const incomingMap = typeof battle.getIncomingDamageMap === 'function' ? battle.getIncomingDamageMap() : {};
+
+    // Subtle crimson threat arc when hovering an enemy (shows who it plans to strike)
+    const hoveredEnemy = (this.hoveredUid || this.previewUid)
+      ? battle.enemies.find(e => e.hp > 0 && (e.uid === this.hoveredUid || e.uid === this.previewUid))
+      : null;
+    if (hoveredEnemy && typeof battle.getEnemyIntent === 'function') {
+      this._drawEnemyThreatArc(ctx, battle, hoveredEnemy, pos, this.layout, time);
+    }
 
     // 5. Row Highlight / Pierce Beam / Targeting Arcs
     if (isPicking && previewSet.size > 0 && sk) {
@@ -440,18 +496,46 @@ export class BattleRenderer {
       const isValid = validSet.has(u.uid);
       const isPreview = previewSet.has(u.uid);
 
-      this._drawUnit(ctx, u, p, unitScale, {
+      const drawOpts = {
         isActive,
         isValid,
         isPreview,
         isPicking,
         sk,
         battle,
+        biome,
+        incoming: u.side === 'ally' ? incomingMap[u.uid] : null,
+        intent: u.side === 'enemy' && typeof battle.getEnemyIntent === 'function' ? battle.getEnemyIntent(u) : null,
         compact,
         shortLandscape,
         viewW,
         time,
-      });
+      };
+      this._drawUnitBody(ctx, u, p, unitScale, drawOpts);
+      (this._pendingPlates ||= []).push([u, p, unitScale, drawOpts]);
+    }
+
+    // 7b. Draw all unit HP plates & status chips first with a uniform HP format across the screen,
+    // then place enemy intent pills & callouts cleanly clear of every unit plate and neighboring pill.
+    if (this._pendingPlates?.length) {
+      const hpMode = this._resolveHpFormat(ctx, this._pendingPlates);
+      const plateRects = this._pendingPlates.map(([u, p, unitScale]) => ({
+        uid: u.uid,
+        ...this._plateRect(u, p, unitScale),
+      }));
+      for (let i = 0; i < this._pendingPlates.length; i++) {
+        const [u, p, unitScale, drawOpts] = this._pendingPlates[i];
+        drawOpts.hpMode = hpMode;
+        drawOpts.plateRect = plateRects[i];
+        this._drawUnitPlate(ctx, u, p, unitScale, drawOpts);
+      }
+      const placedIntentRects = [];
+      for (const [u, p, unitScale, drawOpts] of this._pendingPlates) {
+        if (u.side === 'enemy') {
+          this._drawEnemyIntent(ctx, u, p, unitScale, drawOpts, plateRects, placedIntentRects);
+        }
+      }
+      this._pendingPlates.length = 0;
     }
 
     // 8. Juicy Combat VFX (Projectiles, Slashes, Rings, Reaction Bursts, Heal Sparks, Floaters)
@@ -477,27 +561,118 @@ export class BattleRenderer {
     return (u.isBoss ? (shortLandscape ? 1.12 : 1.20) : 1.0) * spriteBaseScale;
   }
 
-  /** Top edge and height of a unit's nameplate. */
+  /** Top edge and height of a unit's nameplate — anchored cleanly beneath the fighter's boots like D1. */
   _plateSpan(u, p, s) {
-    const { compact, shortLandscape } = this.layout;
+    const { compact, shortLandscape, viewH } = this.layout;
     const tight = compact || shortLandscape;
-    const height = tight ? 23 : 26;
-    const headLift = u.isBoss ? (tight ? 46 : 56) * s : (tight ? 36 : 41) * s;
-    // Never let a tall unit's plate climb into the turn-order bar. On landscape phones that bar ends
-    // well short of the back rows, so a boss there keeps its plate clear of its head.
-    const minTop = shortLandscape ? (u.isBoss && u.row === 'back' ? 22 : 38) : compact ? 70 : 62;
-    const top = Math.max(minTop, p.y - headLift - height);
+    const height = tight ? 22 : 25;
+    const footY = p.y + footOf(this.layout) * s;
+    const bottomPad = tight ? 4 : 10;
+    const top = Math.min(viewH - height - bottomPad, footY + (tight ? 3 : 4));
     return { top, height };
   }
 
+  /** Full screen-space geometry of a unit's under-foot HP plate (shared by plate renderer and intent anti-overlap). */
+  _plateRect(u, p, s) {
+    const { compact, shortLandscape, wide, viewW } = this.layout;
+    const tight = compact || shortLandscape;
+    const bw = shortLandscape ? 74 : compact ? 84 : wide ? (viewW >= 1000 ? 144 : 136) : 104;
+    const padX = tight ? 4 : 5;
+    const plateW = bw + padX * 2;
+    const { top: plateY, height: plateH } = this._plateSpan(u, p, s);
+    const rawPlateX = p.x - plateW / 2;
+    const plateX = viewW ? Math.max(4, Math.min(viewW - plateW - 4, rawPlateX)) : rawPlateX;
+    return { x: plateX, y: plateY, w: plateW, h: plateH, bw, padX, bx: plateX + padX };
+  }
+
+  /** Decide one consistent HP format across ALL living non-shielded units on the same screen. */
+  _resolveHpFormat(ctx, pendingPlates) {
+    const { compact, shortLandscape, wide } = this.layout;
+    const tight = compact || shortLandscape;
+    if (tight || !wide) return 'cur';
+
+    const hpFont = `700 8.5px ui-monospace, SFMono-Regular, system-ui, sans-serif`;
+    const nameFont = `700 9.5px system-ui, sans-serif`;
+    const dotR = 3.2;
+    const measure = (font, txt) => {
+      ctx.font = font;
+      return ctx.measureText(txt).width;
+    };
+
+    for (const [u, p, unitScale] of pendingPlates) {
+      if (u.shield > 0) continue;
+      const rect = this._plateRect(u, p, unitScale);
+      const rowW = rect.bw - (dotR * 2 + 3.5) - 4;
+      const hpW = measure(hpFont, `${u.hp}/${u.maxHp}`);
+      const minNameW = Math.min(measure(nameFont, u.name), measure(nameFont, shortName(u.name)));
+      if (minNameW + hpW > rowW) return 'cur';
+    }
+    return 'cur_max';
+  }
+
+  /** Screen Y of the visual top of a unit's head (for anchoring enemy intent pills cleanly 5–7px above). */
+  _headTopY(u, p, s) {
+    const { compact, shortLandscape } = this.layout;
+    const tight = compact || shortLandscape;
+    const isD1Ally = u.side === 'ally' && hasD1Hero(u.charId || u.id);
+    const isD1Enemy = u.side === 'enemy' && hasD1Foe(u);
+    const lift = u.isBoss
+      ? (isD1Enemy ? (tight ? 50 : 58) : (tight ? 48 : 56)) * s
+      : isD1Ally
+        ? (tight ? 52 : 62) * s
+        : isD1Enemy
+          ? (tight ? 34 : 40) * s
+          : (tight ? 33 : 39) * s;
+    return p.y - lift;
+  }
+
+  /** D1 atmospheric stage grade: recedes the sky, spotlights the center stage, and keeps all 15 arenas high-contrast. */
+  _drawStageGrade(ctx, biome, W, H, hz) {
+    const G = D1_GRADE[biome] || D1_GRADE.meadow;
+    const pad = 24;
+    const skyA = G.skyA ?? 0.56;
+    const satA = G.satA ?? 0.34;
+    ctx.save();
+    ctx.globalCompositeOperation = 'saturation';
+    ctx.fillStyle = `rgba(70, 80, 95, ${satA})`;
+    ctx.fillRect(-pad, -pad, W + pad * 2, hz + pad);
+    ctx.globalCompositeOperation = 'source-over';
+    const sky = ctx.createLinearGradient(0, -pad, 0, hz + 8);
+    sky.addColorStop(0, rgba(G.sky, skyA));
+    sky.addColorStop(0.6, rgba(G.sky, skyA * 0.72));
+    sky.addColorStop(1, rgba(G.sky, skyA * 0.42));
+    ctx.fillStyle = sky;
+    ctx.fillRect(-pad, -pad, W + pad * 2, hz + pad);
+    ctx.globalCompositeOperation = 'multiply';
+    const floor = ctx.createLinearGradient(0, hz, 0, H + pad);
+    floor.addColorStop(0, G.fTop || '#646e82');
+    floor.addColorStop(0.32, G.fMid || '#a0a8b8');
+    floor.addColorStop(1, G.fBot || '#70788e');
+    ctx.fillStyle = floor;
+    ctx.fillRect(-pad, hz, W + pad * 2, H - hz + pad);
+    ctx.restore();
+
+    ctx.save();
+    ctx.translate(W / 2, hz + (H - hz) * 0.54);
+    ctx.scale(1, 0.36);
+    glow(ctx, 0, 0, W * 0.52, G.floor, G.glowA ?? 0.24);
+    ctx.restore();
+
+    const v = ctx.createRadialGradient(W / 2, H * 0.56, H * 0.44, W / 2, H * 0.56, Math.hypot(W, H) * 0.62);
+    v.addColorStop(0, rgba(G.edge, 0));
+    v.addColorStop(1, rgba(G.edge, G.edgeA ?? 0.56));
+    ctx.fillStyle = v;
+    ctx.fillRect(-pad, -pad, W + pad * 2, H + pad * 2);
+  }
+
   /**
-   * Combat text rides on the body of the unit it belongs to, always below that unit's own nameplate,
-   * so it can never be read as a hit on the unit standing above. Text that shares a unit stacks with
-   * the oldest line on top, and slides rather than jumps when a line joins or fades.
+   * Combat text rides on the torso of the unit it belongs to and rises cleanly upward without covering
+   * the under-foot HP plate or neighboring units.
    */
   _drawFloaters(ctx, battle, pos, time) {
     const { compact, shortLandscape, spriteBaseScale: s, viewW } = this.layout;
     const tight = compact || shortLandscape;
+    const timelineBottom = shortLandscape ? 38 : compact ? 50 : 56;
     const byUnit = new Map();
     for (const f of battle.fx) {
       if (f.type !== 'floater' || !pos[f.uid]) continue;
@@ -516,15 +691,13 @@ export class BattleRenderer {
 
       const ys = lines.map(f => {
         const k = f.dur > 0 ? Math.min(1, f.t / f.dur) : 0;
-        return p.y + FLOATER_START * s - (1 - Math.pow(1 - k, 2.4)) * FLOATER_RISE * s;
+        return p.y - 10 * s - (1 - Math.pow(1 - k, 2.4)) * FLOATER_RISE * s;
       });
-      // Older lines make room upward until they meet the plate, then the rest make room downward
       for (let i = last - 1; i >= 0; i--) ys[i] = Math.min(ys[i], ys[i + 1] - metrics[i + 1].step);
-      const top = plateBox.top + plateBox.height + metrics[0].ascent;
+      const top = timelineBottom + metrics[0].ascent;
       ys[0] = Math.max(ys[0], top);
       for (let i = 1; i <= last; i++) ys[i] = Math.max(ys[i], ys[i - 1] + metrics[i].step);
-      // A burst too tall for the body closes up; the sideways fan keeps its lines apart
-      const floor = Math.max(top, p.y + FLOATER_FLOOR * s);
+      const floor = Math.max(top, plateBox.top - 4);
       const squeeze = ys[last] > floor ? (floor - ys[0]) / (ys[last] - ys[0] || 1) : 1;
 
       lines.forEach((f, i) => {
@@ -537,60 +710,124 @@ export class BattleRenderer {
   }
 
   _drawArenaLanes(ctx, slots, layout) {
-    const { scale, compact, shortLandscape, viewH } = layout;
+    const { scale } = layout;
     const topY = slots.laneTopY;
     const botY = slots.laneBotY;
     const div = slots.dividers;
-    const useShortLabels = compact || shortLandscape;
 
     ctx.save();
-    // Subtle center arena line
-    ctx.strokeStyle = 'rgba(255, 246, 214, 0.3)';
-    ctx.setLineDash([2, 9]);
+    // Subtle center arena line (no redundant FRONT / BACK text)
+    ctx.strokeStyle = 'rgba(226, 232, 240, 0.22)';
+    ctx.setLineDash([2, 10]);
     ctx.lineCap = 'round';
-    ctx.lineWidth = 1.4;
+    ctx.lineWidth = 1.3;
     ctx.beginPath();
     ctx.moveTo(div.center, topY);
     ctx.lineTo(div.center, botY);
     ctx.stroke();
 
-    // Ally & Enemy Front/Back row dividers
-    ctx.strokeStyle = 'rgba(255, 246, 214, 0.15)';
+    // Faint front/back rhythm guides
+    ctx.strokeStyle = 'rgba(226, 232, 240, 0.1)';
     ctx.beginPath();
-    ctx.moveTo(div.allyMid, topY + 10 * scale);
+    ctx.moveTo(div.allyMid, topY + 12 * scale);
     ctx.lineTo(div.allyMid, botY);
-    ctx.moveTo(div.enemyMid, topY + 10 * scale);
+    ctx.moveTo(div.enemyMid, topY + 12 * scale);
     ctx.lineTo(div.enemyMid, botY);
     ctx.stroke();
     ctx.setLineDash([]);
-
-    // Clean row labels tucked neatly near bottom
-    const labelY = shortLandscape ? viewH - 5 : Math.min(viewH - 7, botY + 10);
-    ctx.shadowColor = 'rgba(15, 23, 42, 0.9)';
-    ctx.shadowBlur = 3;
-    ctx.fillStyle = 'rgba(226, 232, 240, 0.68)';
-    ctx.font = useShortLabels ? `700 8.5px ${UI_FONT}` : `700 10px ${UI_FONT}`;
-    ctx.textAlign = 'center';
-    ctx.fillText(useShortLabels ? 'BACK' : 'ALLY BACK (3)', slots.labelXs.allyBack, labelY);
-    ctx.fillText(useShortLabels ? 'FRONT' : 'ALLY FRONT (2)', slots.labelXs.allyFront, labelY);
-    ctx.fillText(useShortLabels ? 'FRONT' : 'ENEMY FRONT (2)', slots.labelXs.enemyFront, labelY);
-    ctx.fillText(useShortLabels ? 'BACK' : 'ENEMY BACK (3)', slots.labelXs.enemyBack, labelY);
     ctx.restore();
   }
 
-  _drawFormationPads(ctx, battle, pos, layout, time) {
+  _drawFormationPads(ctx, battle, pos, layout, time, biome = 'meadow') {
     const { spriteBaseScale, compact, shortLandscape } = layout;
     const s = spriteBaseScale;
     const padOffsetY = footOf(layout) * s;
-    // Only occupied, living slots get a dais
+    const darkRim = DARK_ARENA_RIM[biome] || null;
+    // Clean D1 contact shadows + crisp glowing active-turn ring (no bulky stone discs)
     for (const side of ['allies', 'enemies']) {
       for (const u of battle[side]) {
         const p = pos[u.uid];
         if (u.hp <= 0 || !p) continue;
-        const k = (compact || shortLandscape ? 0.74 : 0.88) * (u.isBoss ? 1.34 : 1) * s;
-        drawPad(ctx, p.baseX, p.baseY + padOffsetY * (u.isBoss ? 1.16 : 1), k, u.side, time, battle.activeUnit?.uid === u.uid);
+        const fy = p.baseY + padOffsetY * (u.isBoss ? 1.08 : 1);
+        const rx = (u.isBoss ? 36 : compact || shortLandscape ? 22 : 27) * s;
+        const ry = rx * 0.31;
+        const isActive = battle.activeUnit?.uid === u.uid;
+        ctx.save();
+        // Brighter ground-ring separation for non-D1 enemies in dark/cool arenas (e.g. Abyssal Trench)
+        if (darkRim && u.side === 'enemy' && !hasD1Foe(u)) {
+          ctx.save();
+          ctx.translate(p.x, fy);
+          ctx.scale(1, 0.32);
+          glow(ctx, 0, 0, rx * 1.48, darkRim.ring, 0.25);
+          ctx.restore();
+          ctx.beginPath();
+          ctx.ellipse(p.x, fy, rx * 1.08, ry * 1.08, 0, 0, TAU);
+          ctx.strokeStyle = rgba(darkRim.ring, darkRim.ringA);
+          ctx.lineWidth = 1.6;
+          ctx.stroke();
+        }
+        ctx.fillStyle = 'rgba(2, 6, 14, 0.34)';
+        ctx.beginPath();
+        ctx.ellipse(p.x + 5 * s, fy + 1, rx * 1.15, ry * 1.1, 0, 0, TAU);
+        ctx.fill();
+        ctx.fillStyle = 'rgba(2, 6, 14, 0.56)';
+        ctx.beginPath();
+        ctx.ellipse(p.x, fy, rx * 0.82, ry * 0.82, 0, 0, TAU);
+        ctx.fill();
+        if (isActive) {
+          const col = u.side === 'ally' ? '#38bdf8' : '#fb7185';
+          const pulse = 1 + Math.sin(time * 5.2) * 0.05;
+          ctx.save();
+          ctx.translate(p.x, fy);
+          ctx.scale(1, 0.32);
+          glow(ctx, 0, 0, rx * 1.65, col, 0.38);
+          ctx.restore();
+          ctx.beginPath();
+          ctx.ellipse(p.x, fy, rx * 1.12 * pulse, ry * 1.12 * pulse, 0, 0, TAU);
+          ctx.lineWidth = 4;
+          ctx.strokeStyle = 'rgba(4, 8, 16, 0.65)';
+          ctx.stroke();
+          ctx.lineWidth = 2.2;
+          ctx.strokeStyle = col;
+          ctx.stroke();
+        }
+        ctx.restore();
       }
     }
+  }
+
+  _drawEnemyThreatArc(ctx, battle, enemy, pos, layout, time) {
+    const intent = battle.getEnemyIntent(enemy);
+    if (!intent || !intent.hits?.length) return;
+    const src = pos[enemy.uid];
+    if (!src) return;
+    const { spriteBaseScale: s, shortLandscape, compact } = layout;
+    const col = intent.kind === 'cataclysm' ? '#f59e0b' : '#fb7185';
+    ctx.save();
+    for (const h of intent.hits) {
+      const dst = pos[h.uid];
+      if (!dst) continue;
+      const midX = (src.x + dst.x) / 2;
+      const arcLift = Math.min(src.y, dst.y) - (shortLandscape ? 24 : compact ? 32 : 48) * s;
+      ctx.strokeStyle = rgba(col, 0.24);
+      ctx.lineWidth = 4.5 * s;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(src.x, src.y - 6 * s);
+      ctx.quadraticCurveTo(midX, arcLift, dst.x, dst.y - 6 * s);
+      ctx.stroke();
+
+      ctx.strokeStyle = rgba(col, 0.78);
+      ctx.lineWidth = 1.8 * s;
+      ctx.setLineDash([5, 5]);
+      ctx.lineDashOffset = -time * 28;
+      ctx.beginPath();
+      ctx.moveTo(src.x, src.y - 6 * s);
+      ctx.quadraticCurveTo(midX, arcLift, dst.x, dst.y - 6 * s);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+    ctx.restore();
   }
 
   _drawTargetingPreview(ctx, battle, sk, pos, slots, previewPrimary, previewSet, layout, time) {
@@ -747,13 +984,16 @@ export class BattleRenderer {
     ctx.stroke();
     ctx.rotate(rot);
     ctx.lineJoin = 'round';
+    const bOut = Math.min(9, r * 0.24);
+    const bIn = Math.min(7, r * 0.19);
+    const bHalf = Math.min(8, r * 0.21);
     for (let i = 0; i < barbs; i++) {
       ctx.rotate(TAU / barbs);
       ctx.beginPath();
-      ctx.moveTo(r + 9, -8); ctx.lineTo(r - 7, 0); ctx.lineTo(r + 9, 8);
+      ctx.moveTo(r + bOut, -bHalf); ctx.lineTo(r - bIn, 0); ctx.lineTo(r + bOut, bHalf);
       ctx.closePath();
       ctx.strokeStyle = INK;
-      ctx.lineWidth = 3.4;
+      ctx.lineWidth = Math.min(3.4, r * 0.095);
       ctx.stroke();
       ctx.fillStyle = light(col, 0.4);
       ctx.fill();
@@ -879,42 +1119,62 @@ export class BattleRenderer {
     ctx.restore();
   }
 
-  _drawUnit(ctx, u, p, s, opts) {
-    const { isActive, isValid, isPreview, isPicking, sk, battle, compact, shortLandscape, viewW, time } = opts;
+  _drawUnitBody(ctx, u, p, s, opts) {
+    const { isActive, isValid, isPreview, biome, compact, shortLandscape, time } = opts;
     const tight = compact || shortLandscape;
     const footY = p.y + (tight ? 19 : 22) * s;
-    const elColor = ELEMENTS[u.element]?.color || '#cbd5e1';
 
     // Unmistakable target rings: solid gold when previewed, breathing amber when merely valid
-    const ringR = (u.isBoss ? 44 : 36) * s;
+    const ringR = (u.isBoss ? 42 : tight ? 31 : 36) * s;
     if (isPreview) this._groundRing(ctx, p.x, footY, ringR + 2 + Math.sin(time * 9) * 2, u.side === 'enemy' ? '#ff5a4a' : '#5dff9a', 1, time * 1.5, 4);
     else if (isValid) this._groundRing(ctx, p.x, footY, ringR, '#ffc83a', 0.6 + Math.sin(time * 5.2) * 0.4, time * 0.45, 4);
 
-    // Character Sprite via sprites.js!
+    // Subtle crisp rim/halo glow behind non-D1 enemies in dark/cool arenas (e.g. Abyssal Trench)
+    const darkRim = DARK_ARENA_RIM[biome];
+    if (darkRim && u.side === 'enemy' && !hasD1Foe(u)) {
+      ctx.save();
+      ctx.translate(p.x, p.y - (u.isBoss ? 14 : 8) * s);
+      ctx.scale(1, 1.18);
+      const hr = (u.isBoss ? 48 : 35) * s;
+      const g = ctx.createRadialGradient(0, 0, hr * 0.14, 0, 0, hr);
+      g.addColorStop(0, rgba(darkRim.halo, darkRim.haloA));
+      g.addColorStop(0.56, rgba(darkRim.halo, darkRim.haloA * 0.42));
+      g.addColorStop(1, rgba(darkRim.halo, 0));
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.arc(0, 0, hr, 0, TAU);
+      ctx.fill();
+      ctx.restore();
+      glow(ctx, p.x + 2 * s, p.y - (u.isBoss ? 22 : 14) * s, (u.isBoss ? 30 : 21) * s, '#ffffff', 0.16);
+    }
+
+    // Character Sprite via src/engine/sprites.js (Crisp Botanical illustrated figures + cohesive heroic battle scale)
     drawCharacterBody(ctx, p.x, p.y, u, s, u.side === 'ally', time, {
       active: isActive,
       preview: isPreview,
       hitFlash: u.hitFlash || 0,
       charging: !!u.charging,
+      inBattle: true,
     });
 
     if (u.charging) this._drawChargeRing(ctx, p, s, u.isBoss, time);
     if (u.mirrorActive) this._drawMirrorWard(ctx, p, s, u.isBoss, time);
+  }
 
-    // === SLEEK 2-ROW UNIT PLATE (Row 1: Dot + Name left & HP/Shield right; Row 2: Full-width HP + Cyan Shield bar) ===
-    const bw = shortLandscape ? 74 : compact ? 84 : this.layout.wide ? 152 : 104;
-    const padX = tight ? 4 : 5;
-    const plateW = bw + padX * 2;
-    const { top: plateY, height: plateH } = this._plateSpan(u, p, s);
-    const rawPlateX = p.x - plateW / 2;
-    const plateX = viewW ? Math.max(4, Math.min(viewW - plateW - 4, rawPlateX)) : rawPlateX;
-    const bx = plateX + padX;
+  _drawUnitPlate(ctx, u, p, s, opts) {
+    const { isActive, isPreview, incoming, compact, shortLandscape, viewW, time, hpMode = 'cur', plateRect } = opts;
+    const tight = compact || shortLandscape;
+    const elColor = ELEMENTS[u.element]?.color || '#cbd5e1';
+
+    // === SLEEK 2-ROW UNIT PLATE BELOW FEET (Zero head/weapon overlap, matching D1!) ===
+    const rect = plateRect || this._plateRect(u, p, s);
+    const { x: plateX, y: plateY, w: plateW, h: plateH, bw, bx } = rect;
 
     ctx.save();
     const edge = isPreview ? '#ffd84a' : isActive ? 'rgba(255, 216, 74, 0.85)' : u.isBoss ? GOLD : u.side === 'ally' ? 'rgba(120, 208, 255, 0.55)' : 'rgba(255, 122, 134, 0.55)';
     plate(ctx, plateX, plateY, plateW, plateH, 5, edge, isPreview || isActive || u.isBoss ? 1.6 : 1.1);
 
-    // Row 1: Element dot (left) + Unit Name (left) + Exact HP/Shield readout (right)
+    // Row 1: Element dot (left) + Unit Name (left) + Consistent HP/Shield readout (right)
     const row1Baseline = plateY + (tight ? 9.5 : 11);
     const dotR = tight ? 2.5 : 3.2;
     const dotX = bx + dotR;
@@ -923,9 +1183,8 @@ export class BattleRenderer {
     ctx.arc(dotX, row1Baseline - 2.8, dotR, 0, Math.PI * 2);
     ctx.fill();
 
-    // Right-aligned HP & Shield readout and left-aligned name. When both do not fit, the name wins:
-    // first over the maximum (the bar shows the ratio), then as "R. Lancer", then over the Shield
-    // number (the cyan strip shows it). Only a name too long for the whole row is ever cut.
+    // Right-aligned HP & Shield readout uses one screen-wide format (`cur/max` or `cur`) so neighboring
+    // units never mix formats; long names fall back to shortName before ellipsis.
     const hpFont = `700 ${tight ? 7.5 : 8.5}px ui-monospace, SFMono-Regular, system-ui, sans-serif`;
     const nameFont = `700 ${tight ? 8 : 9.5}px system-ui, sans-serif`;
     const nameX = dotX + dotR + 3.5;
@@ -935,9 +1194,14 @@ export class BattleRenderer {
       return ctx.measureText(txt).width;
     };
     const short = shortName(u.name);
-    const options = u.shield > 0
-      ? [[u.name, `${u.hp}+${u.shield}`], [short, `${u.hp}+${u.shield}`], [u.name, `${u.hp}`], [short, `${u.hp}`]]
-      : [[u.name, `${u.hp}/${u.maxHp}`], [u.name, `${u.hp}`], [short, `${u.hp}`]];
+    let options;
+    if (u.shield > 0) {
+      options = [[u.name, `${u.hp}+${u.shield}`], [short, `${u.hp}+${u.shield}`], [u.name, `${u.hp}`], [short, `${u.hp}`]];
+    } else if (hpMode === 'cur_max') {
+      options = [[u.name, `${u.hp}/${u.maxHp}`], [short, `${u.hp}/${u.maxHp}`]];
+    } else {
+      options = [[u.name, `${u.hp}`], [short, `${u.hp}`]];
+    }
     let [dispName, hpTxt] = options.find(([n, h]) => width(nameFont, n) + width(hpFont, h) <= rowW) || options[options.length - 1];
 
     ctx.fillStyle = u.shield > 0 ? '#7dd3fc' : 'rgba(226, 232, 240, 0.88)';
@@ -999,73 +1263,86 @@ export class BattleRenderer {
       ctx.fillRect(bx + 1, barY - 1, Math.max(2, bw * shRatio - 2), 1);
     }
 
-    // Subtle tier badge on top-left corner of plate when Tier > 1
+    // Crisp tier badge offset cleanly to the top-left of the plate outside the mobile target wedge
     if (u.tier > 1) {
+      const tTxt = `T${u.tier}`;
+      ctx.font = tight ? `800 7px ${UI_FONT}` : `800 7.5px ${UI_FONT}`;
+      const tw = ctx.measureText(tTxt).width + (tight ? 6 : 7);
+      const th = tight ? 10 : 11;
+      const tx = Math.max(2, plateX - (tight ? 5 : 2));
+      const ty = plateY - th + (tight ? 1 : 2);
+      ctx.fillStyle = 'rgba(10, 16, 24, 0.96)';
+      ctx.beginPath();
+      ctx.roundRect(tx, ty, tw, th, 3);
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(253, 224, 71, 0.78)';
+      ctx.lineWidth = 0.9;
+      ctx.stroke();
       ctx.fillStyle = '#fde047';
-      ctx.font = tight ? `700 7px ${UI_FONT}` : `700 7.5px ${UI_FONT}`;
-      ctx.textAlign = 'left';
-      ctx.strokeStyle = INK;
-      ctx.lineWidth = 2.4;
-      ctx.lineJoin = 'round';
-      ctx.strokeText(`T${u.tier}`, plateX + 2, plateY - 2);
-      ctx.fillText(`T${u.tier}`, plateX + 2, plateY - 2);
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(tTxt, tx + tw / 2, ty + th / 2 + 0.4);
+      ctx.textBaseline = 'alphabetic';
     }
 
-    // === FLOATING TACTICAL CALLOUT BADGES (WEAK / RESIST / REACTION / BREAK!) ===
-    if (isPicking && (isValid || isPreview) && sk && u.side === 'enemy' && sk.power > 0) {
-      const mult = getElementMultiplier(sk.element, u.element);
-      const rx = resolveReaction(u.prime, sk.element);
-      let callout = null;
-      let col = '#facc15';
+    // === ALLY INCOMING-DAMAGE CHIP (docked tightly to bottom-right of its OWN HP plate) ===
+    const timelineBottom = shortLandscape ? 36 : compact ? 48 : 54;
+    const chipH = tight ? 13 : 16;
+    let belowPlateY = plateY + plateH + 2;
 
-      if (u.charging && canInterrupt(battle, u, sk, mult, rx)) {
-        callout = 'BREAK!';
-        col = '#38bdf8';
-      } else if (u.mirrorActive) {
-        const safe = battle._isMirrorBreaker(sk, sk.id);
-        callout = safe ? 'SHATTER!' : 'COUNTERED';
-        col = safe ? MIRROR_COL : '#f87171';
-      } else if (rx) {
-        callout = `${rx.name}!`;
-        col = rx.color;
-      } else if (mult > 1.0) {
-        callout = 'WEAK 1.5×';
-        col = '#facc15';
-      } else if (mult < 1.0) {
-        callout = 'RESIST 0.75×';
-        col = '#94a3b8';
+    if (u.side === 'ally' && incoming && incoming.totalDmg > 0) {
+      let chipTxt = `−${incoming.netHpLoss} HP`;
+      let chipCol = '#fda4af';
+      let chipBorder = '#fb7185';
+      let chipBg = 'rgba(45, 14, 24, 0.96)';
+      let bwChip = 1.25;
+      if (incoming.blocked) {
+        chipTxt = '◈ BLOCKED';
+        chipCol = '#7dd3fc';
+        chipBorder = '#38bdf8';
+        chipBg = 'rgba(8, 47, 73, 0.96)';
+      } else if (incoming.isLethal) {
+        chipTxt = `KO −${incoming.netHpLoss}`;
+        chipCol = '#fef08a';
+        chipBorder = '#facc15';
+        chipBg = `rgba(127, 29, 29, ${(0.90 + Math.sin(time * 8) * 0.08).toFixed(2)})`;
+        bwChip = 1.45;
       }
+      ctx.font = tight ? `800 7.5px ${UI_FONT}` : `800 8.5px ${UI_FONT}`;
+      const tw = ctx.measureText(chipTxt).width + (tight ? 10 : 12);
+      const fitsBelow = belowPlateY + chipH <= this.layout.viewH - 2;
+      const chipYPos = fitsBelow ? belowPlateY : Math.max(timelineBottom + 2, plateY - chipH - 2);
+      const rawLeft = plateX + plateW - tw;
+      const chipX = viewW ? Math.max(4, Math.min(viewW - 4 - tw, rawLeft)) : rawLeft;
+      const radii = fitsBelow ? [2, 2, 6, 6] : [6, 6, 2, 2];
 
-      if (callout) {
-        // Keep font, size, and Y position strictly constant on hover so badges never jump
-        ctx.font = tight ? `700 7.5px ${UI_FONT}` : `700 9px ${UI_FONT}`;
-        const tw = ctx.measureText(callout).width + 12;
-        const bh = tight ? 13 : 15;
-        const cy = plateY - bh - (shortLandscape ? 3 : 4);
-        const badgeCenterX = plateX + plateW / 2;
-
-        ctx.fillStyle = isPreview ? 'rgba(15, 23, 42, 0.96)' : 'rgba(15, 23, 42, 0.88)';
-        ctx.beginPath();
-        ctx.roundRect(badgeCenterX - tw / 2, cy, tw, bh, 999);
-        ctx.fill();
-        ctx.strokeStyle = col;
-        ctx.lineWidth = isPreview ? 1.5 : 1;
-        ctx.stroke();
-
-        ctx.fillStyle = col;
-        ctx.textAlign = 'center';
-        ctx.fillText(callout, badgeCenterX, cy + bh - (tight ? 3.5 : 4.2));
-      }
+      // Subtle dark backing stroke + docked tab corner binds the chip unmistakably to its parent plate
+      ctx.beginPath();
+      ctx.roundRect(chipX, chipYPos, tw, chipH, radii);
+      ctx.strokeStyle = 'rgba(5, 9, 16, 0.92)';
+      ctx.lineWidth = bwChip + 2.2;
+      ctx.stroke();
+      ctx.fillStyle = chipBg;
+      ctx.fill();
+      ctx.strokeStyle = chipBorder;
+      ctx.lineWidth = bwChip;
+      ctx.stroke();
+      ctx.fillStyle = chipCol;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(chipTxt, chipX + tw / 2, chipYPos + chipH / 2 + 0.5);
+      ctx.textBaseline = 'alphabetic';
+      if (fitsBelow) belowPlateY = chipYPos + chipH + 2;
     }
 
-    // === MINI STATUS CHIPS & GLOWING PRIME BADGE BELOW UNIT ===
+    // === MINI STATUS CHIPS & GLOWING PRIME BADGE BELOW PLATE ===
     // Mechanic states get their own bold row, so everyday buffs can never crowd them out
     const states = [];
     if (u.charging) states.push(['CHARGING!', '#fb7185']);
     if (u.mirrorActive) states.push(['MIRROR', MIRROR_COL]);
     if (u.siphonStacks > 0) states.push([`SIPHON ×${u.siphonStacks}`, '#c084fc']);
     if (u.frostBrokenT > 0) states.push(['THAWED', '#fbbf24', true]);
-    let chipY = footY + (shortLandscape ? 3 : 5);
+    let chipY = belowPlateY;
     if (states.length) {
       // Landscape phones have no room under the lowest slot, so lift the stack to keep it on screen
       const stackH = states.length * ((tight ? 13 : 16) + 2) + (tight ? 12 : 15);
@@ -1122,6 +1399,455 @@ export class BattleRenderer {
         ctx.fillText(chip.txt, cx + w / 2, cy + ch - (tight ? 2.8 : 3.6));
         cx += w + gap;
       });
+    }
+
+    ctx.restore();
+  }
+
+  /** Bold crisp vector icon for enemy intent pills (crossed swords or multi-target burst). */
+  _drawIntentIcon(ctx, kind, cx, cy, sz, col) {
+    const r = sz * 0.48;
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    if (kind === 'burst') {
+      // 8-point starburst + radiant center for ALL / cataclysm AoE intents
+      ctx.beginPath();
+      for (let i = 0; i < 8; i++) {
+        const a = (i * TAU) / 8 - Math.PI / 2;
+        const rad = i % 2 === 0 ? r * 1.15 : r * 0.52;
+        const px = Math.cos(a) * rad;
+        const py = Math.sin(a) * rad;
+        if (i === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      }
+      ctx.closePath();
+      ctx.strokeStyle = 'rgba(8, 12, 22, 0.92)';
+      ctx.lineWidth = 2.0;
+      ctx.stroke();
+      ctx.fillStyle = mix(col, '#ffffff', 0.32);
+      ctx.fill();
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.arc(0, 0, r * 0.28, 0, TAU);
+      ctx.fill();
+    } else {
+      // Bold crossed swords with dark backing outline and crossguards
+      const drawBlades = (stroke, lw) => {
+        ctx.strokeStyle = stroke;
+        ctx.lineWidth = lw;
+        ctx.beginPath();
+        ctx.moveTo(-r * 0.85, r * 0.85); ctx.lineTo(r * 0.85, -r * 0.85);
+        ctx.moveTo(r * 0.85, r * 0.85); ctx.lineTo(-r * 0.85, -r * 0.85);
+        ctx.stroke();
+      };
+      drawBlades('rgba(8, 12, 22, 0.92)', Math.max(2.6, sz * 0.34));
+      drawBlades(mix(col, '#ffffff', 0.45), Math.max(1.5, sz * 0.19));
+      // Crossguards near lower hilts
+      ctx.strokeStyle = '#fde68a';
+      ctx.lineWidth = Math.max(1.3, sz * 0.16);
+      ctx.beginPath();
+      ctx.moveTo(-r * 0.72, r * 0.28); ctx.lineTo(-r * 0.24, r * 0.76);
+      ctx.moveTo(r * 0.72, r * 0.28); ctx.lineTo(r * 0.24, r * 0.76);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  /**
+   * Draw an enemy's deterministic intent pill and/or tactical callout cleanly 5–6px above its head,
+   * running a lightweight AABB collision check against ALL living unit HP plates and previously
+   * placed intent pills so pills never obscure a neighbor's HP bar on desktop or mobile.
+   */
+  _drawEnemyIntent(ctx, u, p, s, opts, plateRects, placedIntentRects) {
+    const { isValid, isPreview, isPicking, sk, battle, intent, compact, shortLandscape, viewW, plateRect } = opts;
+    const tight = compact || shortLandscape;
+    const timelineBottom = shortLandscape ? 36 : compact ? 48 : 54;
+    const rect = plateRect || this._plateRect(u, p, s);
+    const plateCenterX = rect.x + rect.w / 2;
+    const maxW = viewW || this.layout.viewW;
+    const maxH = this.layout.viewH;
+
+    // 1. Tactical callout while player is picking a target
+    let callout = null;
+    let calloutCol = '#facc15';
+    if (isPicking && (isValid || isPreview) && sk && sk.power > 0) {
+      const mult = getElementMultiplier(sk.element, u.element);
+      const rx = resolveReaction(u.prime, sk.element);
+      if (u.charging && canInterrupt(battle, u, sk, mult, rx)) {
+        callout = 'BREAK!';
+        calloutCol = '#38bdf8';
+      } else if (u.mirrorActive) {
+        const safe = battle._isMirrorBreaker(sk, sk.id);
+        callout = safe ? 'SHATTER!' : 'COUNTERED';
+        calloutCol = safe ? MIRROR_COL : '#f87171';
+      } else if (rx) {
+        callout = `${rx.name}!`;
+        calloutCol = rx.color;
+      } else if (mult > 1.0) {
+        callout = 'WEAK 1.5×';
+        calloutCol = '#facc15';
+      } else if (mult < 1.0) {
+        callout = 'RES 0.75×';
+        calloutCol = '#94a3b8';
+      }
+    }
+
+    // 2. Deterministic enemy intent payload
+    let intentTxt = null;
+    let intentIcon = null; // 'swords' | 'burst' | null
+    let multiTag = null;   // 'ALL' | 'ROW' | 'PRC' | null
+    let intentCol = '#fda4af';
+    let intentBorder = '#fb7185';
+    let intentBg = 'rgba(42, 14, 24, 0.94)';
+    let tagBg = 'rgba(251, 113, 133, 0.28)';
+    let tagCol = '#fff1f2';
+    let targetAvatar = null;
+    let targetLethal = false;
+
+    if (intent) {
+      if (intent.kind === 'cataclysm') {
+        intentIcon = 'burst';
+        intentTxt = `${intent.dmg}`;
+        multiTag = 'ALL';
+        intentCol = '#fde047';
+        intentBorder = '#facc15';
+        intentBg = 'rgba(113, 29, 29, 0.96)';
+        tagBg = 'rgba(250, 204, 21, 0.26)';
+        tagCol = '#fef9c3';
+      } else if (intent.kind === 'charge') {
+        intentTxt = '⚡ CHARGE';
+        intentCol = '#fde047';
+        intentBorder = '#facc15';
+        intentBg = 'rgba(66, 32, 6, 0.95)';
+      } else if (intent.kind === 'stunned') {
+        intentTxt = '✕ STUN';
+        intentCol = '#cbd5e1';
+        intentBorder = '#94a3b8';
+        intentBg = 'rgba(15, 23, 42, 0.92)';
+      } else if (intent.kind === 'heal') {
+        intentTxt = '✚ HEAL';
+        intentCol = '#86efac';
+        intentBorder = '#4ade80';
+        intentBg = 'rgba(6, 46, 28, 0.94)';
+      } else if (intent.kind === 'shield') {
+        intentTxt = '◈ SHIELD';
+        intentCol = '#7dd3fc';
+        intentBorder = '#38bdf8';
+        intentBg = 'rgba(8, 47, 73, 0.94)';
+      } else if (intent.kind === 'buff') {
+        intentTxt = '▲ BUFF';
+        intentCol = '#93c5fd';
+        intentBorder = '#60a5fa';
+        intentBg = 'rgba(15, 34, 64, 0.94)';
+      } else if (intent.kind === 'attack') {
+        intentTxt = `${intent.dmg}`;
+        if (intent.isAoE) {
+          intentIcon = 'burst';
+          multiTag = 'ALL';
+        } else if (intent.isRow) {
+          intentIcon = 'swords';
+          multiTag = 'ROW';
+        } else if (intent.isPierce) {
+          intentIcon = 'swords';
+          multiTag = 'PRC';
+        } else {
+          intentIcon = 'swords';
+          const tUid = intent.hits?.[0]?.uid;
+          const tUnit = tUid ? battle.allies.find(a => a.uid === tUid) : null;
+          if (tUnit) {
+            targetAvatar = renderCharacterAvatarCanvas(tUnit, tUnit.tier || 1, 32);
+            targetLethal = intent.dmg >= (tUnit.hp + (tUnit.shield || 0));
+          }
+        }
+      }
+    }
+
+    if (!intentTxt && !callout) return;
+
+    ctx.save();
+    const intentFont = tight ? `800 8px ${UI_FONT}` : `800 9.5px ${UI_FONT}`;
+    const tagFont = tight ? `800 6.8px ${UI_FONT}` : `800 7.8px ${UI_FONT}`;
+    const calloutFont = tight ? `800 7.5px ${UI_FONT}` : `800 8.5px ${UI_FONT}`;
+
+    const avSz = targetAvatar ? (tight ? 16 : 20) : 0;
+    const iconSz = intentIcon ? (tight ? 8.5 : 10.5) : 0;
+    const baseH = tight ? 15 : 18;
+    const intentH = targetAvatar ? (tight ? 19 : 23) : baseH;
+    const calloutH = tight ? 14 : 17;
+
+    let iw = 0;
+    let tagW = 0;
+    if (intentTxt) {
+      ctx.font = intentFont;
+      const txtW = ctx.measureText(intentTxt).width;
+      if (multiTag) {
+        ctx.font = tagFont;
+        tagW = ctx.measureText(multiTag).width + (tight ? 7 : 9);
+      }
+      const leftPad = tight ? 5 : 6.5;
+      const rightPad = targetAvatar ? (tight ? 2 : 2.5) : multiTag ? (tight ? 2.5 : 3) : (tight ? 5.5 : 6.5);
+      const iconPart = iconSz ? iconSz + (tight ? 3 : 4) : 0;
+      const tailPart = targetAvatar ? avSz + (tight ? 3.5 : 4.5) : multiTag ? tagW + (tight ? 3.5 : 4.5) : 0;
+      iw = Math.ceil(leftPad + iconPart + txtW + tailPart + rightPad);
+    }
+
+    let cw = 0;
+    if (callout) {
+      ctx.font = calloutFont;
+      cw = Math.ceil(ctx.measureText(callout).width + (tight ? 10 : 12));
+    }
+
+    // 3. Compute anchor 5–6px above visual head top & resolve any plate/pill collisions
+    const primaryH = intentTxt ? intentH : calloutH;
+    const headGap = tight ? 5 : 6;
+    const desiredY = Math.max(timelineBottom + 2, this._headTopY(u, p, s) - primaryH - headGap);
+    const maxDownY = Math.min(rect.y - primaryH - 3, p.y - (tight ? 4 : 6) * s);
+    const gap = 3;
+
+    const obstacles = [];
+    for (const pr of plateRects) {
+      const pad = pr.uid === u.uid ? 2 : 3;
+      obstacles.push({ x: pr.x - pad, y: pr.y - pad, w: pr.w + pad * 2, h: pr.h + pad * 2, isOwn: pr.uid === u.uid });
+    }
+    for (const ir of placedIntentRects) {
+      obstacles.push({ x: ir.x - 2, y: ir.y - 2, w: ir.w + 4, h: ir.h + 4, isOwn: false });
+    }
+
+    const overlapArea = (a, b) => {
+      const ox = Math.max(0, Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x));
+      const oy = Math.max(0, Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y));
+      return ox * oy;
+    };
+
+    const scoreCandidate = (rects) => {
+      let col = 0;
+      let hitObs = null;
+      for (const r of rects) {
+        if (r.x < 4) col += (4 - r.x) * r.h * 4;
+        if (r.x + r.w > maxW - 4) col += (r.x + r.w - (maxW - 4)) * r.h * 4;
+        if (r.y < timelineBottom + 2) col += (timelineBottom + 2 - r.y) * r.w * 4;
+        if (r.y + r.h > maxH - 4) col += (r.y + r.h - (maxH - 4)) * r.w * 4;
+        for (const o of obstacles) {
+          const area = overlapArea(r, o);
+          if (area > 0) {
+            col += area * (o.isOwn ? 2 : 1);
+            if (!hitObs && !o.isOwn) hitObs = o;
+          }
+        }
+      }
+      return { col, hitObs };
+    };
+
+    const clampX = (x, w) => Math.max(4, Math.min(maxW - 4 - w, x));
+    const clampY = (y, h) => Math.max(timelineBottom + 2, Math.min(maxH - 4 - h, y));
+
+    const makeSideBySide = (cx, y) => {
+      const tot = iw + gap + cw;
+      const left = clampX(cx - tot / 2, tot);
+      const iy = clampY(y, intentH);
+      const cy = iy + (intentH - calloutH) / 2;
+      return {
+        intentRect: { x: left, y: iy, w: iw, h: intentH },
+        calloutRect: { x: left + iw + gap, y: cy, w: cw, h: calloutH },
+      };
+    };
+
+    const makeStacked = (cx, y, calloutAbove) => {
+      const stackH = intentH + 2 + calloutH;
+      const topY = clampY(y, stackH);
+      const iy = calloutAbove ? topY + calloutH + 2 : topY;
+      const cy = calloutAbove ? topY : topY + intentH + 2;
+      return {
+        intentRect: { x: clampX(cx - iw / 2, iw), y: iy, w: iw, h: intentH },
+        calloutRect: { x: clampX(cx - cw / 2, cw), y: cy, w: cw, h: calloutH },
+      };
+    };
+
+    const makeSingle = (cx, y, w, h, isIntent) => {
+      const box = { x: clampX(cx - w / 2, w), y: clampY(y, h), w, h };
+      return isIntent ? { intentRect: box, calloutRect: null } : { intentRect: null, calloutRect: box };
+    };
+
+    const candidates = [];
+    const pushCand = (layoutObj) => {
+      const rects = [];
+      if (layoutObj.intentRect) rects.push(layoutObj.intentRect);
+      if (layoutObj.calloutRect) rects.push(layoutObj.calloutRect);
+      candidates.push({ layout: layoutObj, rects });
+    };
+
+    if (intentTxt && callout) {
+      pushCand(makeSideBySide(plateCenterX, desiredY));
+      const firstScore = scoreCandidate(candidates[0].rects);
+      if (firstScore.col > 0) {
+        // 1. Slight downward nudges toward own head
+        for (const dy of [5, 10, 15, 20]) {
+          const ny = desiredY + dy;
+          if (ny <= maxDownY) pushCand(makeSideBySide(plateCenterX, ny));
+        }
+        // 2. Outward horizontal nudge clear of the collided plate
+        if (firstScore.hitObs) {
+          const o = firstScore.hitObs;
+          const tot = iw + gap + cw;
+          const goRight = plateCenterX >= o.x + o.w / 2;
+          const clearCx = goRight ? o.x + o.w + 3 + tot / 2 : o.x - 3 - tot / 2;
+          for (const dy of [0, 6, 12]) pushCand(makeSideBySide(clearCx, desiredY + dy));
+        }
+        // 3. Compact 2-row stack (cuts horizontal width nearly in half — ideal for mobile!)
+        const stackDxs = firstScore.hitObs
+          ? [0, plateCenterX >= firstScore.hitObs.x + firstScore.hitObs.w / 2 ? 16 : -16, 28, -28]
+          : [0, 16, -16, 28, -28];
+        for (const dy of [0, 6, 12, 18]) {
+          for (const dx of stackDxs) {
+            pushCand(makeStacked(plateCenterX + dx, desiredY + dy, false));
+            pushCand(makeStacked(plateCenterX + dx, desiredY + dy - calloutH - 2, true));
+          }
+        }
+        // 4. Side-by-side horizontal sweep fallback
+        for (const dy of [0, 8, 16]) {
+          for (const dx of [18, -18, 34, -34, 48, -48]) {
+            pushCand(makeSideBySide(plateCenterX + dx, desiredY + dy));
+          }
+        }
+      }
+    } else {
+      const isIntent = Boolean(intentTxt);
+      const sw = isIntent ? iw : cw;
+      const sh = isIntent ? intentH : calloutH;
+      pushCand(makeSingle(plateCenterX, desiredY, sw, sh, isIntent));
+      const firstScore = scoreCandidate(candidates[0].rects);
+      if (firstScore.col > 0) {
+        for (const dy of [5, 10, 15, 20]) {
+          const ny = desiredY + dy;
+          if (ny <= maxDownY) pushCand(makeSingle(plateCenterX, ny, sw, sh, isIntent));
+        }
+        if (firstScore.hitObs) {
+          const o = firstScore.hitObs;
+          const goRight = plateCenterX >= o.x + o.w / 2;
+          const clearCx = goRight ? o.x + o.w + 3 + sw / 2 : o.x - 3 - sw / 2;
+          for (const dy of [0, 6, 12]) pushCand(makeSingle(clearCx, desiredY + dy, sw, sh, isIntent));
+        }
+        for (const dy of [0, 8, 16]) {
+          for (const dx of [18, -18, 34, -34, 48, -48]) {
+            pushCand(makeSingle(plateCenterX + dx, desiredY + dy, sw, sh, isIntent));
+          }
+        }
+      }
+    }
+
+    let best = candidates[0];
+    let bestCol = Infinity;
+    for (const c of candidates) {
+      const { col } = scoreCandidate(c.rects);
+      if (col < bestCol) {
+        bestCol = col;
+        best = c;
+        if (col === 0) break;
+      }
+    }
+
+    const { intentRect, calloutRect } = best.layout;
+
+    // 4. Draw intent pill
+    if (intentRect) {
+      const { x: x0, y, w, h } = intentRect;
+      const bw = 1.15;
+      ctx.beginPath();
+      ctx.roundRect(x0, y, w, h, 999);
+      ctx.strokeStyle = 'rgba(5, 9, 16, 0.88)';
+      ctx.lineWidth = bw + 2;
+      ctx.stroke();
+      ctx.fillStyle = intentBg;
+      ctx.fill();
+      ctx.strokeStyle = intentBorder;
+      ctx.lineWidth = bw;
+      ctx.stroke();
+
+      let curX = x0 + (tight ? 5 : 6.5);
+      const midY = y + h / 2;
+
+      if (intentIcon) {
+        this._drawIntentIcon(ctx, intentIcon, curX + iconSz / 2, midY, iconSz, intentCol);
+        curX += iconSz + (tight ? 3 : 4);
+      }
+
+      ctx.font = intentFont;
+      ctx.fillStyle = intentCol;
+      ctx.textBaseline = 'middle';
+      if (targetAvatar || multiTag || intentIcon) {
+        ctx.textAlign = 'left';
+        ctx.fillText(intentTxt, curX, midY + 0.5);
+      } else {
+        ctx.textAlign = 'center';
+        ctx.fillText(intentTxt, x0 + w / 2, midY + 0.5);
+      }
+
+      if (targetAvatar) {
+        const ax = x0 + w - avSz - (tight ? 2 : 2.5);
+        const ay = y + (h - avSz) / 2;
+        const acx = ax + avSz / 2;
+        const acy = ay + avSz / 2;
+        const ar = avSz / 2;
+        // Dark outer ring so the bright portrait ring reads crisply
+        ctx.beginPath();
+        ctx.arc(acx, acy, ar + 0.8, 0, TAU);
+        ctx.fillStyle = 'rgba(6, 10, 18, 0.92)';
+        ctx.fill();
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(acx, acy, ar, 0, TAU);
+        ctx.clip();
+        ctx.drawImage(targetAvatar, ax, ay, avSz, avSz);
+        ctx.restore();
+        // Crisp bright 1.5px ring so targeted hero is identifiable at a glance
+        ctx.strokeStyle = targetLethal ? '#fde047' : 'rgba(248, 250, 252, 0.95)';
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.arc(acx, acy, ar, 0, TAU);
+        ctx.stroke();
+      } else if (multiTag) {
+        const th = h - (tight ? 4 : 5);
+        const tx = x0 + w - tagW - (tight ? 2.5 : 3);
+        const ty = y + (h - th) / 2;
+        ctx.fillStyle = tagBg;
+        ctx.beginPath();
+        ctx.roundRect(tx, ty, tagW, th, 999);
+        ctx.fill();
+        ctx.strokeStyle = rgba(intentBorder, 0.72);
+        ctx.lineWidth = 0.85;
+        ctx.stroke();
+        ctx.font = tagFont;
+        ctx.fillStyle = tagCol;
+        ctx.textAlign = 'center';
+        ctx.fillText(multiTag, tx + tagW / 2, ty + th / 2 + 0.5);
+      }
+      ctx.textBaseline = 'alphabetic';
+      placedIntentRects.push(intentRect);
+    }
+
+    // 5. Draw tactical callout pill
+    if (calloutRect) {
+      const { x: x0, y, w, h } = calloutRect;
+      const bw = isPreview ? 1.5 : 1.15;
+      ctx.beginPath();
+      ctx.roundRect(x0, y, w, h, 999);
+      ctx.strokeStyle = 'rgba(5, 9, 16, 0.88)';
+      ctx.lineWidth = bw + 2;
+      ctx.stroke();
+      ctx.fillStyle = isPreview ? 'rgba(15, 23, 42, 0.97)' : 'rgba(15, 23, 42, 0.93)';
+      ctx.fill();
+      ctx.strokeStyle = calloutCol;
+      ctx.lineWidth = bw;
+      ctx.stroke();
+      ctx.font = calloutFont;
+      ctx.fillStyle = calloutCol;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(callout, x0 + w / 2, y + h / 2 + 0.5);
+      ctx.textBaseline = 'alphabetic';
+      placedIntentRects.push(calloutRect);
     }
 
     ctx.restore();
@@ -1266,17 +1992,27 @@ export class BattleRenderer {
         ctx.roundRect(curX, slotY, avatarSize, avatarSize, avatarRadius);
         ctx.stroke();
 
-        // Active unit clean full name next to portrait
+        // Active unit clean full name + NOW label next to portrait
         const txtX = curX + avatarSize + 6;
-        ctx.fillStyle = '#f8fafc';
-        ctx.font = nameFont;
-        ctx.textAlign = 'left';
-        ctx.fillText(u.name, txtX, barY + barH / 2 + 3.5, nameTextW);
+        if (!shortLandscape) {
+          ctx.fillStyle = isAlly ? '#7dd3fc' : '#fcd34d';
+          ctx.font = `800 7.5px ${UI_FONT}`;
+          ctx.textAlign = 'left';
+          ctx.fillText('NOW', txtX, slotY + 8.5);
+          ctx.fillStyle = '#f8fafc';
+          ctx.font = nameFont;
+          ctx.fillText(u.name, txtX, slotY + avatarSize - 5.5, nameTextW);
+        } else {
+          ctx.fillStyle = '#f8fafc';
+          ctx.font = nameFont;
+          ctx.textAlign = 'left';
+          ctx.fillText(u.name, txtX, barY + barH / 2 + 3.5, nameTextW);
+        }
 
         // Subtle element accent underline beneath active name
         ctx.fillStyle = elColor;
         ctx.globalAlpha = 0.7;
-        ctx.fillRect(txtX, slotY + avatarSize - 3, Math.min(nameTextW, rawNameW), 1.6);
+        ctx.fillRect(txtX, slotY + avatarSize - 2.2, Math.min(nameTextW, rawNameW), 1.6);
         ctx.globalAlpha = 1;
 
         curX += activeChipW + gap + sepGap;

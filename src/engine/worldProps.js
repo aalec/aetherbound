@@ -65,44 +65,355 @@ function leafDabs(c, x, y, rx, ry, n, col, r) {
 const LEAF = {
   oak: ['#1f5a3c', '#2f7d42', '#4fa045', '#8cc750'],
   gold: ['#7a4a22', '#b8742a', '#dfa038', '#ffd766'],
+  maple: ['#7c2d1d', '#b84824', '#de722c', '#ffb24c'],
   blossom: ['#8a3b66', '#c9628f', '#ee94b3', '#ffd0dc'],
+  birch: ['#3c6830', '#6a9938', '#9ec246', '#dce872'],
+  willow: ['#1c5558', '#2c7a70', '#4fa088', '#9ad8a8'],
+  pine: ['#183f32', '#266146', '#3e8958', '#76ba6c'],
+  bluepine: ['#1a394a', '#285a6b', '#41828e', '#82bac0'],
   teal: ['#1c5558', '#2c7a70', '#4fa088', '#9ad8a8'],
+  ash: ['#2d2228', '#4a3236', '#7e4438', '#f0823e'],
+  acacia: ['#525824', '#7e842c', '#a8a63c', '#dce06a'],
+  palm: ['#1f5938', '#348248', '#58b058', '#a0dc68'],
+  wind_pine: ['#284c52', '#3f767c', '#6aa3a4', '#bce0de'],
+  crystal: ['#3d2a78', '#6848b8', '#9f7aea', '#d8f3ff'],
+  sanctum: ['#6e5624', '#b89238', '#e6c258', '#fff0a8'],
+  kelp: ['#144c54', '#1f7c82', '#3eb8b4', '#9bf6e8'],
 };
-/** Broadleaf tree; returns separate trunk and canopy sprites so the canopy can sway. */
-export function treeSprites(p, ppu) {
-  const seed = Math.round(p.x * 3 + p.y * 7);
-  const kind = p.kind || ['oak', 'oak', 'gold', 'oak', 'blossom'][seed % 5];
-  const R = p.r;
-  const L = LEAF[kind];
-  const trunk = sprite(`trunk${R}`, [30, 50, 30, 30], ppu, (c) => {
-    part(c, 'M-15 20C-9 18 -7 12 -6.4 2L-7 -20L-15 -34L-10 -34L-3 -24L-1 -40H4L4 -24L12 -36L17 -34L7 -18L7 2C7.6 12 10 17 17 20C10 21 7 19 3 21C0 23 -3 20 -6 22C-9 22 -11 21 -15 20Z', '#7d5233', {
-      sh: 3, hi: 1, inside: (k) => { line(k, 'M-3 18C-1 8 -3 -4 -1 -16M2 19C4 8 2 0 3.4 -12M-7 19C-4 12 -5 4 -4.4 -4', '#46291c', 1.1); line(k, circleD(0.4, -4, 1.9, 2.6), '#46291c', 1); },
+
+const BIOME_TREE_POOLS = {
+  meadow:  ['oak', 'pine', 'birch', 'willow', 'oak', 'maple', 'bluepine', 'blossom'],
+  shoals:  ['palm', 'willow', 'palm', 'blossom', 'oak'],
+  river:   ['willow', 'birch', 'oak', 'pine', 'blossom'],
+  steppe:  ['acacia', 'acacia', 'maple', 'gold', 'acacia'],
+  gale:    ['wind_pine', 'pine', 'birch', 'bluepine', 'wind_pine'],
+  crags:   ['wind_pine', 'bluepine', 'pine', 'wind_pine'],
+  ember:   ['ash', 'ash', 'ash'],
+  caldera: ['ash', 'ash', 'ash'],
+  quarry:  ['pine', 'bluepine', 'oak', 'birch'],
+  cavern:  ['willow', 'bluepine', 'crystal_tree'],
+  prism:   ['crystal_tree', 'crystal_tree', 'blossom'],
+  ruins:   ['crystal_tree', 'sanctum_oak', 'birch'],
+  sanctum: ['sanctum_oak', 'sanctum_oak', 'blossom', 'crystal_tree'],
+  trench:  ['kelp_tree', 'kelp_tree', 'crystal_tree'],
+};
+
+/** Multi-species D1 Crisp Botanical trees; returns separate trunk and canopy sprites so the canopy can sway. */
+export function treeSprites(p, ppu, biome = 'meadow') {
+  const seed = Math.abs(Math.round((p.x || 0) * 3 + (p.y || 0) * 7));
+  const pool = BIOME_TREE_POOLS[biome] || BIOME_TREE_POOLS.meadow;
+  const species = p.species || p.kind || pool[seed % pool.length];
+  const R = p.r || 26;
+  const v = seed % 3;
+
+  // 1. TALL CONIFER / SPRUCE / WIND-SWEPT HIGHLAND PINE
+  if (species === 'pine' || species === 'bluepine' || species === 'wind_pine') {
+    const L = LEAF[species];
+    const lean = species === 'wind_pine' ? (v === 2 ? -5 : 5.5) : 0;
+    const trunk = sprite(`trunk_${species}_${R}_${v}`, [28, 46, 28, 28], ppu, (c) => {
+      part(c, `M-9 20C-5 16 -4.5 9 -4 -2L${(-3.5 + lean * 0.45).toFixed(1)} -24H${(3.5 + lean * 0.45).toFixed(1)}L4 -2C4.5 9 5.5 16 10 20C4 21 -4 21 -9 20Z`, '#65402a', {
+        sh: 2.2, hi: 0.6, inside: (k) => line(k, 'M-1.5 18V-20M1.8 18V-18', '#3c2419', 1),
+      });
+      fill(c, 'M-14 21C-11 16 -8 18 -6 14C-4 19 2 18 5 15C8 19 11 17 14 21Z', L[1]);
     });
-    fill(c, 'M-17 21C-15 14 -12 17 -10 13C-8 18 -6 17 -4 21ZM5 21C7 16 9 18 12 14C13 18 16 18 18 21Z', '#4c8f48');
+    const canopy = sprite(`canopy_${species}_${R}_${v}`, [R * 1.75, R * 2.55, R * 1.75, R * 1.25], ppu, (c) => {
+      const r = rng(v * 83 + R);
+      const tiers = 5;
+      for (let i = 0; i < tiers; i++) {
+        const t = i / (tiers - 1);
+        const y = R * 0.72 - i * R * (0.48 + (v === 1 ? 0.04 : 0));
+        const ox = lean * (0.4 + t * 1.25);
+        const w = R * (1.16 - t * 0.74) * (0.94 + r() * 0.14);
+        const h = R * (0.86 - t * 0.18);
+        let d = `M${(ox + lean * 0.35).toFixed(1)} ${(y - h).toFixed(1)}L${(ox - w).toFixed(1)} ${y.toFixed(1)}`;
+        const notches = 6;
+        for (let n = 1; n <= notches; n++) {
+          const xMid = ox - w + ((n * 2 - 1) / (notches * 2)) * (w * 2);
+          const xEnd = ox - w + (n / notches) * (w * 2);
+          d += `L${xMid.toFixed(1)} ${(y + (n % 2 ? 5.2 : 3.4)).toFixed(1)}L${xEnd.toFixed(1)} ${(y + 0.5).toFixed(1)}`;
+        }
+        d += 'Z';
+        const col = mix(L[0], L[2], 0.18 + t * 0.62);
+        part(c, d, col, {
+          sh: 3.4, hi: 0, ink: 0.92, inkCol: dark(L[0], 0.3), dark: L[0],
+          inside: (k) => {
+            for (let q = 0; q < 6; q++) {
+              const bx = ox - w * 0.76 + q * (w * 0.28);
+              line(k, `M${(bx + w * 0.18).toFixed(1)} ${(y - h * 0.52).toFixed(1)}L${bx.toFixed(1)} ${(y - 1).toFixed(1)}`, rgba(L[3], 0.8), 1.35);
+            }
+          },
+        });
+      }
+    }, { rim: L[3], rimA: 0.5 });
+    return { trunk, canopy };
+  }
+
+  // 2. SILVER BIRCH
+  if (species === 'birch') {
+    const L = LEAF.birch;
+    const trunk = sprite(`trunk_birch_${R}_${v}`, [28, 52, 28, 28], ppu, (c) => {
+      const lean = v === 1 ? 3.5 : v === 2 ? -3 : 1;
+      part(c, `M-10 20C-6 17 -4.5 10 -4 0L${-3.5 + lean} -22L${-11 + lean} -36L${-7 + lean} -37L${-1 + lean} -26L${1 + lean} -42H${4.5 + lean}L${4 + lean} -24L${12 + lean} -35L${15 + lean} -33L${5 + lean} -18L4.5 0C5 10 7 17 12 20C5 21 -4 21 -10 20Z`, '#eae4d7', {
+        sh: 2.0, hi: 0.9, ink: 0.9, inkCol: '#564e46', dark: '#b3a898',
+        inside: (k) => {
+          line(k, `M-3 12H1.5M-2.5 5H2.5M${-2 + lean * 0.4} -3H${2.8 + lean * 0.4}M${-2.5 + lean * 0.7} -12H${2 + lean * 0.7}M${-1 + lean} -21H${3.5 + lean}`, '#463f39', 1.25);
+          fill(k, 'M-6 20L-3 15L0 20Z', '#5a5048');
+        },
+      });
+      fill(c, 'M-14 21C-11 16 -8 18 -6 14C-4 19 3 18 6 15C9 19 12 17 15 21Z', '#5a8e46');
+    });
+    const canopy = sprite(`canopy_birch_${R}_${v}`, [R * 1.9, R * 2.25, R * 1.9, R * 1.3], ppu, (c) => {
+      const r = rng(v * 59 + R);
+      const clusters = [
+        [-0.86, 0.14, 0.44], [0.88, 0.08, 0.42], [-0.46, -0.36, 0.5], [0.54, -0.32, 0.48],
+        [0.02, -0.02, 0.54], [-0.62, -0.84, 0.42], [0.56, -0.86, 0.4], [0.02, -1.04, 0.52], [-0.06, 0.42, 0.46],
+      ];
+      clusters.forEach(([dx, dy, s], i) => {
+        const x = dx * R * 1.06, y = dy * R * 1.04, q = s * R * 0.86;
+        const col = mix(L[1], L[2], (i / clusters.length) * 0.9);
+        part(c, scallop(x, y, q, q * 0.82, 8, r), col, {
+          sh: q * 0.26, hi: 0, ink: 0.78, inkCol: dark(L[0], 0.25), dark: L[0],
+          inside: (k) => {
+            leafDabs(k, x - q * 0.28, y - q * 0.34, q * 0.72, q * 0.56, 12, L[2], r);
+            leafDabs(k, x - q * 0.38, y - q * 0.46, q * 0.54, q * 0.4, 9, L[3], r);
+          },
+        });
+      });
+    }, { rim: L[3], rimA: 0.55 });
+    return { trunk, canopy };
+  }
+
+  // 3. WEEPING WILLOW
+  if (species === 'willow') {
+    const L = LEAF.willow;
+    const trunk = sprite(`trunk_willow_${R}_${v}`, [32, 52, 32, 30], ppu, (c) => {
+      c.scale(v === 1 ? -1 : 1, 1);
+      part(c, 'M-15 20C-9 17 -8 9 -6 -2C-4 -14 -9 -25 -13 -34L-7 -35C-3 -25 -1 -19 1 -16C4 -22 9 -30 16 -36L19 -33C12 -25 8 -15 7 -2C7 10 10 17 17 20C9 21 3 19 -1 22C-6 20 -10 21 -15 20Z', '#694932', {
+        sh: 2.6, hi: 0.8, inside: (k) => line(k, 'M-5 17C-3 7 -2 -6 -4 -18M2 18C4 8 3 -4 6 -16', '#3d281c', 1.1),
+      });
+    });
+    const canopy = sprite(`canopy_willow_${R}_${v}`, [R * 2.0, R * 2.15, R * 2.0, R * 1.9], ppu, (c) => {
+      const r = rng(v * 97 + R);
+      fill(c, scallop(0, R * 0.05, R * 1.24, R * 1.05, 16, r), L[0]);
+      for (let i = -7; i <= 7; i++) {
+        const tx = i * R * 0.165 + (r() - 0.5) * 3;
+        const topY = -R * 0.45 + Math.abs(i) * R * 0.04;
+        const len = R * (1.32 - Math.abs(i) * 0.045 + r() * 0.22);
+        const sway = (i < 0 ? -1 : 1) * R * 0.13;
+        const col = Math.abs(i) % 2 ? L[2] : L[1];
+        line(c, `M${tx.toFixed(1)} ${topY.toFixed(1)}Q${(tx + sway).toFixed(1)} ${(topY + len * 0.55).toFixed(1)} ${(tx + sway * 0.6).toFixed(1)} ${(topY + len).toFixed(1)}`, col, 3.6);
+        line(c, `M${(tx - 1).toFixed(1)} ${topY.toFixed(1)}Q${(tx + sway - 1).toFixed(1)} ${(topY + len * 0.52).toFixed(1)} ${(tx + sway * 0.55 - 1).toFixed(1)} ${(topY + len * 0.88).toFixed(1)}`, rgba(L[3], 0.78), 1.5);
+      }
+      for (const [dx, dy, s] of [[-0.68, -0.18, 0.56], [0.68, -0.16, 0.56], [-0.3, -0.58, 0.6], [0.34, -0.56, 0.58], [0, -0.82, 0.58]]) {
+        const x = dx * R, y = dy * R, q = s * R * 0.86;
+        part(c, scallop(x, y, q, q * 0.76, 9, r), mix(L[1], L[2], 0.55), {
+          sh: q * 0.28, hi: 0, ink: 0.75, inkCol: dark(L[0], 0.3), dark: L[0],
+          inside: (k) => leafDabs(k, x - q * 0.3, y - q * 0.34, q * 0.68, q * 0.5, 11, L[3], r),
+        });
+      }
+    }, { rim: L[3], rimA: 0.48 });
+    return { trunk, canopy };
+  }
+
+  // 4. SAVANNA ACACIA (Steppe / Sunforge)
+  if (species === 'acacia') {
+    const L = LEAF.acacia;
+    const trunk = sprite(`trunk_acacia_${R}_${v}`, [34, 52, 34, 28], ppu, (c) => {
+      c.scale(v === 1 ? -1 : 1, 1);
+      part(c, 'M-13 20C-7 16 -5 9 -4 -2C-4 -14 -12 -24 -22 -34L-17 -37C-9 -29 -3 -22 0 -17C4 -24 12 -30 22 -36L25 -32C15 -24 7 -15 6 -2C6 10 9 17 15 20C6 21 -6 21 -13 20Z', '#5e3d28', {
+        sh: 2.4, hi: 0.6, inside: (k) => line(k, 'M-3 18C-1 6 -3 -8 -8 -20M3 16C4 5 5 -6 12 -20', '#382216', 1.1),
+      });
+    });
+    const canopy = sprite(`canopy_acacia_${R}_${v}`, [R * 2.25, R * 1.45, R * 2.25, R * 1.0], ppu, (c) => {
+      const r = rng(v * 61 + R);
+      const pads = [[-1.08, 0.14, 0.88, 0.34], [1.05, 0.12, 0.86, 0.32], [0, -0.06, 1.15, 0.42], [-0.48, -0.34, 0.72, 0.3], [0.54, -0.3, 0.7, 0.28]];
+      fill(c, scallop(0, 0.02 * R, R * 1.75, R * 0.56, 16, r), L[0]);
+      pads.forEach(([dx, dy, rx, ry], i) => {
+        const x = dx * R, y = dy * R, qx = rx * R, qy = ry * R;
+        part(c, scallop(x, y, qx, qy, 10, r), mix(L[1], L[2], i / pads.length), {
+          sh: qy * 0.45, hi: 0, ink: 0.8, inkCol: dark(L[0], 0.3), dark: L[0],
+          inside: (k) => {
+            leafDabs(k, x - qx * 0.25, y - qy * 0.35, qx * 0.7, qy * 0.5, 11, L[2], r);
+            leafDabs(k, x - qx * 0.35, y - qy * 0.45, qx * 0.5, qy * 0.38, 7, L[3], r);
+          },
+        });
+      });
+    }, { rim: L[3], rimA: 0.5 });
+    return { trunk, canopy };
+  }
+
+  // 5. COASTAL PALM (Shoals / Atoll)
+  if (species === 'palm') {
+    const L = LEAF.palm;
+    const trunk = sprite(`trunk_palm_${R}_${v}`, [30, 56, 30, 28], ppu, (c) => {
+      c.scale(v === 1 ? -1 : 1, 1);
+      part(c, 'M-9 20C-5 10 -3 -4 2 -20C5 -30 8 -36 10 -42H15C13 -34 10 -24 7 -12C3 2 2 13 6 20C1 21 -4 21 -9 20Z', '#8a6846', {
+        sh: 2.2, hi: 0.7, inside: (k) => {
+          for (let y = 14; y >= -34; y -= 7) {
+            const cx = (14 - y) * 0.22;
+            line(k, `M${(cx - 5).toFixed(1)} ${y}Q${cx.toFixed(1)} ${y + 2} ${(cx + 5).toFixed(1)} ${y - 1}`, '#563e28', 1.15);
+          }
+        },
+      });
+    });
+    const canopy = sprite(`canopy_palm_${R}_${v}`, [R * 2.1, R * 1.85, R * 2.1, R * 1.35], ppu, (c) => {
+      c.scale(v === 1 ? -1 : 1, 1);
+      const ox = 11, oy = -R * 0.1;
+      const fronds = [
+        [-2.75, 1.48], [-2.25, 1.56], [-1.72, 1.32], [-0.95, 1.36], [-0.35, 1.55], [0.22, 1.46], [0.68, 1.25],
+      ];
+      for (const [ang, mult] of fronds) {
+        c.save();
+        c.translate(ox, oy);
+        c.rotate(ang);
+        const len = R * mult;
+        part(c, `M0 0Q${(len * 0.48).toFixed(1)} ${(-len * 0.28).toFixed(1)} ${len.toFixed(1)} ${(len * 0.14).toFixed(1)}Q${(len * 0.56).toFixed(1)} ${(len * 0.04).toFixed(1)} 0 4Z`, mix(L[1], L[2], 0.5), {
+          sh: 2.2, hi: 0, ink: 0.82, inkCol: dark(L[0], 0.35), dark: L[0],
+          inside: (k) => line(k, `M2 1Q${(len * 0.5).toFixed(1)} ${(-len * 0.14).toFixed(1)} ${(len * 0.92).toFixed(1)} ${(len * 0.1).toFixed(1)}`, L[3], 1.35),
+        });
+        c.restore();
+      }
+      for (const [cx, cy] of [[ox - 3, oy + 4], [ox + 4, oy + 5], [ox, oy + 7]]) {
+        part(c, circleD(cx, cy, 3.6), '#6b4226', { sh: 1.1, hi: 0.4, ink: 0.7 });
+      }
+    }, { rim: L[3], rimA: 0.48 });
+    return { trunk, canopy };
+  }
+
+  // 6. VOLCANIC ASHWOOD (Ember / Caldera)
+  if (species === 'ash') {
+    const L = LEAF.ash;
+    const trunk = sprite(`trunk_ash_${R}_${v}`, [30, 50, 30, 28], ppu, (c) => {
+      c.scale(v === 1 ? -1 : 1, 1);
+      part(c, 'M-13 20C-8 16 -6 9 -5 -4L-11 -26L-18 -38L-12 -39L-4 -27L-1 -41H4L4 -24L13 -37L18 -34L8 -16L6 2C7 11 9 17 15 20C7 21 -6 21 -13 20Z', '#3a2d34', {
+        sh: 2.5, hi: 0.6, ink: 0.85,
+        inside: (k) => {
+          line(k, 'M-1 16C-2 4 -1 -10 -2 -22', '#f05a24', 1.6);
+          line(k, 'M-1 16C-2 4 -1 -10 -2 -22', '#ffd166', 0.65);
+        },
+      });
+    });
+    const canopy = sprite(`canopy_ash_${R}_${v}`, [R * 1.75, R * 1.9, R * 1.75, R * 1.2], ppu, (c) => {
+      const r = rng(v * 67 + R);
+      for (const [dx, dy, s] of [[-0.74, 0.14, 0.48], [0.78, 0.08, 0.46], [-0.28, -0.34, 0.54], [0.36, -0.38, 0.52], [0, -0.78, 0.5]]) {
+        const x = dx * R, y = dy * R, q = s * R * 0.78;
+        part(c, scallop(x, y, q, q * 0.76, 8, r), mix(L[1], L[2], 0.45), {
+          sh: q * 0.3, hi: 0, ink: 0.8, dark: L[0],
+          inside: (k) => leafDabs(k, x - q * 0.25, y - q * 0.3, q * 0.62, q * 0.48, 8, L[3], r),
+        });
+      }
+    }, { rim: '#ff9a4a', rimA: 0.42 });
+    return { trunk, canopy };
+  }
+
+  // 7. CRYSTALLINE PRISM-TREE (Prism / Ruins / Cavern)
+  if (species === 'crystal_tree') {
+    const L = LEAF.crystal;
+    const trunk = sprite(`trunk_crys_${R}_${v}`, [28, 52, 28, 28], ppu, (c) => {
+      part(c, 'M-11 20L-6 2L-8 -22L-15 -34L-9 -35L-2 -24L1 -40L5 -39L5 -22L13 -34L17 -31L7 -14L6 3L12 20Q0 22 -11 20Z', '#4c4076', {
+        sh: 2.5, hi: 0.9, inside: (k) => line(k, 'M-1 16L-2 -26M3 12L4 -18', '#9be8ff', 1.15),
+      });
+    });
+    const canopy = sprite(`canopy_crys_${R}_${v}`, [R * 1.85, R * 2.15, R * 1.85, R * 1.2], ppu, (c) => {
+      const shards = [[-0.8, 0.15, 0.45, -0.4], [0.82, 0.1, 0.46, 0.38], [-0.42, -0.4, 0.54, -0.18], [0.46, -0.42, 0.52, 0.22], [0, -0.82, 0.6, 0]];
+      shards.forEach(([dx, dy, s, rot], i) => {
+        c.save();
+        c.translate(dx * R, dy * R);
+        c.rotate(rot);
+        const w = s * R * 0.66, h = s * R * 1.1;
+        const col = i % 2 ? '#7be3ff' : '#c084fc';
+        part(c, `M0 ${-h}L${w} ${-h * 0.15}L${w * 0.45} ${h * 0.55}L${-w * 0.45} ${h * 0.55}L${-w} ${-h * 0.15}Z`, col, {
+          sh: w * 0.55, hi: 0.9, ink: 0.85, dark: L[0],
+          inside: (k) => line(k, `M0 ${-h}L0 ${h * 0.45}M${-w} ${-h * 0.15}L0 ${-h * 0.15}L${w} ${-h * 0.15}`, 'rgba(255,255,255,.72)', 0.9),
+        });
+        c.restore();
+      });
+    }, { rim: '#e0f2fe', rimA: 0.6 });
+    return { trunk, canopy };
+  }
+
+  // 8. ABYSSAL KELP SPIRE (Abyssal Trench)
+  if (species === 'kelp_tree') {
+    const L = LEAF.kelp;
+    const trunk = sprite(`trunk_kelp_${R}_${v}`, [26, 48, 26, 26], ppu, (c) => {
+      part(c, 'M-13 20C-9 14 -6 12 -5 4H5C6 12 9 14 14 20Q0 23 -13 20Z', '#3b516e', { sh: 2 });
+    });
+    const canopy = sprite(`canopy_kelp_${R}_${v}`, [R * 1.65, R * 2.55, R * 1.65, R * 1.3], ppu, (c) => {
+      const stalks = [[-0.52, 1.9, -0.2], [0, 2.35, 0.08], [0.48, 1.75, 0.22]];
+      for (const [dx, hm, bend] of stalks) {
+        const bx = dx * R, topY = R * (0.75 - hm);
+        line(c, `M${bx.toFixed(1)} ${(R * 0.75).toFixed(1)}Q${(bx + bend * R).toFixed(1)} ${(topY + hm * R * 0.45).toFixed(1)} ${(bx + bend * R * 0.4).toFixed(1)} ${topY.toFixed(1)}`, INK, 6.4);
+        line(c, `M${bx.toFixed(1)} ${(R * 0.75).toFixed(1)}Q${(bx + bend * R).toFixed(1)} ${(topY + hm * R * 0.45).toFixed(1)} ${(bx + bend * R * 0.4).toFixed(1)} ${topY.toFixed(1)}`, L[1], 4.2);
+        for (let i = 0; i < 5; i++) {
+          const t = i / 4;
+          const ly = R * 0.55 - t * hm * R * 0.85;
+          const lx = bx + Math.sin(t * Math.PI) * bend * R * 0.6;
+          const dir = i % 2 ? 1 : -1;
+          part(c, `M${lx.toFixed(1)} ${ly.toFixed(1)}Q${(lx + dir * R * 0.5).toFixed(1)} ${(ly - 8).toFixed(1)} ${(lx + dir * R * 0.65).toFixed(1)} ${(ly - 2).toFixed(1)}Q${(lx + dir * R * 0.35).toFixed(1)} ${(ly + 6).toFixed(1)} ${lx.toFixed(1)} ${ly.toFixed(1)}Z`, mix(L[1], L[2], t), { sh: 1.5, ink: 0.7, dark: L[0] });
+        }
+        fill(c, circleD(bx + bend * R * 0.4, topY, 4.2), L[3]);
+      }
+    }, { rim: L[3], rimA: 0.55 });
+    return { trunk, canopy };
+  }
+
+  // 9. BROADLEAF OAK, AUTUMN MAPLE, WILD BLOSSOM, GOLD & SANCTUM OAK
+  const isSanctum = species === 'sanctum_oak';
+  const kind = isSanctum ? 'sanctum' : (LEAF[species] ? species : 'oak');
+  const L = LEAF[kind];
+  const trunk = sprite(`trunk_${kind}_${R}_${v}`, [32, 52, 32, 30], ppu, (c) => {
+    c.scale(v === 2 ? -1 : 1, 1);
+    const bark = isSanctum ? '#c9c6d6' : kind === 'blossom' ? '#644242' : kind === 'maple' ? '#704934' : '#7d5233';
+    const d = v === 1
+      ? 'M-16 20C-10 17 -8 11 -7 0L-9 -21L-18 -34L-12 -36L-4 -25L0 -41H5L5 -25L14 -36L19 -33L8 -17L8 2C9 12 11 17 18 20C10 22 4 19 0 22C-4 20 -11 22 -16 20Z'
+      : 'M-15 20C-9 18 -7 12 -6.4 2L-7 -20L-15 -34L-10 -34L-3 -24L-1 -40H4L4 -24L12 -36L17 -34L7 -18L7 2C7.6 12 10 17 17 20C10 21 7 19 3 21C0 23 -3 20 -6 22C-9 22 -11 21 -15 20Z';
+    part(c, d, bark, {
+      sh: 2.8, hi: 0.9,
+      inside: (k) => {
+        line(k, 'M-3 18C-1 8 -3 -4 -1 -16M2 19C4 8 2 0 3.4 -12M-7 19C-4 12 -5 4 -4.4 -4', isSanctum ? '#7a7594' : '#3f2419', 1.0);
+        if (v === 0) line(k, circleD(0.4, -4, 1.9, 2.6), isSanctum ? '#7a7594' : '#3f2419', 0.95);
+      },
+    });
+    fill(c, 'M-17 21C-15 14 -12 17 -10 13C-8 18 -6 17 -4 21ZM5 21C7 16 9 18 12 14C13 18 16 18 18 21Z', isSanctum ? '#7c86b8' : kind === 'maple' ? '#7a9442' : '#4c8f48');
   });
-  const canopy = sprite(`canopy${kind}${R}${seed % 3}`, [R * 1.75, R * 2, R * 1.75, R * 1.3], ppu, (c) => {
-    const r = rng(seed % 3 * 71 + R);
-    const clumps = [
-      [-0.72, 0.42, 0.56], [0.72, 0.4, 0.54], [0, 0.5, 0.62], [-0.95, -0.06, 0.5], [0.95, -0.1, 0.48],
-      [-0.42, 0.02, 0.62], [0.46, 0.04, 0.6], [-0.62, -0.56, 0.52], [0.62, -0.58, 0.5], [0, -0.34, 0.64], [-0.02, -0.98, 0.56],
+  const canopy = sprite(`canopy_${kind}_${R}_${v}`, [R * 1.95, R * 2.15, R * 1.95, R * 1.4], ppu, (c) => {
+    const r = rng(v * 71 + R + kind.length * 13);
+    const layouts = [
+      [[-0.86, 0.36, 0.56], [0.84, 0.34, 0.54], [0, 0.46, 0.62], [-1.06, -0.1, 0.48], [1.02, -0.14, 0.48], [-0.46, 0.0, 0.62], [0.48, 0.02, 0.6], [-0.66, -0.56, 0.52], [0.64, -0.58, 0.5], [0, -0.36, 0.64], [-0.04, -0.94, 0.54]],
+      [[-0.92, 0.28, 0.54], [0.68, 0.38, 0.52], [-0.14, 0.42, 0.58], [-1.04, -0.22, 0.52], [0.82, -0.14, 0.46], [-0.48, -0.16, 0.64], [0.36, -0.06, 0.56], [-0.74, -0.72, 0.5], [0.44, -0.66, 0.48], [-0.16, -0.64, 0.64], [-0.26, -1.08, 0.48]],
+      [[-0.72, 0.38, 0.52], [0.76, 0.36, 0.54], [0.02, 0.44, 0.58], [-0.88, -0.14, 0.5], [0.92, -0.18, 0.5], [-0.38, -0.1, 0.58], [0.42, -0.08, 0.58], [-0.52, -0.68, 0.54], [0.54, -0.66, 0.52], [0.02, -0.52, 0.6], [0.04, -1.04, 0.54]],
     ];
-    fill(c, scallop(0, -R * 0.15, R * 1.05, R * 0.95, 14, r), L[0]);
+    const clumps = layouts[v];
+    fill(c, scallop(0, -R * 0.16, R * 1.08, R * 0.96, 14, r), L[0]);
     clumps.forEach(([dx, dy, s], i) => {
       const t = i / (clumps.length - 1);
-      const x = dx * R;
-      const y = dy * R;
-      const q = s * R * 0.84;
+      const x = dx * R, y = dy * R, q = s * R * 0.84;
       const base = mix(L[1], L[2], t * 0.85);
       part(c, scallop(x, y, q, q * 0.86, 9, r), base, {
         sh: q * 0.34, hi: 0, ink: 0.8, inkCol: dark(L[0], 0.3), dark: mix(L[0], L[1], t * 0.45),
         inside: (k) => {
-          leafDabs(k, x + q * 0.2, y + q * 0.35, q * 0.8, q * 0.6, 9, rgba(L[0], 0.55), r);
-          leafDabs(k, x - q * 0.34, y - q * 0.38, q * 0.72, q * 0.56, 16, L[2], r);
-          leafDabs(k, x - q * 0.42, y - q * 0.52, q * 0.56, q * 0.4, 6 + t * 9, L[3], r);
+          leafDabs(k, x + q * 0.2, y + q * 0.35, q * 0.8, q * 0.6, 8, rgba(L[0], 0.5), r);
+          leafDabs(k, x - q * 0.34, y - q * 0.38, q * 0.72, q * 0.56, 15, L[2], r);
+          leafDabs(k, x - q * 0.42, y - q * 0.52, q * 0.56, q * 0.4, 7 + t * 9, L[3], r);
         },
       });
     });
-    if (kind === 'oak' && seed % 3 === 1) for (let i = 0; i < 7; i++) { const a = r() * TAU; part(c, circleD(Math.cos(a) * R * 0.8 * r(), Math.sin(a) * R * 0.8 * r() - 3, 1.9), '#e2483a', { sh: 0.7, hi: 0.4, ink: 0.6 }); }
+    if (kind === 'oak' && v === 1) {
+      for (let i = 0; i < 6; i++) {
+        const a = r() * TAU;
+        part(c, circleD(Math.cos(a) * R * 0.76 * r(), Math.sin(a) * R * 0.76 * r() - 3, 1.9), '#e2483a', { sh: 0.7, hi: 0.4, ink: 0.55 });
+      }
+    } else if (kind === 'blossom') {
+      for (let i = 0; i < 12; i++) {
+        const a = r() * TAU;
+        fill(c, circleD(Math.cos(a) * R * 0.92 * r(), Math.sin(a) * R * 0.84 * r() - 4, 2.3), i % 2 ? '#fff4f8' : '#ffd2e4');
+      }
+    } else if (isSanctum) {
+      for (let i = 0; i < 8; i++) {
+        const a = r() * TAU;
+        fill(c, starD(Math.cos(a) * R * 0.85 * r(), Math.sin(a) * R * 0.8 * r() - 4, 3.2, 0.35), '#fffbeb');
+      }
+    }
   }, { rim: L[3], rimA: 0.55 });
   return { trunk, canopy };
 }
@@ -144,10 +455,147 @@ export const DECOR = {
       part(c, `M${x - w} ${-h}L${x - w * 0.5} ${-h - 3}H${x + w * 0.5}L${x + w} ${-h}L${x} ${-h + 3}Z`, '#8c6f70', { sh: 0.8, hi: 0.5 });
     }
   } },
-  bush: { box: [22, 26, 22, 10], sh: [15, 5], draw: (c, r, v) => {
-    const L = [LEAF.oak, LEAF.blossom, LEAF.teal][v];
-    for (const [x, y, q] of [[-8, -4, 8], [8, -4, 7.6], [0, -5, 9], [-3, -11, 7.6], [4.6, -10, 6.8]]) part(c, scallop(x, y, q, q * 0.8, 8, r), mix(L[1], L[2], -y / 14), { sh: 2.6, hi: 0, ink: 0.7, inkCol: dark(L[0], 0.3), dark: L[0], inside: (k) => { leafDabs(k, x - 2, y - 3, q * 0.8, q * 0.6, 9, L[2], r); leafDabs(k, x - 3, y - 4, q * 0.6, q * 0.4, 5, L[3], r); } });
-    if (v === 0) for (const [x, y] of [[-7, -7], [1, -13], [8, -8], [3, -4]]) { fill(c, circleD(x, y, 1.7), '#fff'); fill(c, circleD(x, y, 0.7), GOLD); }
+  bush: { box: [26, 28, 26, 12], sh: [16, 5.4], draw: (c, r, v) => {
+    const style = v % 4;
+    const L = [LEAF.oak, LEAF.blossom, LEAF.teal, LEAF.birch][style];
+    const lobes = style === 2
+      ? [[-11, -3, 7.6], [11, -3, 7.4], [-4, -6, 8.8], [5, -6, 8.2], [0, -11, 7.4]]
+      : style === 3
+        ? [[-8, -3, 7.2], [8, -4, 7.8], [0, -5, 8.6], [-4, -10, 6.8], [5, -12, 7.2]]
+        : [[-9, -4, 8.2], [9, -4, 7.8], [0, -5, 9.2], [-3.4, -11.5, 7.8], [4.8, -10.5, 7]];
+    for (const [x, y, q] of lobes) {
+      part(c, scallop(x, y, q, q * 0.8, 8, r), mix(L[1], L[2], -y / 14), {
+        sh: 2.6, hi: 0, ink: 0.72, inkCol: dark(L[0], 0.3), dark: L[0],
+        inside: (k) => {
+          leafDabs(k, x - 2, y - 3, q * 0.8, q * 0.6, 9, L[2], r);
+          leafDabs(k, x - 3, y - 4, q * 0.6, q * 0.4, 5, L[3], r);
+        },
+      });
+    }
+    if (style === 0) {
+      for (const [x, y] of [[-7, -7], [1, -13], [8, -8], [3, -4], [-2, -6]]) { fill(c, circleD(x, y, 1.9), '#fff8e8'); fill(c, circleD(x, y, 0.8), '#f59e0b'); }
+    } else if (style === 1) {
+      for (const [x, y] of [[-6, -6], [2, -12], [7, -7], [-1, -4], [5, -10]]) { fill(c, circleD(x, y, 1.8), '#fff0f5'); fill(c, circleD(x, y, 0.85), '#f43f5e'); }
+    } else if (style === 2) {
+      for (const [x, y] of [[-8, -5], [-1, -11], [6, -7], [1, -4], [9, -4]]) { fill(c, circleD(x, y, 1.8), '#60a5fa'); fill(c, circleD(x - 0.4, y - 0.5, 0.75), '#dbeafe'); }
+    } else {
+      for (const [x, y] of [[-5, -6], [3, -12], [7, -6], [-1, -4]]) { fill(c, circleD(x, y, 1.8), '#fde047'); fill(c, circleD(x, y, 0.7), '#f59e0b'); }
+    }
+  } },
+  fern: { box: [24, 24, 24, 10], sh: [13, 4.2], draw: (c, r, v) => {
+    const L = v ? LEAF.willow : LEAF.oak;
+    const fronds = [[-0.95, 17], [-0.52, 20], [-0.14, 21], [0.22, 20], [0.58, 19], [0.96, 16]];
+    for (const [ang, len] of fronds) {
+      c.save(); c.rotate(ang);
+      const col = ang < 0 ? L[2] : L[1];
+      part(c, `M0 2C-3.6 ${(-len * 0.35).toFixed(1)} -4.2 ${(-len * 0.75).toFixed(1)} 0 ${(-len).toFixed(1)}C4.2 ${(-len * 0.75).toFixed(1)} 3.6 ${(-len * 0.35).toFixed(1)} 0 2Z`, col, {
+        sh: 1.2, hi: 0, ink: 0.68, inkCol: dark(L[0], 0.3), dark: L[0],
+        inside: (k) => line(k, `M0 1V${(-len * 0.88).toFixed(1)}`, L[3], 1.1),
+      });
+      c.restore();
+    }
+    fill(c, circleD(0, 0, 3.2, 2.1), L[0]);
+  } },
+  wildflower: { box: [24, 20, 24, 10], sh: [11, 3.6], draw: (c, r, v) => {
+    const petals = v === 0 ? ['#fb7185', '#fde047', '#fff8e7'] : v === 1 ? ['#c084fc', '#93c5fd', '#f5f3ff'] : ['#facc15', '#fb923c', '#fef9c3'];
+    for (let i = -5; i <= 5; i++) {
+      const bx = i * 2.5 + (r() - 0.5) * 2;
+      const h = 7 + r() * 8;
+      const tipX = bx + i * 0.9;
+      line(c, `M${bx.toFixed(1)} 2Q${(bx + i * 0.4).toFixed(1)} ${(-h * 0.55).toFixed(1)} ${tipX.toFixed(1)} ${(-h).toFixed(1)}`, i % 2 ? '#3d7c42' : '#65a84c', 1.65);
+    }
+    const blooms = [[-9, -7], [-3, -12], [2, -8], [8, -11], [11, -5], [-5, -5], [5, -5]];
+    blooms.forEach(([x, y], idx) => {
+      fill(c, circleD(x, y, 2.2), petals[idx % petals.length]);
+      fill(c, circleD(x, y, 0.9), '#fffbeb');
+    });
+  } },
+  bramble: { box: [28, 28, 28, 12], sh: [18, 5.8], draw: (c, r, v) => {
+    const L = v ? LEAF.pine : LEAF.oak;
+    for (const [x, y, q] of [[-12, -3, 8.2], [12, -3, 8], [-4, -4, 9.4], [5, -4, 9], [-8, -10, 7.6], [1, -13, 8.2], [8, -10, 7.2]]) {
+      part(c, scallop(x, y, q, q * 0.78, 8, r), mix(L[0], L[2], 0.25 - y / 22), {
+        sh: 2.2, hi: 0, ink: 0.72, inkCol: dark(L[0], 0.35), dark: L[0],
+        inside: (k) => leafDabs(k, x - 2, y - 3, q * 0.72, q * 0.54, 7, L[3], r),
+      });
+    }
+    for (const [x, y] of [[-10, -8], [2, -14], [9, -7], [-2, -6]]) fill(c, circleD(x, y, 1.6), v ? '#a78bfa' : '#f43f5e');
+  } },
+  reeds: { box: [22, 32, 22, 10], sh: [12, 4], draw: (c) => {
+    const stalks = [[-8, 20, -12], [-4, 26, -6], [0, 28, 1], [4, 24, 7], [8, 19, 12]];
+    for (const [x, h, tx] of stalks) {
+      line(c, `M${x} 3Q${(x + tx) * 0.5} ${-h * 0.5} ${tx} ${-h}`, '#2d6847', 2.1);
+      line(c, `M${x} 3Q${(x + tx) * 0.5} ${-h * 0.5} ${tx} ${-h}`, '#7ab660', 0.9);
+    }
+    for (const [tx, h] of [[-6, 22], [1, 25], [7, 20]]) {
+      part(c, `M${tx - 2} ${-h + 5}C${tx - 2} ${-h - 2} ${tx + 2} ${-h - 2} ${tx + 2} ${-h + 5}Z`, '#6f4228', { sh: 0.8, ink: 0.55 });
+    }
+  } },
+  mushroom_log: { box: [24, 20, 24, 10], sh: [16, 5], draw: (c) => {
+    part(c, 'M-15 3C-14 -3 -11 -7 -7 -7H11C14 -7 16 -3 15 3Q0 7 -15 3Z', '#6e4930', {
+      sh: 2.2, ink: 0.8, inside: (k) => line(k, 'M-10 -3H8M-8 1H11', '#3f2419', 1.0),
+    });
+    fill(c, 'M-11 -6C-6 -9 2 -9 7 -6C4 -3 -6 -3 -11 -6Z', '#589c4c');
+    for (const [mx, my, cap] of [[-8, -8, '#ef4444'], [-3, -10, '#f97316'], [6, -7, '#f8fafc']]) {
+      fill(c, `M${mx - 1.2} ${my + 4}V${my}H${mx + 1.2}V${my + 4}Z`, '#f5ebd6');
+      part(c, `M${mx - 4} ${my}C${mx - 4} ${my - 4.5} ${mx + 4} ${my - 4.5} ${mx + 4} ${my}Z`, cap, { sh: 0.8, ink: 0.5 });
+      fill(c, circleD(mx - 1.2, my - 1.8, 0.7), '#fff');
+      fill(c, circleD(mx + 1.4, my - 1.2, 0.6), '#fff');
+    }
+  } },
+  ember_bracken: { box: [24, 22, 24, 10], sh: [13, 4.4], draw: (c, r, v) => {
+    for (const [ang, len] of [[-0.9, 15], [-0.4, 18], [0.1, 19], [0.55, 17], [0.95, 14]]) {
+      c.save(); c.rotate(ang);
+      part(c, `M0 2C-3 ${(-len * 0.4).toFixed(1)} -3.2 ${(-len * 0.8).toFixed(1)} 0 ${(-len).toFixed(1)}C3.2 ${(-len * 0.8).toFixed(1)} 3 ${(-len * 0.4).toFixed(1)} 0 2Z`, v ? '#523438' : '#643832', {
+        sh: 1.2, ink: 0.65, inside: (k) => line(k, `M0 1V${(-len * 0.8).toFixed(1)}`, '#f97316', 0.9),
+      });
+      c.restore();
+    }
+  } },
+  glow_shroom: { box: [22, 26, 22, 10], sh: [14, 4.4], draw: (c, r, v) => {
+    const cap = v ? '#38bdf8' : '#34d399';
+    const hi = v ? '#bae6fd' : '#a7f3d0';
+    part(c, 'M-12 4L-9 -2H9L12 4Q0 7 -12 4Z', '#3b4a4e', { sh: 1.2 });
+    for (const [mx, my, rad, h] of [[-7, -10, 6.2, 11], [6, -8, 5.2, 9], [0, -16, 7.8, 17]]) {
+      fill(c, `M${mx - 1.6} ${my + h}V${my}H${mx + 1.6}V${my + h}Z`, '#cbd5e1');
+      part(c, `M${mx - rad} ${my}C${mx - rad} ${my - rad * 1.1} ${mx + rad} ${my - rad * 1.1} ${mx + rad} ${my}Z`, cap, { sh: 1.2, ink: 0.65 });
+      fill(c, circleD(mx - rad * 0.3, my - rad * 0.45, 1.3), hi);
+      fill(c, circleD(mx + rad * 0.25, my - rad * 0.28, 0.9), '#ffffff');
+    }
+  } },
+  prairie_tuft: { box: [24, 22, 24, 10], sh: [12, 3.8], draw: (c, r, v) => {
+    const col = v ? '#d4a246' : '#c28a38';
+    for (let i = -5; i <= 5; i++) {
+      const bx = i * 2.4;
+      const h = 9 + Math.abs(5 - Math.abs(i)) * 1.7 + r() * 4;
+      line(c, `M${bx.toFixed(1)} 2Q${(bx + i * 0.9).toFixed(1)} ${(-h * 0.5).toFixed(1)} ${(bx + i * 1.6).toFixed(1)} ${(-h).toFixed(1)}`, i % 2 ? col : '#f0ca6e', 1.8);
+    }
+    if (v === 0) for (const [x, y] of [[-6, -10], [2, -13], [8, -8]]) fill(c, circleD(x, y, 2), '#fb923c');
+  } },
+  kelp_frond: { box: [22, 32, 22, 10], sh: [12, 4], draw: (c, r, v) => {
+    const col = v ? '#2dd4bf' : '#38bdf8';
+    for (const [x, h, bend] of [[-6, 22, -4], [0, 27, 3], [6, 20, 5]]) {
+      line(c, `M${x} 3Q${x + bend} ${-h * 0.45} ${x - bend * 0.4} ${-h}`, '#0f3d4c', 4.2);
+      line(c, `M${x} 3Q${x + bend} ${-h * 0.45} ${x - bend * 0.4} ${-h}`, col, 2.3);
+      fill(c, circleD(x - bend * 0.4, -h, 2.1), '#e0f2fe');
+    }
+  } },
+  prism_fern: { box: [24, 24, 24, 10], sh: [13, 4.2], draw: (c, r, v) => {
+    const col = v ? '#c084fc' : '#67e8f9';
+    for (const [ang, len] of [[-0.9, 16], [-0.45, 20], [0.05, 21], [0.5, 19], [0.92, 15]]) {
+      c.save(); c.rotate(ang);
+      part(c, `M0 2L-3.2 ${(-len * 0.55).toFixed(1)}L0 ${(-len).toFixed(1)}L3.2 ${(-len * 0.55).toFixed(1)}Z`, col, {
+        sh: 1.2, ink: 0.7, dark: '#3b2470',
+        inside: (k) => line(k, `M0 1V${(-len * 0.85).toFixed(1)}`, '#ffffff', 0.9),
+      });
+      c.restore();
+    }
+  } },
+  frost_scrub: { box: [24, 22, 24, 10], sh: [14, 4.5], draw: (c, r, v) => {
+    const L = v ? LEAF.wind_pine : ['#4c626e', '#76929e', '#a4bcc2', '#e2f0f2'];
+    for (const [x, y, q] of [[-9, -3, 7.2], [9, -3, 7], [0, -5, 8.4], [-3, -10, 6.8], [4, -10, 6.4]]) {
+      part(c, scallop(x, y, q, q * 0.74, 8, r), mix(L[1], L[2], -y / 14), { sh: 2, hi: 0, ink: 0.72, dark: L[0] });
+    }
+    for (const [x, y] of [[-6, -7], [1, -11], [6, -6]]) fill(c, circleD(x, y, 1.5), '#e0f2fe');
   } },
   stump: { box: [18, 18, 18, 9], sh: [13, 4.6], draw: (c) => {
     part(c, 'M-13 4C-9 2 -9 -4 -8.4 -9L8.4 -9C8.6 -4 9 1 14 4Q0 7 -13 4Z', '#7d5233', { sh: 2.4, inside: (k) => line(k, 'M-4 -8V5M1 -8V6M5 -8V4', '#46291c', 1) });
@@ -188,11 +636,14 @@ export function rockSprite(p, ppu, style = 'default') {
     c.scale(v === 1 ? -s : s, s);
     const isBasalt = style === 'basalt';
     const isPrism = style === 'prism';
+    const isTrench = style === 'trench';
     const col = isBasalt
       ? ['#3e3138', '#4a3a40', '#332830'][v]
       : isPrism
         ? ['#5d547c', '#514970', '#685f8c'][v]
-        : ['#a08a74', '#94867e', '#ab9270'][v];
+        : isTrench
+          ? ['#385272', '#2f4768', '#415e7f'][v]
+          : ['#a08a74', '#94867e', '#ab9270'][v];
     part(c, 'M-30 10L-32 -6L-24 -22L-10 -34L6 -36L20 -26L30 -8L30 12L16 20L-8 21L-24 18Z', col, {
       sh: 6, hi: 1.4,
       inside: (k) => {
@@ -211,6 +662,11 @@ export function rockSprite(p, ppu, style = 'default') {
             fill(k, gemD(x, y, 2, 2.8), '#9be8ff');
             fill(k, gemD(x - 0.4, y - 0.6, 0.8, 1.2), '#ffffff');
           }
+        } else if (isTrench) {
+          for (const [x, y] of [[-17, 9], [15, 2], [-2, -3]]) {
+            fill(k, gemD(x, y, 2.1, 2.7), '#67e8f9');
+            fill(k, gemD(x - 0.4, y - 0.6, 0.8, 1.2), '#e0f2fe');
+          }
         } else {
           for (const [x, y] of [[-20, 12], [18, 4], [-3, -2]]) {
             fill(k, gemD(x, y, 2, 2.8), '#ffbe4a');
@@ -226,6 +682,10 @@ export function rockSprite(p, ppu, style = 'default') {
     } else if (isPrism) {
       part(c, 'M-24 -22C-20 -30 -14 -31 -10 -35C-4 -37 2 -38 6 -36C6 -32 1 -33 0 -29C-4 -30 -5 -26 -9 -27C-12 -22 -17 -25 -19 -20Z', '#473e6c', { sh: 1.4, ink: 0.7, inkCol: '#241d42' });
       part(c, 'M-34 21L-31 12L-24 11L-19 18L-21 22ZM18 23L21 14L29 13L33 21Z', dark(col, 0.1), { sh: 2 });
+    } else if (isTrench) {
+      // Deep-sea teal kelp-algae ridge cap & submerged slate rubble (no meadow grass)
+      part(c, 'M-24 -22C-20 -30 -14 -31 -10 -35C-4 -37 2 -38 6 -36C6 -32 1 -33 0 -29C-4 -30 -5 -26 -9 -27C-12 -22 -17 -25 -19 -20Z', '#266d78', { sh: 1.4, ink: 0.7, inkCol: '#143342' });
+      part(c, 'M-34 21L-31 12L-24 11L-19 18L-21 22ZM18 23L21 14L29 13L33 21Z', dark(col, 0.14), { sh: 2 });
     } else {
       part(c, 'M-24 -22C-20 -30 -14 -31 -10 -35C-4 -37 2 -38 6 -36C6 -32 1 -33 0 -29C-4 -30 -5 -26 -9 -27C-12 -22 -17 -25 -19 -20Z', '#7fa04a', { sh: 1.6, ink: 0.7, inkCol: '#33502c' });
       part(c, 'M-34 21L-31 12L-24 11L-19 18L-21 22ZM18 23L21 14L29 13L33 21Z', dark(col, 0.08), { sh: 2 });
@@ -547,7 +1007,7 @@ export function campSprite(biome, tierCol, boss, ppu) {
       shoals: '#6d9996', river: '#5a7f94', trench: '#3b5785',
       steppe: '#a67642', ember: '#7a3f34', caldera: '#52343c',
       gale: '#5f8a7c', crags: '#8a999a', ruins: '#5f4d8c',
-      prism: '#5b4ca0', sanctum: '#5a638f',
+      prism: '#5b4ca0', sanctum: '#5a638f', convergence: '#3c3468',
     }[biome] || '#8c6a42';
     if (boss) {
       for (const s of [-1, 1]) {

@@ -290,7 +290,7 @@ export const MAPS_ACT2B = [
       { id: 'm16_s9', x: 2060, y: 245, amount: 1375 },
     ],
     chests: [
-      chest({ id: 'm16_c1', x: 135, y: 180, label: 'Castaway Chest', guardedBy: null, silver: 1000, gold: 19, tome: 'tidal_detonate' }),
+      chest({ id: 'm16_c1', x: 135, y: 180, label: 'Castaway Chest', guardedBy: null, silver: 1200, gold: 34, mats: { tide_pearl: 5, prism_core: 3 } }),
       chest({ id: 'm16_c2', x: 2185, y: 180, label: 'Stormward Cache', guardedBy: null, silver: 1000, gold: 19, mats: { aether_dust: 8, prism_core: 5 } }),
       chest({ id: 'm16_c3', x: 2220, y: 1430, label: 'Captain\'s Log Box', guardedBy: null, silver: 1000, gold: 19, equip: 'abyssal_censer' }),
       chest({ id: 'm16_c4', x: 1085, y: 835, label: 'Heart of the Whirlpool', guardedBy: 'm16_guardian_1', silver: 1675, gold: 92, equip: 'maelstrom_locket', mats: { prism_core: 3, apex_sigil: 1 } }),
@@ -866,7 +866,7 @@ export const MAPS_ACT2B = [
       { id: 'm18_s9', x: 1190, y: 235, amount: 2000 },
     ],
     chests: [
-      chest({ id: 'm18_c1', x: 1830, y: 1985, label: 'Balloonist\'s Trunk', guardedBy: null, silver: 1475, gold: 21, tome: 'sky_flurry' }),
+      chest({ id: 'm18_c1', x: 1830, y: 1985, label: 'Balloonist\'s Trunk', guardedBy: null, silver: 1700, gold: 38, mats: { gale_plume: 6, prism_core: 4 } }),
       chest({ id: 'm18_c2', x: 160, y: 680, label: 'Cloud Shrine', guardedBy: null, silver: 1475, gold: 21, mats: { aether_dust: 9, prism_core: 5 } }),
       chest({ id: 'm18_c3', x: 1725, y: 335, label: 'Broken Halo', guardedBy: null, silver: 1475, gold: 21, equip: 'tempest_fangs' }),
       chest({ id: 'm18_c4', x: 1815, y: 850, label: 'Wyvern\'s Perch', guardedBy: 'm18_guardian_1', silver: 2450, gold: 102, equip: 'prism_scepter', mats: { prism_core: 4, apex_sigil: 2 } }),
@@ -1120,7 +1120,7 @@ export const MAPS_ACT2B = [
       { id: 'm19_s10', x: 2045, y: 260, amount: 2575 },
     ],
     chests: [
-      chest({ id: 'm19_c1', x: 2180, y: 1420, label: 'Lantern Reserve', guardedBy: null, silver: 1775, gold: 22, tome: 'shatter_nova' }),
+      chest({ id: 'm19_c1', x: 2180, y: 1420, label: 'Lantern Reserve', guardedBy: null, silver: 2100, gold: 44, mats: { prism_core: 5, apex_sigil: 2 } }),
       chest({ id: 'm19_c2', x: 2180, y: 280, label: 'Mirror Alcove', guardedBy: null, silver: 1775, gold: 22, mats: { aether_dust: 9, prism_core: 5 } }),
       chest({ id: 'm19_c3', x: 165, y: 1395, label: 'Shattered Frame', guardedBy: null, silver: 1775, gold: 22, equip: 'maelstrom_locket' }),
       chest({ id: 'm19_c4', x: 165, y: 305, label: 'Sphinx\'s Answer', guardedBy: 'm19_guardian_1', silver: 2975, gold: 107, equip: 'refraction_crown', mats: { prism_core: 4, apex_sigil: 2 } }),
@@ -1448,7 +1448,7 @@ export const MAPS_ACT2B = [
       { id: 'm20_s10', x: 1115, y: 1005, amount: 3125 },
     ],
     chests: [
-      chest({ id: 'm20_c1', x: 200, y: 330, label: 'Ember of the First Cycle', guardedBy: null, silver: 2150, gold: 23, tome: 'astral_judgment' }),
+      chest({ id: 'm20_c1', x: 200, y: 330, label: 'Ember of the First Cycle', guardedBy: null, silver: 2600, gold: 55, mats: { prism_core: 6, apex_sigil: 4 } }),
       chest({ id: 'm20_c2', x: 260, y: 1460, label: 'Feather of the First Cycle', guardedBy: null, silver: 2150, gold: 23, mats: { prism_core: 8, apex_sigil: 4 } }),
       chest({ id: 'm20_c3', x: 2230, y: 1500, label: 'Stone of the First Cycle', guardedBy: null, silver: 2150, gold: 23, equip: 'sovereign_mail' }),
       chest({ id: 'm20_c4', x: 2290, y: 290, label: 'Worldserpent\'s Egg', guardedBy: 'm20_guardian_1', silver: 3600, gold: 112, equip: 'worldheart_crest', mats: { prism_core: 5, apex_sigil: 2 } }),

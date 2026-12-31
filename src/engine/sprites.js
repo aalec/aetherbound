@@ -4,6 +4,16 @@ import {
 } from './artkit.js';
 import { FOES, FOE_PAL } from './foeArt.js';
 import { HERO_ART } from './heroArt.js';
+import {
+  drawD1Foe, drawD1FoeBust, drawD1Hero, drawD1Portrait, hasD1Foe, hasD1Hero, registerD1HeroPack,
+} from './d1Art.js';
+import { ACT1_HERO_PACK } from './d1HeroesAct1.js';
+import { ACT2A_HERO_PACK } from './d1HeroesAct2a.js';
+import { ACT2B_HERO_PACK } from './d1HeroesAct2b.js';
+
+registerD1HeroPack(ACT1_HERO_PACK);
+registerD1HeroPack(ACT2A_HERO_PACK);
+registerD1HeroPack(ACT2B_HERO_PACK);
 
 /**
  * Sprite pipeline
@@ -548,19 +558,52 @@ export function drawCharacterBody(ctx, x, y, unit = {}, scale = 1, facingRight =
   const breath = isPortrait ? 0 : Math.sin(time * 2.4 + phase);
   if (!isEnemy && !opts.silhouette) drawTierBack(ctx, tier, el, time + phase);
 
-  const n = moving ? WALK_FRAMES : IDLE_FRAMES;
-  const turn = moving ? walkPhase / TAU : isPortrait ? 0.1 : time / IDLE_PERIOD + phase * 0.37;
-  const frame = ((Math.floor((turn - Math.floor(turn)) * n) % n) + n) % n;
-  const ppu = Math.min(6, Math.max(0.75, Math.ceil(pixelScale(ctx) * 4 - 0.05) / 4));
-  const { canvas, box } = getFrame(look, frame, moving, ppu, flash, !!opts.silhouette);
+  const inBattle = !!opts.inBattle;
+  const useD1Hero = !isEnemy && !opts.silhouette && !isPortrait && hasD1Hero(look.hero);
+  const useD1Foe = isEnemy && !opts.silhouette && !isPortrait && hasD1Foe(unit);
 
-  ctx.save();
-  // Breathe and lean about the feet so soles stay planted
-  ctx.translate(0, 20 + bobY);
-  ctx.scale(dir * (1 - breath * 0.006), 1 + breath * 0.014);
-  if (moving) ctx.rotate(0.05);
-  ctx.drawImage(canvas, -box.l, -box.t - 20, canvas.width / ppu, canvas.height / ppu);
-  ctx.restore();
+  if (useD1Hero) {
+    const px = Math.min(3, Math.max(1.25, pixelScale(ctx)));
+    const figScale = inBattle ? 0.78 : 0.6;
+    const attackPose = opts.attackPose ?? (unit.lunge && unit.lunge > 0.05 ? Math.min(1, unit.lunge * 1.4) : 0);
+    ctx.save();
+    if (flash) ctx.filter = 'brightness(2.3) saturate(0.2)';
+    drawD1Hero(ctx, look.hero, 0, 20 + bobY, figScale, time, {
+      facing: dir,
+      phase: moving ? walkPhase : null,
+      attack: attackPose,
+      slot: inBattle ? `b_${unit.uid || unit.slot || 0}` : `m_${unit.uid || look.hero}`,
+      px,
+    });
+    ctx.restore();
+  } else if (useD1Foe) {
+    const px = Math.min(3, Math.max(1.25, pixelScale(ctx)));
+    const foeScale = inBattle ? 1.28 : 1.04;
+    ctx.save();
+    if (flash) ctx.filter = 'brightness(2.3) saturate(0.2)';
+    drawD1Foe(ctx, unit, 0, 20 + bobY, foeScale, time + phase * 0.5, {
+      facing: dir,
+      hurt: unit.hitFlash || 0,
+      slot: inBattle ? `bf_${unit.uid || unit.slot || 0}` : `mf_${unit.name || 'foe'}`,
+      px,
+    });
+    ctx.restore();
+  } else {
+    const n = moving ? WALK_FRAMES : IDLE_FRAMES;
+    const turn = moving ? walkPhase / TAU : isPortrait ? 0.1 : time / IDLE_PERIOD + phase * 0.37;
+    const frame = ((Math.floor((turn - Math.floor(turn)) * n) % n) + n) % n;
+    const ppu = Math.min(6, Math.max(0.75, Math.ceil(pixelScale(ctx) * 4 - 0.05) / 4));
+    const { canvas, box } = getFrame(look, frame, moving, ppu, flash, !!opts.silhouette);
+    const boost = inBattle && !isPortrait ? (isEnemy ? (isBossLook ? 1.08 : 1.18) : 1.22) : 1;
+
+    ctx.save();
+    // Breathe and lean about the feet so soles stay planted
+    ctx.translate(0, 20 + bobY);
+    ctx.scale(dir * boost * (1 - breath * 0.006), boost * (1 + breath * 0.014));
+    if (moving) ctx.rotate(0.05);
+    ctx.drawImage(canvas, -box.l, -box.t - 20, canvas.width / ppu, canvas.height / ppu);
+    ctx.restore();
+  }
 
   if (!isEnemy && !opts.silhouette) drawTierFront(ctx, tier, el, time + phase);
   if (!isPortrait && !flash) drawStatusOverlays(ctx, unit, time, dir);
@@ -710,7 +753,12 @@ export function renderCharacterAvatarCanvas(charDef, tier = 1, size = 48, opts =
   const ax = size * 0.5 - fr.cx * s * face;
   const ay = size * 0.5 - fr.cy * s;
 
-  if (meta.silhouette) {
+  const heroKey = !meta.isEnemy ? resolveHeroKey(unitProxy) : null;
+  if (!meta.silhouette && heroKey && hasD1Hero(heroKey)) {
+    drawD1Portrait(ctx, heroKey, 0, 0, size, size, 0.35, [15, 10, 96]);
+  } else if (!meta.silhouette && meta.isEnemy && hasD1Foe(unitProxy)) {
+    drawD1FoeBust(ctx, unitProxy, size);
+  } else if (meta.silhouette) {
     const cut = makeCanvas(size * dpr, size * dpr);
     const sctx = cut.getContext('2d');
     sctx.scale(dpr, dpr);
@@ -733,7 +781,7 @@ export function renderCharacterAvatarCanvas(charDef, tier = 1, size = 48, opts =
   // 3. Vignette, and an ascension star at Tier 4+
   const vig = ctx.createRadialGradient(size * 0.5, size * 0.44, size * 0.36, size * 0.5, size * 0.5, size * 0.76);
   vig.addColorStop(0, 'rgba(10,5,24,0)');
-  vig.addColorStop(1, 'rgba(10,5,24,.62)');
+  vig.addColorStop(1, 'rgba(10,5,24,.48)');
   ctx.fillStyle = vig;
   ctx.fillRect(0, 0, size, size);
   if (lit && !meta.isEnemy && meta.clampedTier >= 4) {

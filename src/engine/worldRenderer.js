@@ -15,6 +15,7 @@ import {
   biomeIdAt, drawTerrain, drawTerrainMinimap, getObstacleShapes, isInsideObstacle, isOpenGround, nearRiver,
   onPassage, riverShape, surfacePattern,
 } from './worldTerrain.js';
+import { TOWER_PORTAL } from '../data/tower.js';
 
 const TIER_COLORS = {
   1: '#5fdc8a',
@@ -45,21 +46,52 @@ const AMBIENT = {
 };
 
 const BIOME_DECOR_KINDS = {
-  meadow:  ['bush', 'bush', 'stump', 'bush'],
-  cavern:  ['stalagmite', 'stalagmite', 'crystal', 'bush'],
-  quarry:  ['pine', 'pine', 'stump'],
-  shoals:  ['coral', 'coral', 'bush'],
-  river:   ['bush', 'pine', 'bush'],
-  trench:  ['coral', 'crystal', 'coral'],
-  steppe:  ['scrub', 'scrub', 'stump'],
-  ember:   ['dead', 'basalt', 'basalt', 'dead'],
-  caldera: ['basalt', 'dead', 'basalt'],
-  gale:    ['pine', 'pine', 'bush'],
-  crags:   ['pine', 'basalt', 'scrub'],
-  ruins:   ['column', 'crystal', 'column', 'crystal'],
-  prism:   ['crystal', 'column', 'crystal'],
-  sanctum: ['column', 'crystal', 'column'],
+  meadow:  ['bush', 'fern', 'wildflower', 'bramble', 'bush', 'fern', 'wildflower', 'mushroom_log', 'stump'],
+  cavern:  ['stalagmite', 'glow_shroom', 'crystal', 'fern', 'glow_shroom', 'mushroom_log'],
+  quarry:  ['pine', 'bramble', 'fern', 'stump', 'wildflower'],
+  shoals:  ['coral', 'reeds', 'bush', 'kelp_frond', 'wildflower', 'fern'],
+  river:   ['reeds', 'fern', 'bush', 'wildflower', 'pine'],
+  trench:  ['kelp_frond', 'coral', 'glow_shroom', 'crystal', 'kelp_frond'],
+  steppe:  ['prairie_tuft', 'scrub', 'prairie_tuft', 'ember_bracken', 'stump'],
+  ember:   ['dead', 'basalt', 'ember_bracken', 'basalt', 'ember_bracken', 'dead'],
+  caldera: ['basalt', 'dead', 'ember_bracken', 'basalt'],
+  gale:    ['pine', 'fern', 'wildflower', 'frost_scrub', 'bush'],
+  crags:   ['pine', 'frost_scrub', 'basalt', 'scrub', 'bramble'],
+  ruins:   ['column', 'crystal', 'prism_fern', 'wildflower'],
+  prism:   ['crystal', 'prism_fern', 'column', 'prism_fern'],
+  sanctum: ['column', 'prism_fern', 'crystal', 'wildflower'],
 };
+
+const RIDGE_TREE_POOLS = {
+  meadow:  ['pine', 'oak', 'bluepine', 'birch', 'willow', 'maple', 'blossom', 'oak'],
+  shoals:  ['palm', 'willow', 'palm', 'blossom'],
+  river:   ['willow', 'birch', 'oak', 'pine'],
+  steppe:  ['acacia', 'acacia', 'maple', 'gold'],
+  gale:    ['wind_pine', 'pine', 'birch', 'bluepine'],
+  crags:   ['wind_pine', 'bluepine', 'pine'],
+  ember:   ['ash', 'ash', 'ash'],
+  caldera: ['ash', 'ash', 'ash'],
+  quarry:  ['pine', 'bluepine', 'oak'],
+  prism:   ['crystal_tree', 'crystal_tree', 'blossom'],
+  ruins:   ['crystal_tree', 'sanctum_oak', 'birch'],
+  sanctum: ['sanctum_oak', 'sanctum_oak', 'crystal_tree'],
+  trench:  ['kelp_tree', 'kelp_tree', 'crystal_tree'],
+};
+
+function pointInPoly(x, y, pts) {
+  let inside = false;
+  for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
+    const xi = pts[i][0], yi = pts[i][1], xj = pts[j][0], yj = pts[j][1];
+    if (((yi > y) !== (yj > y)) && (x < ((xj - xi) * (y - yi)) / (yj - yi + 1e-9) + xi)) inside = !inside;
+  }
+  return inside;
+}
+
+function insideCliffInset(x, y, pts, pad = 26) {
+  return pointInPoly(x, y, pts)
+    && pointInPoly(x - pad, y, pts) && pointInPoly(x + pad, y, pts)
+    && pointInPoly(x, y - pad, pts) && pointInPoly(x, y + pad, pts);
+}
 
 function inferEnemyShape(u) {
   if (u.shape) return u.shape;
@@ -115,7 +147,7 @@ function buildDecor(map) {
   const town = map.town;
   const spawn = map.spawn;
 
-  const r = rng(hashMapId(map.id || 'map_1'));
+  const r = rng(hashMapId((map.id || 'map_1') + '_d1'));
   const out = [];
   const busy = [
     ...props.filter((p) => p && p.r).map((p) => [p.x, p.y, p.r + 44]),
@@ -127,21 +159,83 @@ function buildDecor(map) {
   if (town && town.radius) busy.push([town.x, town.y, town.radius + 50]);
   if (spawn) busy.push([spawn.x, spawn.y, 54]);
 
-  const targetCount = Math.min(160, Math.max(70, Math.round((mapW * mapH) / 16000)));
+  const targetCount = Math.min(108, Math.max(48, Math.round((mapW * mapH) / 23000)));
   for (let i = 0; i < targetCount * 10 && out.length < targetCount; i++) {
     const x = 32 + r() * (mapW - 64);
     const y = 60 + r() * (mapH - 86);
     const pick = r();
-    const v = r() < 0.5 ? 0 : 1;
+    const v = (r() * 4) | 0;
     if (!isOpenGround(x, y, 24, map)) continue;
     if (isInsideObstacle(x, y, map, 24)) continue;
-    if (onPassage(x, y, 20, map)) continue;
+    if (onPassage(x, y, 22, map)) continue;
     if (busy.some(([bx, by, br]) => Math.hypot(x - bx, y - by) < br)) continue;
-    if (out.some((d) => Math.hypot(d.x - x, d.y - y) < 62)) continue;
+    if (out.some((d) => Math.hypot(d.x - x, d.y - y) < 82)) continue;
     const biome = biomeIdAt(x, y, map);
     const list = BIOME_DECOR_KINDS[biome] || BIOME_DECOR_KINDS.meadow;
     const kind = list[(pick * list.length) | 0];
-    out.push({ x, y, kind, v: kind === 'bush' ? (biome === 'meadow' ? v : 2) : v });
+    out.push({ x, y, kind, v: kind === 'bush' ? v : (v % 3) });
+  }
+
+  // Sparse biome-appropriate cliff-top understory accents along elevated ridges
+  const cliffs = (map.obstacles || []).filter((o) => o && o.shape === 'poly' && o.kind === 'cliff' && o.points?.length >= 3);
+  for (const cl of cliffs) {
+    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+    for (const [px, py] of cl.points) {
+      if (px < minX) minX = px; if (px > maxX) maxX = px;
+      if (py < minY) minY = py; if (py > maxY) maxY = py;
+    }
+    const tries = Math.min(18, Math.max(4, Math.round(((maxX - minX) * (maxY - minY)) / 20000)));
+    for (let i = 0; i < tries; i++) {
+      const x = minX + 22 + r() * Math.max(4, maxX - minX - 44);
+      const y = minY + 22 + r() * Math.max(4, maxY - minY - 44);
+      if (r() > 0.55) continue;
+      if (!insideCliffInset(x, y, cl.points, 24)) continue;
+      if (out.some((d) => Math.hypot(d.x - x, d.y - y) < 92)) continue;
+      const b = biomeIdAt(x, y, map);
+      const kinds = (b === 'ember' || b === 'caldera') ? ['ember_bracken', 'basalt', 'dead']
+        : b === 'steppe' ? ['prairie_tuft', 'scrub', 'ember_bracken']
+        : b === 'cavern' ? ['stalagmite', 'glow_shroom', 'crystal']
+        : (b === 'prism' || b === 'sanctum' || b === 'ruins') ? ['prism_fern', 'crystal', 'column']
+        : (b === 'crags' || b === 'gale') ? ['frost_scrub', 'pine', 'bramble']
+        : b === 'trench' ? ['kelp_frond', 'coral', 'glow_shroom']
+        : ['bramble', 'fern', 'bush', 'wildflower'];
+      out.push({ x, y, kind: kinds[(r() * kinds.length) | 0], v: (r() * 4) | 0 });
+    }
+  }
+  return out;
+}
+
+/** Sparse scenic woodland accents crowning elevated polygon cliff plateaus (never blocking paths). */
+function buildRidgeTrees(map) {
+  if (map.theme === 'cavern') return [];
+  const r = rng(hashMapId((map.id || 'map_1') + '_ridge_d1'));
+  const cliffs = (map.obstacles || []).filter((o) => o && o.shape === 'poly' && o.kind === 'cliff' && o.points?.length >= 3);
+  const existing = (map.props || []).filter((p) => p.type === 'tree');
+  const town = map.town;
+  const out = [];
+  for (const cl of cliffs) {
+    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+    for (const [px, py] of cl.points) {
+      if (px < minX) minX = px; if (px > maxX) maxX = px;
+      if (py < minY) minY = py; if (py > maxY) maxY = py;
+    }
+    const area = (maxX - minX) * (maxY - minY);
+    const want = Math.min(5, Math.max(1, Math.round(area / 52000)));
+    let placed = 0;
+    for (let i = 0; i < want * 8 && placed < want; i++) {
+      const x = minX + 26 + r() * Math.max(4, maxX - minX - 52);
+      const y = minY + 26 + r() * Math.max(4, maxY - minY - 52);
+      if (!insideCliffInset(x, y, cl.points, 30)) continue;
+      if (town && Math.hypot(x - town.x, y - town.y) < town.radius + 64) continue;
+      if (existing.some((t) => Math.hypot(t.x - x, t.y - y) < 82)) continue;
+      if (out.some((t) => Math.hypot(t.x - x, t.y - y) < 98)) continue;
+      const biome = biomeIdAt(x, y, map);
+      if (biome === 'cavern') continue;
+      const pool = RIDGE_TREE_POOLS[biome] || RIDGE_TREE_POOLS.meadow;
+      const species = pool[(r() * pool.length) | 0];
+      out.push({ type: 'tree', x, y, r: 21 + ((r() * 6) | 0), species, ridge: true });
+      placed++;
+    }
   }
   return out;
 }
@@ -166,6 +260,8 @@ export class WorldRenderer {
     this._labels = [];
 
     this._decor = null;
+    this._ridgeTrees = [];
+    this._trackerRect = { right: 240, bottom: 72 };
     this._ambientSeeds = this._buildAmbientSeeds();
     this._vignette = null;
     this._minimapArt = null;
@@ -191,6 +287,7 @@ export class WorldRenderer {
       this._activeMapId = map.id;
       this._currentMap = map;
       this._decor = buildDecor(map);
+      this._ridgeTrees = buildRidgeTrees(map);
       this._minimapArt = null;
       this._pools = new Map();
       this.trail = [];
@@ -458,7 +555,7 @@ export class WorldRenderer {
 
     // 2. Base Camp / Town courtyard (buildings join the Y-sorted layer below)
     const townVisible = !!(town && inView(town.x, town.y, (town.radius || TOWN_R) + 150));
-    if (townVisible) this.drawTown(ctx, town, time);
+    if (townVisible) this.drawTown(ctx, town, time, map);
 
     // Subtle dashed/pulsing energy tethers connecting Guardians to their Warded Chests
     this._drawGuardianTethers(ctx, state, map, time, inView);
@@ -487,13 +584,20 @@ export class WorldRenderer {
       drawables.push({
         y: p.y + (p.type === 'tree' ? 16 : 12),
         draw: () => {
-          if (p.type === 'tree') this._drawTree(ctx, p, time, ppu);
+          if (p.type === 'tree') this._drawTree(ctx, p, time, ppu, map);
           else if (p.type === 'rock') this._drawRock(ctx, p, ppu, map);
           else if (p.type === 'pillar') this._drawPillar(ctx, p, time, ppu);
           else if (p.type === 'crystal') drawCrystal(ctx, p.x, p.y, p.r || 24, time, ppu);
           else drawWindSpire(ctx, p.x, p.y, p.r || 24, time, ppu);
         },
       });
+    }
+
+    if (this._ridgeTrees?.length) {
+      for (const rt of this._ridgeTrees) {
+        if (!inView(rt.x, rt.y, 130)) continue;
+        drawables.push({ y: rt.y + 16, draw: () => this._drawTree(ctx, rt, time, ppu, map) });
+      }
     }
 
     if (!this._decor) this._decor = buildDecor(map);
@@ -599,19 +703,25 @@ export class WorldRenderer {
       y: py + 12,
       draw: () => {
         const pulse = 0.75 + Math.sin(time * 4) * 0.25;
-        ctx.strokeStyle = 'rgba(16, 12, 40, 0.4)';
-        ctx.lineWidth = 4;
+        // High-contrast dark outer backing ring so player reads immediately on bright sand/shoals
+        ctx.strokeStyle = 'rgba(10, 16, 20, 0.85)';
+        ctx.lineWidth = 4.8;
         ctx.beginPath();
         ctx.ellipse(px, py + 17, 25, 9.5, 0, 0, TAU);
         ctx.stroke();
-        ctx.strokeStyle = `rgba(150, 230, 255, ${0.55 + 0.4 * pulse})`;
-        ctx.lineWidth = 1.8;
+        ctx.strokeStyle = `rgba(140, 236, 255, ${0.78 + 0.22 * pulse})`;
+        ctx.lineWidth = 2.3;
         ctx.stroke();
-        ctx.fillStyle = '#d6f6ff';
+        ctx.fillStyle = '#dff8ff';
+        ctx.strokeStyle = 'rgba(10, 16, 20, 0.88)';
+        ctx.lineWidth = 2.4;
+        ctx.lineJoin = 'round';
         ctx.beginPath();
         ctx.moveTo(px + faceSign * 34, py + 17);
-        ctx.lineTo(px + faceSign * 27, py + 13.6);
-        ctx.lineTo(px + faceSign * 27, py + 20.4);
+        ctx.lineTo(px + faceSign * 26.5, py + 13.4);
+        ctx.lineTo(px + faceSign * 26.5, py + 20.6);
+        ctx.closePath();
+        ctx.stroke();
         ctx.fill();
 
         drawCharacterBody(ctx, px, py - 2, {
@@ -626,53 +736,203 @@ export class WorldRenderer {
           hitFlash: 0,
         }, 0.94, state.player.facing >= 0, time, { moving: isMoving, walkPhase });
 
-        this._labels.push(() => {
-          ctx.save();
-          ctx.font = `700 9.5px ${UI_FONT}`;
-          const labelW = Math.max(60, Math.ceil(ctx.measureText(leadDef.name).width) + 18);
-          const ty = py - ((leadInst.tier || 1) >= 5 ? 65 : 58);
-          if (!this._overlapsMinimap(px, ty, labelW / 2, 0, 16, mmRect)) {
-            this._plate(ctx, px - labelW / 2, ty, labelW, 16, 'rgba(56, 189, 248, 0.55)', 5);
-            ctx.fillStyle = '#f1f5f9';
-            ctx.textAlign = 'center';
-            ctx.fillText(leadDef.name, px, ty + 11.4);
-          }
-          ctx.restore();
+        this._labels.push({
+          priority: 1,
+          draw: (placedLabels) => {
+            ctx.save();
+            ctx.font = `700 9.5px ${UI_FONT}`;
+            const labelW = Math.max(60, Math.ceil(ctx.measureText(leadDef.name).width) + 18);
+            const prefY = py - ((leadInst.tier || 1) >= 5 ? 65 : 58);
+            const altY = py + 28;
+            const ty = this._placeLabelBox(placedLabels, px, prefY, labelW, 16, mmRect, altY);
+            if (ty !== null) {
+              this._plate(ctx, px - labelW / 2, ty, labelW, 16, 'rgba(56, 189, 248, 0.65)', 5);
+              ctx.fillStyle = '#f8fafc';
+              ctx.textAlign = 'center';
+              ctx.fillText(leadDef.name, px, ty + 11.4);
+            }
+            ctx.restore();
+          },
         });
       },
     });
+
+    // Aether Spire Infinite Tower Portal at the crown of Map 20
+    if (map.id === TOWER_PORTAL.mapId) {
+      const tx = TOWER_PORTAL.x;
+      const ty = TOWER_PORTAL.y;
+      const bestF = state.tower?.highestFloor || 0;
+      drawables.push({
+        y: ty,
+        draw: () => {
+          ctx.save();
+          const pulse = 0.85 + Math.sin(time * 3.2) * 0.15;
+          // Ground prismatic shadow & summoning runes
+          ctx.save();
+          ctx.translate(tx, ty + 6);
+          ctx.scale(1, 0.48);
+          glow(ctx, 0, 0, 56 * pulse, '#e879f9', 0.42);
+          glow(ctx, 0, 0, 34 * pulse, '#facc15', 0.34);
+          ctx.strokeStyle = 'rgba(232, 121, 249, 0.72)';
+          ctx.lineWidth = 2.2;
+          ctx.beginPath();
+          ctx.arc(0, 0, 34, 0, TAU);
+          ctx.stroke();
+          ctx.strokeStyle = 'rgba(250, 204, 21, 0.65)';
+          ctx.lineWidth = 1.4;
+          ctx.beginPath();
+          ctx.arc(0, 0, 24, time * 1.1, time * 1.1 + TAU * 0.72);
+          ctx.stroke();
+          ctx.restore();
+
+          // Floating prismatic monolith obelisk
+          const hoverY = Math.sin(time * 2.6) * 4;
+          const grad = ctx.createLinearGradient(tx - 16, ty - 52 + hoverY, tx + 16, ty + 4 + hoverY);
+          grad.addColorStop(0, '#fef08a');
+          grad.addColorStop(0.45, '#e879f9');
+          grad.addColorStop(1, '#38bdf8');
+          ctx.fillStyle = grad;
+          ctx.strokeStyle = '#0f172a';
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.moveTo(tx, ty - 56 + hoverY);
+          ctx.lineTo(tx + 16, ty - 26 + hoverY);
+          ctx.lineTo(tx, ty - 2 + hoverY);
+          ctx.lineTo(tx - 16, ty - 26 + hoverY);
+          ctx.closePath();
+          ctx.fill();
+          ctx.stroke();
+
+          // Orbiting shards
+          for (let k = 0; k < 3; k++) {
+            const ang = time * 2.1 + (k * TAU) / 3;
+            const sx = tx + Math.cos(ang) * 26;
+            const sy = ty - 26 + Math.sin(ang) * 10 + hoverY * 0.5;
+            ctx.fillStyle = k === 0 ? '#facc15' : k === 1 ? '#e879f9' : '#38bdf8';
+            ctx.beginPath();
+            ctx.arc(sx, sy, 3.2, 0, TAU);
+            ctx.fill();
+          }
+          ctx.restore();
+
+          this._labels.push({
+            priority: 2,
+            draw: (placedLabels) => {
+              ctx.save();
+              ctx.font = `700 10px ${UI_FONT}`;
+              const text = bestF > 0 ? `✦ Aether Spire · Best F${bestF}` : '✦ Aether Spire · Floor 1';
+              const lw = Math.ceil(ctx.measureText(text).width) + 18;
+              const tyPos = this._placeLabelBox(placedLabels, tx, ty - 74, lw, 18, mmRect, ty + 20);
+              if (tyPos !== null) {
+                this._plate(ctx, tx - lw / 2, tyPos, lw, 18, 'rgba(232, 121, 249, 0.85)', 6);
+                ctx.fillStyle = '#fde68a';
+                ctx.textAlign = 'center';
+                ctx.fillText(text, tx, tyPos + 12.6);
+              }
+              ctx.restore();
+            },
+          });
+        },
+      });
+    }
 
     this._labels = [];
     drawables.sort((a, b) => a.y - b.y);
     for (const d of drawables) d.draw();
 
-    // Name plates always read cleanly on top of scenery
-    for (const label of this._labels) label();
-
     if (townVisible) this._drawTownMotes(ctx, town, time);
     ctx.restore();
 
-    // 4. Screen-space atmosphere
+    // 4. Screen-space atmosphere (drawn BEFORE deferred nameplates so wind/motes never slice across text)
     const activeBiome = this.getBiomeAt(state.player.x, state.player.y, map);
     this._drawCloudShadows(ctx, viewW, viewH, time);
     this._drawAmbientParticles(ctx, activeBiome.id, viewW, viewH, time);
     this._drawVignette(ctx, viewW, viewH);
 
-    // 5. Minimap (top-right), Story + Exploration tracker (top-left), action prompt (bottom centre)
+    // 5. Minimap (top-right) & Story + Exploration tracker (top-left) — updates _trackerRect before label placement
     this.drawMinimap(ctx, state, map, viewW, viewH, time);
     this._drawQuestTracker(ctx, state, map, viewW, mmRect, time);
+
+    // 6. Deferred priority-sorted world nameplates (with per-frame bounding-box collision avoidance)
+    if (this._labels.length) {
+      const placedLabels = [];
+      if (nearbyPrompt) {
+        placedLabels.push({
+          left: viewW / 2 - 140,
+          right: viewW / 2 + 140,
+          top: viewH - 50,
+          bottom: viewH - 8,
+        });
+      }
+      this._labels.sort((a, b) => (a.priority ?? 5) - (b.priority ?? 5));
+      ctx.save();
+      ctx.translate(-Math.round(this.camX), -Math.round(this.camY));
+      for (const item of this._labels) {
+        if (typeof item === 'function') item(placedLabels);
+        else item.draw(placedLabels);
+      }
+      ctx.restore();
+    }
+
     if (nearbyPrompt) this._drawPromptPill(ctx, nearbyPrompt, viewW, viewH, time);
   }
 
   /** Clean flat dark-slate pill with a single subtle 1px border. */
-  _plate(ctx, x, y, w, h, border, r = 6) {
-    ctx.fillStyle = PANEL;
+  _plate(ctx, x, y, w, h, border, r = 6, fill = PANEL) {
+    ctx.fillStyle = fill;
     ctx.beginPath();
     ctx.roundRect(x, y, w, h, r);
     ctx.fill();
     ctx.strokeStyle = border || 'rgba(148, 163, 184, 0.35)';
     ctx.lineWidth = 1;
     ctx.stroke();
+  }
+
+  /**
+   * Resolve a collision-free world Y for a world-space label pill so labels never stack
+   * over higher-priority plates, HUD tracker, minimap, or viewport edges.
+   */
+  _placeLabelBox(placedLabels, worldCenterX, prefTopY, w, h, mmRect, altTopY = null) {
+    const camX = Math.round(this.camX);
+    const camY = Math.round(this.camY);
+    const halfW = w / 2;
+    const padX = 4;
+    const padY = 3;
+    const step = h + 4;
+    const candidates = [prefTopY];
+    if (altTopY !== null && altTopY !== undefined) candidates.push(altTopY);
+    candidates.push(
+      prefTopY - step,
+      prefTopY + step,
+      prefTopY - step * 2,
+      prefTopY + step * 2,
+      prefTopY - step * 3,
+      prefTopY + step * 3
+    );
+    if (altTopY !== null && altTopY !== undefined) {
+      candidates.push(altTopY + step, altTopY - step);
+    }
+
+    for (const cy of candidates) {
+      if (this._overlapsMinimap(worldCenterX, cy, halfW + 2, -2, h + 2, mmRect)) continue;
+      const left = worldCenterX - halfW - camX;
+      const right = left + w;
+      const top = cy - camY;
+      const bottom = top + h;
+      let hit = false;
+      for (let i = 0; i < placedLabels.length; i++) {
+        const b = placedLabels[i];
+        if (left < b.right + padX && right > b.left - padX && top < b.bottom + padY && bottom > b.top - padY) {
+          hit = true;
+          break;
+        }
+      }
+      if (!hit) {
+        placedLabels.push({ left, right, top, bottom });
+        return cy;
+      }
+    }
+    return null;
   }
 
   /** Subtle dashed/pulsing arcane tether line connecting undefeated Guardians to their Warded Chest. */
@@ -885,6 +1145,11 @@ export class WorldRenderer {
   _drawPassages(ctx, map, viewW, viewH, time, ppu) {
     const passages = map.passages;
     if (!Array.isArray(passages) || !passages.length) return [];
+    const theme = map?.theme || 'meadow';
+    const element = map?.element || '';
+    const isTimber =
+      !['sanctum', 'prism', 'ruins', 'caldera', 'ember', 'trench', 'cavern', 'quarry'].includes(theme) &&
+      !['aether', 'prism', 'fire'].includes(element);
     const lifted = [];
     for (const p of passages) {
       if (!p) continue;
@@ -894,10 +1159,155 @@ export class WorldRenderer {
         p.x + w < this.camX - 60 || p.x > this.camX + viewW + 60 ||
         p.y + h < this.camY - 60 || p.y > this.camY + viewH + 60
       ) continue;
+      const kind = p.kind || 'bridge';
+      if (kind === 'bridge' || kind === 'causeway' || kind === 'ramp') {
+        this._drawStructureShadow(ctx, p.x, p.y, w, h, kind);
+      }
       const items = drawPassage(ctx, p, map, time, ppu);
       for (const it of items) lifted.push(it);
+      if (kind === 'bridge' || kind === 'causeway' || kind === 'ramp') {
+        const extra = this._drawPassageFinish(ctx, p, w, h, kind, isTimber && kind === 'bridge', theme);
+        if (extra) lifted.push(extra);
+      }
     }
     return lifted;
+  }
+
+  _drawStructureShadow(ctx, x, y, w, h, kind = 'bridge') {
+    ctx.save();
+    const drop = kind === 'ramp' ? 10 : 18;
+    const inset = kind === 'ramp' ? 2 : 6;
+    const grad = ctx.createLinearGradient(0, y + h - 3, 0, y + h + drop);
+    grad.addColorStop(0, 'rgba(7, 14, 24, 0.48)');
+    grad.addColorStop(0.55, 'rgba(7, 14, 24, 0.22)');
+    grad.addColorStop(1, 'rgba(7, 14, 24, 0)');
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.roundRect(x + inset, y + h - 3, Math.max(8, w - inset * 2), drop + 3, 6);
+    ctx.fill();
+    // Subtle ground ambient occlusion along side edges
+    ctx.fillStyle = 'rgba(7, 14, 24, 0.16)';
+    ctx.beginPath();
+    ctx.roundRect(x - 3, y + 2, w + 6, h + 2, 5);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  _drawEndCapPost(ctx, cx, cy, isTimber, theme = 'meadow') {
+    const pw = 9;
+    const ph = 14;
+    const x = cx - pw / 2;
+    const y = cy - ph + 3;
+    let body = isTimber ? '#7a5234' : '#737d8c';
+    let cap = isTimber ? '#a7774e' : '#a7b2c2';
+    let shade = isTimber ? '#4d311d' : '#4a5260';
+    if (!isTimber && (theme === 'ember' || theme === 'caldera')) {
+      body = '#52444a'; cap = '#7c656c'; shade = '#33282c';
+    } else if (!isTimber && (theme === 'prism' || theme === 'sanctum' || theme === 'ruins')) {
+      body = '#68628a'; cap = '#a296c8'; shade = '#433e5c';
+    } else if (!isTimber && (theme === 'shoals' || theme === 'steppe' || theme === 'quarry')) {
+      body = '#968770'; cap = '#c4b496'; shade = '#645847';
+    }
+    ctx.save();
+    // Contact shadow
+    ctx.fillStyle = 'rgba(8, 12, 20, 0.36)';
+    ctx.beginPath();
+    ctx.ellipse(cx, cy + 3, 6.2, 2.8, 0, 0, TAU);
+    ctx.fill();
+    // Post body
+    ctx.fillStyle = body;
+    ctx.beginPath();
+    ctx.roundRect(x, y, pw, ph, 2);
+    ctx.fill();
+    // Right bevel shade
+    ctx.fillStyle = shade;
+    ctx.fillRect(x + pw - 2.6, y + 2, 2.2, ph - 3);
+    // Top cap
+    ctx.fillStyle = cap;
+    ctx.beginPath();
+    ctx.roundRect(x - 1, y - 1.5, pw + 2, 4.4, 1.5);
+    ctx.fill();
+    // Crisp dark outline
+    ctx.strokeStyle = 'rgba(18, 16, 24, 0.85)';
+    ctx.lineWidth = 1.25;
+    ctx.beginPath();
+    ctx.roundRect(x, y, pw, ph, 2);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.roundRect(x - 1, y - 1.5, pw + 2, 4.4, 1.5);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  _drawPassageFinish(ctx, p, w, h, kind, isTimber, theme) {
+    const horiz = p.axis ? p.axis === 'h' : w >= h;
+    ctx.save();
+
+    // Subtle weathered stone/plank wear lines & sunlit edge bevel so passages read as finished stonework/timber
+    const step = kind === 'ramp' ? 11 : 14;
+    ctx.lineWidth = 1;
+    if (horiz) {
+      // Side stone curbs / railings along top & bottom edges
+      ctx.fillStyle = isTimber ? 'rgba(92, 58, 32, 0.55)' : 'rgba(42, 48, 58, 0.45)';
+      ctx.fillRect(p.x + 2, p.y, w - 4, 4.5);
+      ctx.fillRect(p.x + 2, p.y + h - 4.5, w - 4, 4.5);
+      ctx.fillStyle = 'rgba(255, 252, 240, 0.22)';
+      ctx.fillRect(p.x + 3, p.y + 0.8, w - 6, 1.4);
+      ctx.fillRect(p.x + 3, p.y + h - 4.2, w - 6, 1.2);
+      // Weathered tread/plank seams with warm highlight & recessed groove
+      for (let x = p.x + step; x < p.x + w - 4; x += step) {
+        ctx.strokeStyle = 'rgba(16, 18, 26, 0.24)';
+        ctx.beginPath();
+        ctx.moveTo(x, p.y + 4.5);
+        ctx.lineTo(x, p.y + h - 4.5);
+        ctx.stroke();
+        ctx.strokeStyle = 'rgba(255, 250, 236, 0.14)';
+        ctx.beginPath();
+        ctx.moveTo(x + 1.2, p.y + 5);
+        ctx.lineTo(x + 1.2, p.y + h - 5);
+        ctx.stroke();
+      }
+      // Subtle center worn path sheen
+      ctx.fillStyle = isTimber ? 'rgba(235, 200, 150, 0.08)' : 'rgba(236, 234, 224, 0.08)';
+      ctx.fillRect(p.x + 4, p.y + h * 0.28, w - 8, h * 0.44);
+    } else {
+      // Side curbs / stone balusters along left & right edges
+      ctx.fillStyle = isTimber ? 'rgba(92, 58, 32, 0.55)' : 'rgba(42, 48, 58, 0.45)';
+      ctx.fillRect(p.x, p.y + 2, 4.5, h - 4);
+      ctx.fillRect(p.x + w - 4.5, p.y + 2, 4.5, h - 4);
+      ctx.fillStyle = 'rgba(255, 252, 240, 0.22)';
+      ctx.fillRect(p.x + 0.8, p.y + 3, 1.4, h - 6);
+      ctx.fillRect(p.x + w - 3.6, p.y + 3, 1.2, h - 6);
+      // Horizontal stair treads / plank seams
+      for (let y = p.y + step; y < p.y + h - 4; y += step) {
+        ctx.strokeStyle = 'rgba(16, 18, 26, 0.28)';
+        ctx.beginPath();
+        ctx.moveTo(p.x + 4.5, y);
+        ctx.lineTo(p.x + w - 4.5, y);
+        ctx.stroke();
+        ctx.strokeStyle = 'rgba(255, 250, 236, 0.16)';
+        ctx.beginPath();
+        ctx.moveTo(p.x + 5, y + 1.2);
+        ctx.lineTo(p.x + w - 5, y + 1.2);
+        ctx.stroke();
+      }
+      ctx.fillStyle = isTimber ? 'rgba(235, 200, 150, 0.08)' : 'rgba(236, 234, 224, 0.08)';
+      ctx.fillRect(p.x + w * 0.28, p.y + 4, w * 0.44, h - 8);
+    }
+
+    // Far (north) corner end-cap posts drawn behind walkers
+    this._drawEndCapPost(ctx, p.x + 3.5, p.y + 3.5, isTimber, theme);
+    this._drawEndCapPost(ctx, p.x + w - 3.5, p.y + 3.5, isTimber, theme);
+    ctx.restore();
+
+    // Near (south) corner end-cap posts join Y-sorted lifted layer
+    return {
+      y: p.y + h + 1,
+      draw: () => {
+        this._drawEndCapPost(ctx, p.x + 3.5, p.y + h - 2.5, isTimber, theme);
+        this._drawEndCapPost(ctx, p.x + w - 3.5, p.y + h - 2.5, isTimber, theme);
+      },
+    };
   }
 
   _drawBridge(ctx, p, time, ppu, map = null) {
@@ -907,13 +1317,29 @@ export class WorldRenderer {
     const isTimber =
       !['sanctum', 'prism', 'ruins', 'caldera', 'ember', 'trench', 'cavern', 'quarry'].includes(theme) &&
       !['aether', 'prism', 'fire'].includes(element);
-    ctx.fillStyle = 'rgba(8, 26, 52, 0.42)';
-    ctx.fillRect(p.x + 18, p.y + p.h - 4, p.w - 36, 20);
+    this._drawStructureShadow(ctx, p.x, p.y, p.w, p.h, 'bridge');
     put(ctx, s.deck, p.x, p.y);
+    // Subtle top bevel & plank wear sheen on bridge deck
+    ctx.save();
+    ctx.fillStyle = isTimber ? 'rgba(255, 238, 205, 0.12)' : 'rgba(235, 240, 248, 0.12)';
+    ctx.fillRect(p.x + 6, p.y + 2, p.w - 12, 2);
+    for (let x = p.x + 16; x < p.x + p.w - 10; x += 16) {
+      ctx.strokeStyle = 'rgba(14, 16, 22, 0.16)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(x, p.y + 4);
+      ctx.lineTo(x, p.y + p.h - 4);
+      ctx.stroke();
+    }
+    this._drawEndCapPost(ctx, p.x + 3, p.y + 3, isTimber, theme);
+    this._drawEndCapPost(ctx, p.x + p.w - 3, p.y + 3, isTimber, theme);
+    ctx.restore();
     return {
       y: p.y + p.h - 2,
       draw: () => {
         put(ctx, s.front, p.x, p.y + p.h);
+        this._drawEndCapPost(ctx, p.x + 3, p.y + p.h - 2, isTimber, theme);
+        this._drawEndCapPost(ctx, p.x + p.w - 3, p.y + p.h - 2, isTimber, theme);
         if (isTimber) {
           for (const lx of [p.x + 2, p.x + p.w - 2]) {
             for (const ly of [p.y - 22, p.y + p.h - 24]) this._lantern(ctx, lx, ly, time);
@@ -1014,8 +1440,9 @@ export class WorldRenderer {
     }
   }
 
-  _drawTree(ctx, p, time, ppu) {
-    const s = treeSprites(p, ppu);
+  _drawTree(ctx, p, time, ppu, map = null) {
+    const biome = map ? biomeIdAt(p.x, p.y, map) : 'meadow';
+    const s = treeSprites(p, ppu, biome);
     const sway = Math.sin(time * 1.3 + p.x * 0.03) * 0.02 + Math.sin(time * 3.1 + p.y * 0.05) * 0.007;
     shadow(ctx, p.x + 5, p.y + 18, p.r * 1.5, p.r * 0.56, 0.3);
     put(ctx, s.trunk, p.x, p.y);
@@ -1032,13 +1459,20 @@ export class WorldRenderer {
     shadow(ctx, d.x + 2, d.y + 2, def.sh[0], def.sh[1], 0.28);
     ctx.save();
     ctx.translate(d.x, d.y);
-    if (d.kind === 'pine' || d.kind === 'bush' || d.kind === 'scrub') {
+    if (
+      d.kind === 'pine' || d.kind === 'bush' || d.kind === 'scrub' ||
+      d.kind === 'fern' || d.kind === 'wildflower' || d.kind === 'reeds' ||
+      d.kind === 'bramble' || d.kind === 'ember_bracken' || d.kind === 'prairie_tuft' ||
+      d.kind === 'kelp_frond' || d.kind === 'prism_fern' || d.kind === 'frost_scrub'
+    ) {
       ctx.transform(1, 0, Math.sin(time * 1.5 + d.x * 0.05) * 0.028, 1, 0, 0);
     }
     put(ctx, s, 0, 0);
     ctx.restore();
-    if (d.kind === 'crystal') {
-      glow(ctx, d.x, d.y - 18, 32, d.v ? '#7bd4ff' : '#ff8bea', 0.2 + Math.sin(time * 2 + d.x) * 0.07);
+    if (d.kind === 'crystal' || d.kind === 'prism_fern') {
+      glow(ctx, d.x, d.y - 16, 30, d.v ? '#7bd4ff' : '#ff8bea', 0.18 + Math.sin(time * 2 + d.x) * 0.06);
+    } else if (d.kind === 'glow_shroom') {
+      glow(ctx, d.x, d.y - 12, 26, d.v ? '#38bdf8' : '#34d399', 0.22 + Math.sin(time * 2.2 + d.y) * 0.06);
     }
   }
 
@@ -1048,7 +1482,9 @@ export class WorldRenderer {
       ? 'basalt'
       : (biome === 'prism' || biome === 'sanctum' || biome === 'ruins')
         ? 'prism'
-        : 'default';
+        : biome === 'trench'
+          ? 'trench'
+          : 'default';
     shadow(ctx, p.x + 3, p.y + 15, p.r * 1.22, p.r * 0.42, 0.34);
     put(ctx, rockSprite(p, ppu, style), p.x, p.y);
   }
@@ -1092,22 +1528,26 @@ export class WorldRenderer {
       ctx.fill(new Path2D(starD(node.x + Math.sin(i * 2.6 + node.y) * 15, node.y + 2 - t * 30, 1.4 + Math.sin(t * Math.PI) * 2.4, 0.22)));
     }
 
-    this._labels.push(() => {
-      ctx.save();
-      ctx.font = `600 9.5px ${UI_FONT}`;
-      const label = mat.name;
-      const tw = ctx.measureText(label).width + 18;
-      if (!this._overlapsMinimap(node.x, node.y, tw / 2, 19, 35, mmRect)) {
-        this._plate(ctx, node.x - tw / 2, node.y + 19, tw, 16, rgba(mat.color, 0.55), 5);
-        ctx.fillStyle = mat.color;
-        ctx.beginPath();
-        ctx.arc(node.x - tw / 2 + 8, node.y + 27, 2.6, 0, TAU);
-        ctx.fill();
-        ctx.fillStyle = '#f1f5f9';
-        ctx.textAlign = 'left';
-        ctx.fillText(label, node.x - tw / 2 + 14, node.y + 30.3);
-      }
-      ctx.restore();
+    this._labels.push({
+      priority: 4,
+      draw: (placedLabels) => {
+        ctx.save();
+        ctx.font = `700 9.5px ${UI_FONT}`;
+        const label = mat.name;
+        const tw = Math.ceil(ctx.measureText(label).width) + 20;
+        const ty = this._placeLabelBox(placedLabels, node.x, node.y + 19, tw, 16, mmRect, node.y - 34);
+        if (ty !== null) {
+          this._plate(ctx, node.x - tw / 2, ty, tw, 16, rgba(mat.color, 0.68), 5, 'rgba(14, 20, 18, 0.88)');
+          ctx.fillStyle = mat.color;
+          ctx.beginPath();
+          ctx.arc(node.x - tw / 2 + 8, ty + 8, 2.7, 0, TAU);
+          ctx.fill();
+          ctx.fillStyle = '#f4f1e6';
+          ctx.textAlign = 'left';
+          ctx.fillText(label, node.x - tw / 2 + 14.5, ty + 11.4);
+        }
+        ctx.restore();
+      },
     });
   }
 
@@ -1137,22 +1577,26 @@ export class WorldRenderer {
     });
     put(ctx, coinStack, cache.x, cache.y);
 
-    this._labels.push(() => {
-      ctx.save();
-      ctx.font = `600 9.5px ${UI_FONT}`;
-      const label = `${cache.amount}S`;
-      const tw = ctx.measureText(label).width + 18;
-      if (!this._overlapsMinimap(cache.x, cache.y, tw / 2, 16, 32, mmRect)) {
-        this._plate(ctx, cache.x - tw / 2, cache.y + 16, tw, 15, 'rgba(203, 213, 225, 0.55)', 5);
-        ctx.fillStyle = '#cbd5e1';
-        ctx.beginPath();
-        ctx.arc(cache.x - tw / 2 + 8, cache.y + 23.5, 2.5, 0, TAU);
-        ctx.fill();
-        ctx.fillStyle = '#f1f5f9';
-        ctx.textAlign = 'left';
-        ctx.fillText(label, cache.x - tw / 2 + 14, cache.y + 26.8);
-      }
-      ctx.restore();
+    this._labels.push({
+      priority: 4,
+      draw: (placedLabels) => {
+        ctx.save();
+        ctx.font = `700 9.5px ${UI_FONT}`;
+        const label = `${cache.amount}S`;
+        const tw = Math.ceil(ctx.measureText(label).width) + 20;
+        const ty = this._placeLabelBox(placedLabels, cache.x, cache.y + 16, tw, 16, mmRect, cache.y - 28);
+        if (ty !== null) {
+          this._plate(ctx, cache.x - tw / 2, ty, tw, 16, 'rgba(214, 224, 236, 0.65)', 5, 'rgba(14, 20, 18, 0.88)');
+          ctx.fillStyle = '#e2e8f0';
+          ctx.beginPath();
+          ctx.arc(cache.x - tw / 2 + 8, ty + 8, 2.6, 0, TAU);
+          ctx.fill();
+          ctx.fillStyle = '#f4f1e6';
+          ctx.textAlign = 'left';
+          ctx.fillText(label, cache.x - tw / 2 + 14.5, ty + 11.4);
+        }
+        ctx.restore();
+      },
     });
   }
 
@@ -1160,37 +1604,32 @@ export class WorldRenderer {
     drawChest(ctx, ch.x, ch.y, opened, guarded, time, ppu);
     if (opened) return;
 
-    this._labels.push(() => {
-      ctx.save();
-      ctx.font = `700 9.5px ${UI_FONT}`;
-      const label = guarded ? 'Warded Chest' : 'Treasure';
-      const w = Math.ceil(ctx.measureText(label).width) + 14;
-      const cyAbove = ch.y - 48;
-      const cyBelow = ch.y + 18;
-      let cy = null;
-      if (!this._overlapsMinimap(ch.x, cyAbove, w / 2 + 2, -2, 17, mmRect)) {
-        cy = cyAbove;
-      } else if (
-        !this._overlapsMinimap(ch.x, cyBelow, w / 2 + 2, -2, 17, mmRect) &&
-        cyBelow + 15 - Math.round(this.camY) <= (mmRect?.viewH || 9999) - 6
-      ) {
-        cy = cyBelow;
-      }
-      if (cy !== null) {
-        this._plate(
-          ctx,
-          ch.x - w / 2,
-          cy,
-          w,
-          15,
-          guarded ? 'rgba(192, 132, 252, 0.65)' : 'rgba(245, 196, 81, 0.55)',
-          5
-        );
-        ctx.fillStyle = guarded ? '#e9d5ff' : '#fde68a';
-        ctx.textAlign = 'center';
-        ctx.fillText(label, ch.x, cy + 10.7);
-      }
-      ctx.restore();
+    this._labels.push({
+      priority: 3,
+      draw: (placedLabels) => {
+        ctx.save();
+        ctx.font = `700 9.5px ${UI_FONT}`;
+        const label = guarded ? 'Warded Chest' : 'Treasure';
+        const w = Math.ceil(ctx.measureText(label).width) + 16;
+        const cyAbove = ch.y - 48;
+        const cyBelow = ch.y + 18;
+        const cy = this._placeLabelBox(placedLabels, ch.x, cyAbove, w, 16, mmRect, cyBelow);
+        if (cy !== null) {
+          this._plate(
+            ctx,
+            ch.x - w / 2,
+            cy,
+            w,
+            16,
+            guarded ? 'rgba(192, 132, 252, 0.72)' : 'rgba(245, 196, 81, 0.62)',
+            5
+          );
+          ctx.fillStyle = guarded ? '#f3e8ff' : '#fde68a';
+          ctx.textAlign = 'center';
+          ctx.fillText(label, ch.x, cy + 11.3);
+        }
+        ctx.restore();
+      },
     });
   }
 
@@ -1216,6 +1655,10 @@ export class WorldRenderer {
     const fx = sq.x + 58;
     const fy = sq.y + 14;
     glow(ctx, fx, fy - 6, 44 + Math.sin(time * 9) * 3, '#ff8a2a', 0.42);
+    ctx.fillStyle = 'rgba(24, 14, 20, 0.42)';
+    ctx.beginPath();
+    ctx.ellipse(fx, fy + 2, 13, 5.2, 0, 0, TAU);
+    ctx.fill();
     ctx.lineCap = 'round';
     for (const [c, w] of [[INK, 5.6], ['#7d5233', 3.4]]) {
       ctx.strokeStyle = c;
@@ -1237,25 +1680,28 @@ export class WorldRenderer {
       drawSparBanner(ctx, sq.x, sq.y, variant, time, ppu);
 
       if (playerPos && Math.hypot(playerPos.x - sq.x, playerPos.y - sq.y) <= 150) {
-        this._labels.push(() => {
-          ctx.save();
-          ctx.font = `600 9.5px ${UI_FONT}`;
-          const label = `Spar · ${sq.name}`;
-          const w = Math.min(200, Math.ceil(ctx.measureText(label).width) + 16);
-          const bx = sq.x - w / 2;
-          const by = sq.y + 16;
-          if (!this._overlapsMinimap(sq.x, by, w / 2, 0, 16, mmRect)) {
-            const borderCol = isBoss
-              ? 'rgba(210, 184, 126, 0.5)'
-              : isGuardian
-                ? 'rgba(182, 160, 214, 0.5)'
-                : 'rgba(148, 163, 184, 0.42)';
-            this._plate(ctx, bx, by, w, 16, borderCol, 5);
-            ctx.fillStyle = isBoss ? '#e5d6b3' : isGuardian ? '#d8ccf0' : '#cbd5e1';
-            ctx.textAlign = 'center';
-            ctx.fillText(label, sq.x, by + 11.4, w - 10);
-          }
-          ctx.restore();
+        this._labels.push({
+          priority: 2,
+          draw: (placedLabels) => {
+            ctx.save();
+            ctx.font = `600 9.5px ${UI_FONT}`;
+            const label = `Spar · ${sq.name}`;
+            const w = Math.min(200, Math.ceil(ctx.measureText(label).width) + 16);
+            const bx = sq.x - w / 2;
+            const by = this._placeLabelBox(placedLabels, sq.x, sq.y + 16, w, 16, mmRect, sq.y - 44);
+            if (by !== null) {
+              const borderCol = isBoss
+                ? 'rgba(210, 184, 126, 0.55)'
+                : isGuardian
+                  ? 'rgba(182, 160, 214, 0.55)'
+                  : 'rgba(148, 163, 184, 0.48)';
+              this._plate(ctx, bx, by, w, 16, borderCol, 5);
+              ctx.fillStyle = isBoss ? '#e5d6b3' : isGuardian ? '#d8ccf0' : '#cbd5e1';
+              ctx.textAlign = 'center';
+              ctx.fillText(label, sq.x, by + 11.4, w - 10);
+            }
+            ctx.restore();
+          },
         });
       }
       return;
@@ -1285,17 +1731,22 @@ export class WorldRenderer {
     ctx.translate(sx, ry);
     ctx.scale(1, 0.38);
     glow(ctx, 0, 0, rx * 1.5, ringCol, 0.4 * pulse);
-    ctx.strokeStyle = 'rgba(20, 10, 34, 0.55)';
-    ctx.lineWidth = 6;
+    ctx.strokeStyle = 'rgba(15, 10, 28, 0.72)';
+    ctx.lineWidth = 6.2;
     ctx.beginPath(); ctx.arc(0, 0, rx, 0, TAU); ctx.stroke();
     ctx.strokeStyle = isGuardian ? '#c084fc' : tierCol;
     ctx.lineWidth = 2.6;
     ctx.stroke();
     ctx.rotate(time * 0.5);
     ctx.fillStyle = (isBoss || isGuardian) ? GOLD_LT : tierCol;
+    ctx.strokeStyle = 'rgba(15, 10, 28, 0.72)';
+    ctx.lineWidth = 2.2;
+    ctx.lineJoin = 'round';
     for (let i = 0; i < 8; i++) {
       ctx.rotate(TAU / 8);
-      ctx.beginPath(); ctx.moveTo(rx - 3, -4); ctx.lineTo(rx + 9, 0); ctx.lineTo(rx - 3, 4); ctx.fill();
+      ctx.beginPath(); ctx.moveTo(rx - 3, -4); ctx.lineTo(rx + 9, 0); ctx.lineTo(rx - 3, 4); ctx.closePath();
+      ctx.stroke();
+      ctx.fill();
     }
     ctx.restore();
 
@@ -1329,73 +1780,68 @@ export class WorldRenderer {
       hitFlash: 0,
     }, scale, false, time);
 
-    this._labels.push(() => {
-      ctx.save();
-      ctx.font = `700 11px ${UI_FONT}`;
-      const titleStr = sq.name;
-      const subStr = isBoss
-        ? `Boss · T${sq.tier} Lv.${sq.level}`
-        : isGuardian
-          ? `GUARDIAN · T${sq.tier} Lv.${sq.level}`
-          : isElite
-            ? `Elite · T${sq.tier} Lv.${sq.level}`
-            : `T${sq.tier} · Lv.${sq.level}`;
-      const nameW = ctx.measureText(titleStr).width;
-      ctx.font = `600 9.5px ${UI_FONT}`;
-      const dotsCount = units.length;
-      const dotsW = dotsCount * 9;
-      const subW = ctx.measureText(subStr).width;
-      const totalRowW = subW + 8 + dotsW;
-      const badgeW = Math.max(118, Math.min(238, Math.max(nameW, totalRowW) + 22));
-      const badgeH = 36;
-      const bx = sx - badgeW / 2;
-      const byAbove = sy - (isBoss || lead.isBoss ? 60 : 41) * scale - badgeH - 2;
-      const byBelow = sy + (isBoss || lead.isBoss ? 28 : 22) * scale + 6;
-      let by = null;
-      if (!this._overlapsMinimap(sx, byAbove, badgeW / 2 + 4, -2, badgeH + 2, mmRect)) {
-        by = byAbove;
-      } else if (
-        !this._overlapsMinimap(sx, byBelow, badgeW / 2 + 4, -2, badgeH + 2, mmRect) &&
-        byBelow + badgeH - Math.round(this.camY) <= (mmRect?.viewH || 9999) - 8
-      ) {
-        by = byBelow;
-      }
-
-      if (by !== null) {
-        const borderCol = isBoss
-          ? 'rgba(245, 196, 81, 0.7)'
-          : isGuardian
-            ? 'rgba(192, 132, 252, 0.72)'
-            : rgba(tierCol, 0.65);
-        this._plate(ctx, bx, by, badgeW, badgeH, borderCol, 7);
-
+    this._labels.push({
+      priority: 2,
+      draw: (placedLabels) => {
+        ctx.save();
         ctx.font = `700 11px ${UI_FONT}`;
-        ctx.fillStyle = isBoss ? '#fde68a' : isGuardian ? '#f3e8ff' : '#f8fafc';
-        ctx.textAlign = 'center';
-        ctx.fillText(titleStr, sx, by + 14.5, badgeW - 14);
-
+        const titleStr = sq.name;
+        const subStr = isBoss
+          ? `Boss · T${sq.tier} Lv.${sq.level}`
+          : isGuardian
+            ? `GUARDIAN · T${sq.tier} Lv.${sq.level}`
+            : isElite
+              ? `Elite · T${sq.tier} Lv.${sq.level}`
+              : `T${sq.tier} · Lv.${sq.level}`;
+        const nameW = ctx.measureText(titleStr).width;
         ctx.font = `600 9.5px ${UI_FONT}`;
-        const rowStartX = sx - totalRowW / 2;
+        const dotsCount = units.length;
+        const dotsW = dotsCount * 9;
+        const subW = ctx.measureText(subStr).width;
+        const totalRowW = subW + 8 + dotsW;
+        const badgeW = Math.max(118, Math.min(238, Math.max(nameW, totalRowW) + 22));
+        const badgeH = 36;
+        const bx = sx - badgeW / 2;
+        const byAbove = sy - (isBoss || lead.isBoss ? 60 : 41) * scale - badgeH - 2;
+        const byBelow = sy + (isBoss || lead.isBoss ? 28 : 22) * scale + 6;
+        const by = this._placeLabelBox(placedLabels, sx, byAbove, badgeW, badgeH, mmRect, byBelow);
 
-        ctx.fillStyle = isGuardian ? '#d8b4fe' : tierCol;
-        ctx.textAlign = 'left';
-        ctx.fillText(subStr, rowStartX, by + 28.5);
+        if (by !== null) {
+          const borderCol = isBoss
+            ? 'rgba(245, 196, 81, 0.7)'
+            : isGuardian
+              ? 'rgba(192, 132, 252, 0.72)'
+              : rgba(tierCol, 0.65);
+          this._plate(ctx, bx, by, badgeW, badgeH, borderCol, 7);
 
-        units.forEach((u, ui) => {
-          const elCol = ELEMENTS[u.element]?.color || '#cbd5e1';
-          const dx = rowStartX + subW + 10 + ui * 9;
-          const dy = by + 25.5;
-          ctx.fillStyle = elCol;
-          ctx.beginPath();
-          ctx.arc(dx, dy, 3.1, 0, TAU);
-          ctx.fill();
-          ctx.strokeStyle = 'rgba(15, 23, 42, 0.9)';
-          ctx.lineWidth = 0.8;
-          ctx.stroke();
-        });
-      }
+          ctx.font = `700 11px ${UI_FONT}`;
+          ctx.fillStyle = isBoss ? '#fde68a' : isGuardian ? '#f3e8ff' : '#f8fafc';
+          ctx.textAlign = 'center';
+          ctx.fillText(titleStr, sx, by + 14.5, badgeW - 14);
 
-      ctx.restore();
+          ctx.font = `600 9.5px ${UI_FONT}`;
+          const rowStartX = sx - totalRowW / 2;
+
+          ctx.fillStyle = isGuardian ? '#d8b4fe' : tierCol;
+          ctx.textAlign = 'left';
+          ctx.fillText(subStr, rowStartX, by + 28.5);
+
+          units.forEach((u, ui) => {
+            const elCol = ELEMENTS[u.element]?.color || '#cbd5e1';
+            const dx = rowStartX + subW + 10 + ui * 9;
+            const dy = by + 25.5;
+            ctx.fillStyle = elCol;
+            ctx.beginPath();
+            ctx.arc(dx, dy, 3.1, 0, TAU);
+            ctx.fill();
+            ctx.strokeStyle = 'rgba(15, 23, 42, 0.9)';
+            ctx.lineWidth = 0.8;
+            ctx.stroke();
+          });
+        }
+
+        ctx.restore();
+      },
     });
   }
 
@@ -1419,10 +1865,15 @@ export class WorldRenderer {
     }
     for (const off of [0, 0.5]) {
       const ph = (time * 1.5 + off) % 1;
+      const rx = 6 + ph * 18;
+      const ry = 2.6 + ph * 7.6;
+      ctx.beginPath();
+      ctx.ellipse(x, y, rx, ry, 0, 0, TAU);
+      ctx.strokeStyle = `rgba(15, 23, 42, ${(1 - ph) * 0.48})`;
+      ctx.lineWidth = 3.8;
+      ctx.stroke();
       ctx.strokeStyle = `rgba(150, 230, 255, ${1 - ph})`;
       ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.ellipse(x, y, 6 + ph * 18, 2.6 + ph * 7.6, 0, 0, TAU);
       ctx.stroke();
     }
     const b = Math.abs(Math.sin(time * 4)) * 5;
@@ -1436,11 +1887,80 @@ export class WorldRenderer {
     ctx.fill();
   }
 
+  _getTownBiomeTint(map) {
+    const theme = String(map?.theme || '').toLowerCase();
+    const el = String(map?.element || '').toLowerCase();
+    if (['ember', 'caldera', 'volcanic', 'ash', 'fault'].includes(theme) || (theme === '' && el === 'fire')) {
+      return {
+        multiply: 'rgba(130, 74, 70, 0.42)',
+        wash: 'rgba(56, 26, 30, 0.28)',
+        rim: 'rgba(232, 128, 72, 0.34)',
+      };
+    }
+    if (['cavern', 'trench', 'catacombs', 'abyss'].includes(theme)) {
+      return {
+        multiply: 'rgba(92, 124, 178, 0.40)',
+        wash: 'rgba(42, 68, 114, 0.24)',
+        rim: 'rgba(126, 174, 224, 0.32)',
+      };
+    }
+    if (['prism', 'sanctum', 'ruins', 'spire', 'vault', 'convergence', 'bastion'].includes(theme) || el === 'prism') {
+      return {
+        multiply: 'rgba(154, 124, 212, 0.36)',
+        wash: 'rgba(94, 70, 152, 0.20)',
+        rim: 'rgba(206, 176, 255, 0.34)',
+      };
+    }
+    if (['shoals', 'steppe', 'atoll', 'coast', 'sand'].includes(theme)) {
+      return {
+        multiply: 'rgba(228, 198, 134, 0.26)',
+        wash: 'rgba(218, 182, 118, 0.16)',
+        rim: 'rgba(242, 212, 152, 0.30)',
+      };
+    }
+    if (['crags', 'gale', 'ridge', 'roost', 'frost'].includes(theme)) {
+      return {
+        multiply: 'rgba(148, 178, 192, 0.30)',
+        wash: 'rgba(104, 138, 154, 0.16)',
+        rim: 'rgba(182, 212, 224, 0.28)',
+      };
+    }
+    if (['quarry', 'canyon', 'trail'].includes(theme)) {
+      return {
+        multiply: 'rgba(182, 166, 138, 0.28)',
+        wash: 'rgba(148, 132, 108, 0.14)',
+        rim: 'rgba(212, 196, 164, 0.26)',
+      };
+    }
+    return null;
+  }
+
   /** Courtyard floor and far rampart. Upright pieces are added by _pushTown(). */
-  drawTown(ctx, town, time) {
+  drawTown(ctx, town, time, map = null) {
     if (!town) return;
     const ppu = Math.max(1, Math.min(2, Math.ceil(pixelScale(ctx) * 2) / 2));
     put(ctx, townGroundSprite(ppu), town.x, town.y);
+    const tint = this._getTownBiomeTint(map);
+    if (tint) {
+      const r = (town.radius || TOWN_R) + 22;
+      ctx.save();
+      ctx.beginPath();
+      ctx.ellipse(town.x, town.y + 2, r, r * 0.94, 0, 0, TAU);
+      ctx.clip();
+      ctx.globalCompositeOperation = 'multiply';
+      ctx.fillStyle = tint.multiply;
+      ctx.fillRect(town.x - r - 4, town.y - r - 4, (r + 4) * 2, (r + 4) * 2);
+      ctx.globalCompositeOperation = 'source-over';
+      ctx.fillStyle = tint.wash;
+      ctx.fillRect(town.x - r - 4, town.y - r - 4, (r + 4) * 2, (r + 4) * 2);
+      // Subtle biome-matched courtyard stone curb accent
+      ctx.strokeStyle = tint.rim;
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.ellipse(town.x, town.y + 2, (town.radius || TOWN_R) - 6, ((town.radius || TOWN_R) - 6) * 0.94, 0, 0, TAU);
+      ctx.stroke();
+      ctx.restore();
+    }
     const f = 0.9 + Math.sin(time * 3.1) * 0.05;
     for (const c of COTTAGES) {
       ctx.save();
@@ -1483,7 +2003,23 @@ export class WorldRenderer {
     }
     list.push({ y: y + 14, draw: () => this._drawFountain(ctx, x - 6, y + 2, time, ppu) });
     list.push({ y: y + 8, draw: () => { shadow(ctx, x - 108, y + 10, 27, 5); put(ctx, stallSprite(ppu), x - 106, y + 4); } });
-    list.push({ y: y + 100, draw: () => put(ctx, townFrontSprite(ppu), x, y) });
+    const frontTint = this._getTownBiomeTint(map);
+    list.push({
+      y: y + 100,
+      draw: () => {
+        put(ctx, townFrontSprite(ppu), x, y);
+        if (frontTint) {
+          const r = (town.radius || TOWN_R) + 18;
+          ctx.save();
+          ctx.beginPath();
+          ctx.ellipse(x, y + 4, r, r * 0.94, 0, 0.14 * Math.PI, 0.86 * Math.PI);
+          ctx.lineWidth = 22;
+          ctx.strokeStyle = frontTint.wash;
+          ctx.stroke();
+          ctx.restore();
+        }
+      },
+    });
     for (const s of [-1, 1]) {
       let gx;
       let gy;
@@ -1530,18 +2066,23 @@ export class WorldRenderer {
     list.push({
       y: y + 400,
       draw: () => {
-        this._labels.push(() => {
-          const by = northSpawn ? (y + TOWN_R + 22) : (y - TOWN_R - 58);
-          ctx.save();
-          ctx.font = `700 12.5px ${UI_FONT}`;
-          const w = Math.ceil(ctx.measureText(townLabel).width) + 26;
-          if (!this._overlapsMinimap(x, by, w / 2, 0, 26, this._mm)) {
-            this._plate(ctx, x - w / 2, by, w, 25, 'rgba(245, 196, 81, 0.5)', 7);
-            ctx.fillStyle = '#f8fafc';
-            ctx.textAlign = 'center';
-            ctx.fillText(townLabel, x, by + 16.5);
-          }
-          ctx.restore();
+        this._labels.push({
+          priority: 3,
+          draw: (placedLabels) => {
+            const prefBy = northSpawn ? (y + TOWN_R + 22) : (y - TOWN_R - 58);
+            const altBy = northSpawn ? (y - TOWN_R - 58) : (y + TOWN_R + 22);
+            ctx.save();
+            ctx.font = `700 12.5px ${UI_FONT}`;
+            const w = Math.ceil(ctx.measureText(townLabel).width) + 26;
+            const by = this._placeLabelBox(placedLabels, x, prefBy, w, 25, this._mm, altBy);
+            if (by !== null) {
+              this._plate(ctx, x - w / 2, by, w, 25, 'rgba(245, 196, 81, 0.55)', 7);
+              ctx.fillStyle = '#f8fafc';
+              ctx.textAlign = 'center';
+              ctx.fillText(townLabel, x, by + 16.5);
+            }
+            ctx.restore();
+          },
         });
       },
     });
@@ -1823,6 +2364,9 @@ export class WorldRenderer {
     const right = sx + halfW;
     const top = sy + topOff;
     const bottom = sy + botOff;
+    if (left < 6 || right > mmRect.viewW - 6 || top < 6 || bottom > mmRect.viewH - 6) return true;
+    const tr = this._trackerRect;
+    if (tr && left <= tr.right && right >= 0 && top <= tr.bottom && bottom >= 0) return true;
     return right >= mmRect.mmLeft && left <= mmRect.mmRight && bottom >= mmRect.mmTop && top <= mmRect.mmBottom;
   }
 
@@ -1983,6 +2527,7 @@ export class WorldRenderer {
     const pillH = compact ? 38 : (tipLines.length >= 2 ? 69 : tipLines.length === 1 ? 56 : 42);
     const px = 12;
     const py = 12;
+    this._trackerRect = { right: px + pillW + 10, bottom: py + pillH + 8 };
 
     this._plate(
       ctx,
@@ -2083,6 +2628,24 @@ export class WorldRenderer {
       ctx.beginPath();
       ctx.arc(tx, ty, 3.6, 0, TAU);
       ctx.fill();
+    }
+
+    // Aether Spire Portal beacon on Map 20 minimap
+    if (map.id === TOWER_PORTAL.mapId) {
+      const px = mx + TOWER_PORTAL.x * sx;
+      const py = my + TOWER_PORTAL.y * sy;
+      const s = 4.6 + Math.sin(time * 4.2) * 0.8;
+      ctx.fillStyle = '#facc15';
+      ctx.beginPath();
+      ctx.moveTo(px, py - s);
+      ctx.lineTo(px + s, py);
+      ctx.lineTo(px, py + s);
+      ctx.lineTo(px - s, py);
+      ctx.closePath();
+      ctx.fill();
+      ctx.strokeStyle = '#e879f9';
+      ctx.lineWidth = 1.3;
+      ctx.stroke();
     }
 
     // Active quest target pulsing beacon

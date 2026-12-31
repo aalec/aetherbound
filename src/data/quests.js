@@ -123,7 +123,7 @@ export const QUESTS = [
   bossStory(7, 'Fall of the Tyrant', 'Defeat the Ashrift Tyrant on the caldera rim.', 'Tier 2',
     beat('m7_boss_1'), { silver: 340, gold: 150, unlockChar: 'ignis' }),
   guardianQuest(7, 'Too Hot to Touch', 'Optional: defeat the Magmahide Salamander from range.', 'Tier 2',
-    beat('m7_guardian_1'), { gold: 110, tome: 'inferno_nova' }),
+    beat('m7_guardian_1'), { gold: 110, tome: 'bulwark_stance' }),
 
   // === MAP 8 · WINDSPIRE CRAGS ===
   story(8, 'Ledge by Ledge', 'Defeat 4 different squads on the climb.', 'Tier 2',

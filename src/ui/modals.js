@@ -12,7 +12,23 @@ import {
   getGearSellValue,
 } from '../data/items.js';
 import { QUESTS, getQuestsForMap } from '../data/quests.js';
-import { SKILLS, TOME_SHOP_IDS } from '../data/skills.js';
+import { TOME_SHOP_IDS } from '../data/skills.js';
+import {
+  ALL_SKILLS as SKILLS,
+  DISCIPLINES,
+  FOCUS_CAP_BONUS,
+  HERO_CURATED_CONFIG,
+  HERO_HYBRID_META,
+  HYBRID_SKILLS,
+  HYBRID_SKILL_SLOTS,
+  getAllowedFlexPool,
+  getHeroDiscipline,
+  getHybridHeroDef,
+  getTomeDiscipline,
+  isLegalFlexSkill,
+  resolveHybridEquippedSkills,
+} from '../data/synergyHybrid.js';
+import { TOWER_MAX_DESIGNED_FLOOR, getTowerFloorSquad } from '../data/tower.js';
 import { MAPS, MAP_BY_ID, getMap } from '../data/world.js';
 import { BATTLE_MODIFIERS } from '../engine/battle.js';
 import { renderCharacterAvatarDataUrl } from '../engine/sprites.js';
@@ -292,7 +308,7 @@ function skillTags(sk, heroElement = null) {
   return `
     ${sk.element === heroElement ? '<span class="affinity-tag" title="Matches this hero\'s element">+15%</span>' : ''}
     ${sk.cooldown > 0 ? `<span class="cost-tag cd-tag">CD ${sk.cooldown}t</span>` : ''}
-    <span class="cost-tag ${sk.cost === 0 ? 'free' : ''}">${sk.cost === 0 ? '+1 FOC' : `${sk.cost} FOC`}</span>
+    <span class="cost-tag ${sk.cost === 0 ? 'free' : ''}">${sk.cost === 0 ? `+${sk.focusGain || 1} FOC` : `${sk.cost} FOC`}</span>
   `;
 }
 
@@ -487,16 +503,17 @@ function getCachedAvatar(unitDef, tier = 1, size = 64, opts = null) {
   return url;
 }
 
-const AVATAR_CLASS = { 26: 'avatar-xs', 36: 'avatar-sm', 44: 'avatar-md', 56: 'avatar-lg' };
+const AVATAR_CLASS = { 26: 'avatar-xs', 32: 'avatar-32', 36: 'avatar-sm', 44: 'avatar-md', 56: 'avatar-lg' };
 
 function renderAvatar(unitDef, tier = 1, size = 36, opts = null) {
   const el = ELEMENTS[unitDef?.element] || ELEMENTS.aether;
+  const cls = AVATAR_CLASS[size] || 'avatar-sm';
   const url = getCachedAvatar(unitDef, tier, size * 2, opts);
   if (url) {
-    return `<img class="avatar-thumb ${AVATAR_CLASS[size]}" src="${url}" alt="" width="${size}" height="${size}" draggable="false" />`;
+    return `<img class="avatar-thumb ${cls}" src="${url}" alt="" width="${size}" height="${size}" draggable="false" />`;
   }
   const initial = (unitDef?.name || '?').slice(0, 1).toUpperCase();
-  return `<span class="avatar-thumb ${AVATAR_CLASS[size]}" style="background:${el.bg};color:${el.color}">${initial}</span>`;
+  return `<span class="avatar-thumb ${cls}" style="background:${el.bg};color:${el.color}">${initial}</span>`;
 }
 
 function unlockHint(c) {
@@ -587,7 +604,7 @@ export class ModalManager {
     this.loadoutSlot = 0;
     this.filters = {
       gearView: 'buy', gearRole: 'all', gearSlot: 'all', bagSlot: 'all',
-      gearSort: 'fit', tomeElement: 'all', matQty: '1',
+      gearSort: 'fit', tomeElement: 'all', tomeDiscipline: 'all', matQty: '1',
     };
     this.otherQuestIds = null;
     this.pickingSkillSlot = null;
@@ -760,6 +777,18 @@ export class ModalManager {
     this.render();
   }
 
+  /** Opens the Aether Spire (Infinite Convergence Tower) modal on Map 20. */
+  openTower(onStartFloor, floor = null, onDismiss = null) {
+    const state = this.getState();
+    const highest = Math.max(0, Number(state.tower?.highestFloor) || 0);
+    const chosen = floor != null ? Math.max(1, Math.floor(Number(floor) || 1)) : Math.min(TOWER_MAX_DESIGNED_FLOOR, highest + 1);
+    this.towerFloor = chosen;
+    this.onStartTowerFloor = onStartFloor;
+    this.onDismissCallback = onDismiss;
+    this.activeModal = 'tower';
+    this.render();
+  }
+
   render({ armedSell = null } = {}) {
     this._clearActiveDrag();
     this.armedSell = armedSell;
@@ -777,6 +806,7 @@ export class ModalManager {
     else if (this.activeModal === 'globals') this.renderGlobalsModal();
     else if (this.activeModal === 'guide') this.renderGuideModal();
     else if (this.activeModal === 'encounter') this.renderEncounterModal();
+    else if (this.activeModal === 'tower') this.renderTowerModal();
     else if (this.activeModal === 'summary') this.renderSummaryModal();
     else if (this.activeModal === 'legacy') this.renderLegacyModal();
   }
@@ -864,7 +894,9 @@ export class ModalManager {
         <div class="modal-head">
           <div class="modal-title">
             <h2><span>World Map</span></h2>
-            <div class="modal-sub">${open} of ${MAPS.length} maps open · Story quests open the next</div>
+            <div class="modal-sub">${open >= MAPS.length
+              ? `All ${MAPS.length} maps open · Select any region to travel`
+              : `${open} of ${MAPS.length} maps open · Complete Story quests to unlock the next`}</div>
           </div>
           ${CLOSE_BUTTON}
         </div>
@@ -929,7 +961,7 @@ export class ModalManager {
         <div class="modal-head">
           <div class="modal-title">
             <h2><span>Squad</span></h2>
-            <div class="modal-sub">${activeIds.length}/5 active · ${unlocked.length}/${CHARACTERS.length}<span class="hide-sm"> heroes</span></div>
+            <div class="modal-sub">${activeIds.length}/5 active · ${unlocked.length}/${CHARACTERS.length} heroes</div>
           </div>
           <div class="wallet-inline">${walletHtml(state)}</div>
           ${CLOSE_BUTTON}
@@ -986,6 +1018,7 @@ export class ModalManager {
   loadoutBar(state) {
     const slots = Array.from({ length: LOADOUT_SLOTS }, (_, i) => state.loadouts?.[i] || null);
     const picked = slots[this.loadoutSlot];
+    const pickedActive = picked && this._loadoutIsActive(state, picked);
     const defaultName = `Loadout ${this.loadoutSlot + 1}`;
     return `
       <div class="loadouts">
@@ -993,9 +1026,9 @@ export class ModalManager {
           ${slots.map((slot, i) => {
             const active = slot && this._loadoutIsActive(state, slot);
             return `
-              <div class="loadout-cell ${i === this.loadoutSlot ? 'selected' : ''} ${slot ? '' : 'is-empty'}">
+              <div class="loadout-cell ${i === this.loadoutSlot ? 'selected' : ''} ${slot ? '' : 'is-empty'} ${active ? 'is-active' : ''}">
                 <button class="loadout-name" data-loadout-select="${i}" aria-pressed="${i === this.loadoutSlot}" aria-label="Loadout ${i + 1}${slot ? `, ${esc(slot.name)}` : ', empty'}">
-                  <span class="loadout-num">${i + 1}</span><span>${slot ? esc(slot.name) : 'Empty'}</span>
+                  <span class="loadout-num">${i + 1}</span><span class="loadout-label">${slot ? esc(slot.name) : 'Empty'}</span>
                 </button>
                 ${slot
                   ? `<button class="loadout-go" data-loadout-apply="${i}" ${active ? 'disabled' : ''}>${active ? 'Active' : 'Apply'}</button>`
@@ -1007,7 +1040,8 @@ export class ModalManager {
         <div class="loadout-edit">
           <span class="section-note">Slot ${this.loadoutSlot + 1} keeps your team, skills, gear and stances.</span>
           <input id="loadoutName" type="text" maxlength="16" autocomplete="off" spellcheck="false" aria-label="Name for loadout ${this.loadoutSlot + 1}" placeholder="${defaultName}" value="${esc(picked?.name || '')}" />
-          <button class="btn-ghost btn-sm" id="btnLoadoutSave" title="Stores your current team, skills, gear and stances in slot ${this.loadoutSlot + 1}">${picked ? 'Overwrite' : 'Save team'}</button>
+          ${picked && !pickedActive ? `<button class="btn-ghost btn-sm loadout-mobile-apply" data-loadout-apply="${this.loadoutSlot}">Apply</button>` : ''}
+          <button class="btn-ghost btn-sm" id="btnLoadoutSave" title="Stores your current team, skills, gear and stances in slot ${this.loadoutSlot + 1}"><span class="loadout-save-full">${picked ? 'Overwrite' : 'Save team'}</span><span class="loadout-save-short">Save</span></button>
           <button class="btn-ghost btn-sm" id="btnLoadoutClear" ${picked ? '' : 'disabled'}>Clear</button>
         </div>
       </div>
@@ -1170,7 +1204,8 @@ export class ModalManager {
 
         <div class="formation-toolbar">
           <span class="drag-hint"><span class="for-mouse">Drag heroes between rows and bench, or pick Leader (★).</span><span class="for-touch">Hold a hero to drag, or tap ★ for Leader.</span></span>
-          <span class="coverage-row" title="Elements in your active squad">
+          <span class="coverage-row" title="Active squad elements: ${activeElements.map(el => ELEMENTS[el]?.name || el).join(', ')}">
+            <span class="coverage-label">Elements:</span>
             ${activeElements.map(el => elDot(el)).join('')}
           </span>
         </div>
@@ -1188,8 +1223,8 @@ export class ModalManager {
         </div>
 
         <div class="formation-board">
-          ${renderRowSlots('back', PARTY_MAX.back, 'Back Row', 'Protected')}
           ${renderRowSlots('front', PARTY_MAX.front, 'Front Row', 'Takes melee hits')}
+          ${renderRowSlots('back', PARTY_MAX.back, 'Back Row', 'Protected')}
         </div>
 
         ${this.resonanceBanner(state)}
@@ -1515,6 +1550,7 @@ export class ModalManager {
 
   renderBuildBody(state, ch, inst, unlocked, activeIds) {
     this._viewedBuildCharId = ch.id;
+    const hch = getHybridHeroDef(ch.id) || ch;
     const stats = computeCharacterStats(state, ch.id);
     const cap = getTierLevelCap(inst.tier);
     const capped = atLevelCap(inst);
@@ -1524,6 +1560,7 @@ export class ModalManager {
     const isActive = inFront || inBack;
     const leaderId = getLeaderId(state);
     const isLeader = isActive && ch.id === leaderId;
+    const disc = getHeroDiscipline(ch.id);
 
     // Stat bars compare against the best hero on the roster
     const caps = { maxHp: 180, atk: 42, def: 30, spd: 38 };
@@ -1565,30 +1602,39 @@ export class ModalManager {
     const bench = unlocked.filter(c => !activeIds.includes(c.id));
     const posLabel = inFront ? 'Front Row' : inBack ? 'Back Row' : 'Bench';
 
-    const fixedSkills = getFixedSkillsForChar(ch.id);
-    const normalizedSkills = normalizeEquippedSkills(ch.id, inst.equippedSkills);
+    const normalizedSkills = resolveHybridEquippedSkills(ch.id, inst.equippedSkills, ch.startingSkills);
+    const hybridMeta = HERO_HYBRID_META[ch.id] || null;
+    const hybridCapBonus = FOCUS_CAP_BONUS[ch.id] || 0;
+    const hybridSigSkill = hybridMeta ? HYBRID_SKILLS[hybridMeta.sigSkillId] : null;
     const skillSlot = (idx) => {
       const sk = SKILLS[normalizedSkills[idx]];
-      const isFixed = idx < fixedSkills.length;
-      if (!sk) return `<div class="slot-wrap"><button class="skill-slot empty" data-slot-idx="${idx}">Add skill (Flex slot)</button></div>`;
+      const isFixed = idx < FIXED_SKILL_SLOTS;
+      if (!sk) return `<div class="slot-wrap"><button class="skill-slot empty" data-slot-idx="${idx}">Pick Curated Flex</button></div>`;
       if (isFixed) {
+        const isUlt = (sk.cost || 0) >= 5;
+        const badgeLabel = idx === 1
+          ? (isUlt ? `${sk.cost} FOC Ult` : 'Signature')
+          : 'Basic';
         return `
           <div class="slot-wrap">
-            <div class="skill-slot is-fixed" title="${esc(sk.desc)} — Core skill fixed to ${ch.name}">
-              <div class="skill-line">${elDot(sk.element)}<strong>${sk.name}</strong><span class="core-badge" title="Core skill fixed to ${ch.name}">${ICONS.lock}Core</span>${skillTags(sk, ch.element)}</div>
+            <div class="skill-slot is-fixed ${isUlt ? 'is-ult-slot' : ''}" title="${esc(sk.desc)} — Core skill fixed to ${ch.name}">
+              <div class="skill-line">${elDot(sk.element)}<strong>${sk.name}</strong><span class="core-badge ${isUlt ? 'is-ult' : ''}" title="${badgeLabel} fixed to ${ch.name}">${ICONS.lock}${badgeLabel}</span>${skillTags(sk, ch.element)}</div>
               <p>${sk.desc}</p>
             </div>
           </div>
         `;
       }
       const isNew = isSkillUnseen(inst, sk);
+      const tomeDisc = getTomeDiscipline(sk.id);
+      const originBadge = tomeDisc
+        ? `<span class="flex-origin-pill is-tome" style="--disc-col:${tomeDisc.color}">Tome</span>`
+        : '<span class="flex-origin-pill">Aspect</span>';
       return `
         <div class="slot-wrap">
-          <button class="skill-slot" data-slot-idx="${idx}" title="${sk.desc}">
-            <div class="skill-line">${elDot(sk.element)}<strong>${sk.name}</strong>${isNew ? '<span class="new-badge">New</span>' : ''}${skillTags(sk, ch.element)}</div>
+          <button class="skill-slot" data-slot-idx="${idx}" title="${esc(sk.desc)} — Click to swap Curated Flex">
+            <div class="skill-line">${elDot(sk.element)}<strong>${sk.name}</strong>${originBadge}${isNew ? '<span class="new-badge">New</span>' : ''}${skillTags(sk, ch.element)}</div>
             <p>${sk.desc}</p>
           </button>
-          <button class="slot-clear" data-unequip-idx="${idx}" aria-label="Remove ${sk.name}">${ICONS.close}</button>
         </div>
       `;
     };
@@ -1610,6 +1656,7 @@ export class ModalManager {
               <div class="hero-id">
                 <div class="hero-name">
                   <strong>${ch.name}</strong>${elBadge(ch.element)}
+                  ${disc ? `<span class="discipline-pill" style="--disc-col:${disc.color}" title="${esc(disc.identity)}">${esc(disc.name)}</span>` : ''}
                   <span class="pos-pill ${isActive ? 'is-active' : ''}" title="Change formation in Team Setup">${posLabel}</span>
                   ${isLeader ? '<span class="leader-tag" title="Squad Leader: walks in front and grants +1 Tier Global Bonus">★ Leader</span>' : ''}
                 </div>
@@ -1635,22 +1682,33 @@ export class ModalManager {
             </div>
 
             <div class="trait-row">
-              <div class="trait"><strong>${ch.passive.name}</strong><p>${ch.passive.desc}</p></div>
+              <div class="trait"><strong>${hch.passive.name}</strong><p>${hch.passive.desc}</p></div>
               <div class="trait ${isLeader ? 'is-leader-perk' : ''}">
-                <strong>Global bonus${isLeader ? ' <span class="leader-tag">Leader +1</span>' : ''}</strong>
+                <strong>Global Bonus${isLeader ? ' <span class="leader-tag">Leader +1</span>' : ''}</strong>
                 <p>${ch.globalLabel.replace(' per Rank-Up', ' per Tier')}${isLeader ? ' (active +1)' : ''}</p>
               </div>
             </div>
 
+            ${hybridMeta ? `
+              <div class="hybrid-aura-box">
+                <div class="hybrid-aura-head">
+                  <span class="hybrid-role-pill">${esc(hybridMeta.tag)}</span>
+                  ${hybridCapBonus ? `<span class="hybrid-cap-pill">+${hybridCapBonus} Max FOC</span>` : ''}
+                  ${hybridSigSkill?.surgeHint ? `<span class="xs muted">Surge: ${esc(hybridSigSkill.surgeHint)}</span>` : ''}
+                </div>
+                ${hybridMeta.aura ? `<p class="hybrid-aura-line"><strong>Synergy:</strong> ${esc(hybridMeta.aura)}</p>` : ''}
+              </div>
+            ` : ''}
+
             ${this.ascendRow(state, ch, inst)}
 
-            <div class="section-lbl">Skills <span class="xs muted">· 2 Core, 2 Flex</span>${hasUnseenSkills(inst) ? '<span class="new-badge">New</span>' : ''}</div>
-            <div class="skill-slots">${[0, 1, 2, 3].map(skillSlot).join('')}</div>
+            <div class="section-lbl">Skills <span class="xs muted">· Basic + Signature + 1 ${disc ? `${disc.name} ` : ''}Flex</span>${hasUnseenSkills(inst) ? '<span class="new-badge">New</span>' : ''}</div>
+            <div class="skill-slots">${[0, 1, 2].map(skillSlot).join('')}</div>
 
             <div class="section-lbl section-lbl-action">
               <span>Gear</span>
               <span class="section-actions">
-                <button class="btn-ghost btn-sm" id="btnAutoEquipHero" title="Picks the best free gear for a ${ROLE_LABEL[ch.role]}">Auto-Equip</button>
+                <button class="btn-ghost btn-sm" id="btnAutoEquipHero" title="Picks the best free gear for a ${ROLE_LABEL[hch.role] || ROLE_LABEL[ch.role]}">Auto-Equip</button>
                 <button class="btn-ghost btn-sm" id="btnAutoEquipSquad" title="Gives each active hero the best gear for their role">Auto-Equip Squad</button>
               </span>
             </div>
@@ -1671,7 +1729,7 @@ export class ModalManager {
       return `
         <div class="ascend-row">
           <div>
-            <div class="ascend-title"><strong>Tier 5, the highest Tier</strong><span>Lv. ${inst.level} / ${cap}</span></div>
+            <div class="ascend-title"><strong>Tier 5 · Max Tier</strong><span>Lv. ${inst.level} / ${cap}</span></div>
             <p class="ascend-note">Every Global Bonus from ${ch.name} is active.</p>
           </div>
         </div>
@@ -1693,7 +1751,7 @@ export class ModalManager {
       <div class="ascend-row ${check.ok ? 'ready' : ''}">
         <div>
           <div class="ascend-title"><strong>Ascend to Tier ${nextTier}</strong><span class="${inst.level >= minLevel ? 'met' : ''}">Lv. ${inst.level} / ${cap}</span></div>
-          <p class="ascend-note">Resets to Lv.1 (Cap ${getTierLevelCap(nextTier)}) + Unlocks Global Bonus</p>
+          <p class="ascend-note">Resets to Lv.1 (Cap ${getTierLevelCap(nextTier)}) · Unlocks Global Bonus</p>
           <div class="reqs">
             ${costKeys(cost).map(k => {
               const met = (state[k] || 0) >= cost[k];
@@ -1757,7 +1815,7 @@ export class ModalManager {
     if (!hasForge(state)) return '';
     const current = AI_STANCES.find(s => s.id === inst.aiStance) || AI_STANCES[0];
     return `
-      <div class="section-lbl stance-lbl">Auto-Battle stance</div>
+      <div class="section-lbl stance-lbl">Auto-Battle Stance</div>
       <div class="seg seg-4" role="group" aria-label="Auto-Battle stance">
         ${AI_STANCES.map(s => `<button data-stance="${s.id}" class="${s === current ? 'on' : ''}" aria-pressed="${s === current}">${s.label}</button>`).join('')}
       </div>
@@ -1884,34 +1942,72 @@ export class ModalManager {
 
   skillPicker(state, ch, inst) {
     if (this.pickingSkillSlot === null || this.pickingSkillSlot < FIXED_SKILL_SLOTS) return '';
-    const fixedSet = new Set(getFixedSkillsForChar(ch.id));
-    const normalized = normalizeEquippedSkills(ch.id, inst.equippedSkills);
-    const current = SKILLS[normalized[this.pickingSkillSlot]];
+    const disc = getHeroDiscipline(ch.id);
+    const cfg = HERO_CURATED_CONFIG[ch.id];
+    const aspectSet = new Set(cfg?.aspects || []);
+    const ownedTomes = new Set(state.ownedTomes || []);
+    const learnedSet = new Set(inst.learnedSkills || []);
+    const normalized = resolveHybridEquippedSkills(ch.id, inst.equippedSkills, ch.startingSkills);
+    const currentId = normalized[2];
+    const current = SKILLS[currentId];
+    const pool = getAllowedFlexPool(ch.id).filter(sid => SKILLS[sid]);
+
+    const unlocked = [];
+    const locked = [];
+    for (const sid of pool) {
+      const sk = SKILLS[sid];
+      const isAspect = aspectSet.has(sid);
+      const isAvailable = isAspect || ownedTomes.has(sid) || learnedSet.has(sid) || sid === currentId;
+      if (isAvailable) unlocked.push({ sk, isAspect });
+      else locked.push({ sk, isAspect });
+    }
+
+    const renderOption = ({ sk, isAspect }, isLocked) => {
+      const isCurrent = sk.id === currentId;
+      const tomeDisc = getTomeDiscipline(sk.id);
+      const isNew = !isLocked && isSkillUnseen(inst, sk, this._pickerNewSkills);
+      const originBadge = isAspect
+        ? '<span class="flex-origin-pill">Hero Aspect</span>'
+        : (tomeDisc
+          ? `<span class="flex-origin-pill is-tome" style="--disc-col:${tomeDisc.color}">${esc(tomeDisc.name)} Tome</span>`
+          : '');
+      if (isLocked) {
+        return `
+          <div class="picker-item is-locked" title="Buy ${esc(sk.name)} in Town → Tomes to unlock">
+            <div class="skill-line">
+              ${elDot(sk.element)}<strong>${sk.name}</strong>
+              ${originBadge}
+              <span class="affinity-tag">Town Tome</span>
+              ${skillTags(sk, ch.element)}
+            </div>
+            <p>${sk.desc}</p>
+          </div>
+        `;
+      }
+      return `
+        <button class="picker-item ${isCurrent ? 'current' : ''}" data-pick-skill="${sk.id}">
+          <div class="skill-line">
+            ${elDot(sk.element)}<strong>${sk.name}</strong>
+            ${originBadge}
+            ${isNew ? '<span class="new-badge">New</span>' : ''}
+            ${isCurrent ? '<span class="affinity-tag equipped-tag">Equipped</span>' : ''}
+            ${skillTags(sk, isCurrent ? null : ch.element)}
+          </div>
+          <p>${sk.desc}</p>
+        </button>
+      `;
+    };
+
     return `
       <div class="skill-picker">
         <div class="picker-head">
-          <strong>${current ? `Replace ${current.name}` : 'Add a flex skill'}</strong>
+          <strong>${current ? `Swap Flex · ${current.name}` : 'Choose Curated Flex'}</strong>
           <button class="btn-ghost btn-sm" id="closeSkillPicker">Cancel</button>
         </div>
+        ${disc ? `<p class="xs muted" style="margin:0 0 6px">${esc(disc.name)} Discipline (${esc(disc.identity)}) + ${esc(ch.name)}'s 2 Hero Aspects</p>` : ''}
         <div class="picker-list" data-scroll="picker">
-          ${getAvailableSkillsForChar(state, ch.id)
-            .filter(sk => !fixedSet.has(sk.id))
-            .map(sk => {
-              const isCurrent = sk === current;
-              const equipped = normalized.includes(sk.id);
-              const isNew = isSkillUnseen(inst, sk, this._pickerNewSkills);
-              return `
-                <button class="picker-item ${isCurrent ? 'current' : ''}" data-pick-skill="${sk.id}">
-                  <div class="skill-line">
-                    ${elDot(sk.element)}<strong>${sk.name}</strong>
-                    ${isNew ? '<span class="new-badge">New</span>' : ''}
-                    ${equipped ? '<span class="affinity-tag equipped-tag">Equipped</span>' : ''}
-                    ${skillTags(sk, equipped ? null : ch.element)}
-                  </div>
-                  <p>${sk.desc}</p>
-                </button>
-              `;
-            }).join('') || '<p class="empty-note">Level up or buy Skill Tomes in Town to unlock more skills for your Flex slots.</p>'}
+          ${unlocked.map(o => renderOption(o, false)).join('')}
+          ${locked.map(o => renderOption(o, true)).join('')}
         </div>
       </div>
     `;
@@ -1980,31 +2076,20 @@ export class ModalManager {
       this.render();
     });
 
-    // Slots 0-1 are fixed Core skills; only Flex slots 2-3 can be customized
+    // Strong Hybrid 3-skill contract: [0: Bespoke Basic, 1: Exclusive Signature, 2: 1 Curated Flex]
     const setSkills = (next) => {
       sfx.tap();
-      const normalized = normalizeEquippedSkills(ch.id, next);
-      if (!hasZeroFocusSkill(normalized)) {
-        this.toast('Keep at least one +1 FOC skill with no cooldown', '#f59e0b');
-        return;
-      }
-      inst.equippedSkills = normalized;
+      const resolved = resolveHybridEquippedSkills(ch.id, next, ch.startingSkills);
+      inst.equippedSkills = resolved;
       saveState(state);
       this.pickingSkillSlot = null;
       this._pickerNewSkills = null;
       this.render();
     };
 
-    this.on('[data-unequip-idx]', (el) => {
-      const idx = Number(el.dataset.unequipIdx);
-      if (idx < FIXED_SKILL_SLOTS) return;
-      const cur = normalizeEquippedSkills(ch.id, inst.equippedSkills);
-      setSkills(cur.filter((id, i) => id && i !== idx));
-    });
-
     this.on('[data-slot-idx]', (el) => {
       const idx = Number(el.dataset.slotIdx);
-      if (idx < FIXED_SKILL_SLOTS) return;
+      if (idx < FIXED_SKILL_SLOTS || idx >= HYBRID_SKILL_SLOTS) return;
       sfx.tap();
       this._pickerNewSkills = hasUnseenSkills(inst) ? new Set(inst.unseenSkills) : null;
       if (this._clearUnseenForChar(state, ch.id)) this.onStateChanged();
@@ -2022,21 +2107,11 @@ export class ModalManager {
     this.on('[data-pick-skill]', (el) => {
       const skId = el.dataset.pickSkill;
       const idx = this.pickingSkillSlot;
-      if (idx === null || idx < FIXED_SKILL_SLOTS) return;
-      const fixedSet = new Set(getFixedSkillsForChar(ch.id));
-      if (fixedSet.has(skId)) return;
-      const next = normalizeEquippedSkills(ch.id, inst.equippedSkills);
-      const existingIdx = next.indexOf(skId);
-      if (existingIdx >= FIXED_SKILL_SLOTS && existingIdx !== idx) {
-        // Already equipped in the other Flex slot: swap them
-        const prev = next[idx];
-        next[idx] = skId;
-        if (prev) next[existingIdx] = prev;
-        else next.splice(existingIdx, 1);
-      } else {
-        next[idx] = skId;
-      }
-      setSkills(next.filter(Boolean));
+      if (idx === null || idx < FIXED_SKILL_SLOTS || idx >= HYBRID_SKILL_SLOTS) return;
+      if (!isLegalFlexSkill(ch.id, skId)) return;
+      const next = resolveHybridEquippedSkills(ch.id, inst.equippedSkills, ch.startingSkills);
+      next[2] = skId;
+      setSkills(next);
     });
   }
 
@@ -2114,7 +2189,7 @@ export class ModalManager {
       ${this.explorationCard(state, map)}
 
       <div class="section-lbl section-lbl-action">
-        <span>Story</span>
+        <span>Story Quests</span>
         <span class="section-note">${storyNote}</span>
         ${allReady.length
           ? `<button class="btn-gold btn-sm" id="btnClaimAll">Claim All (${allReady.length})</button>`
@@ -2123,7 +2198,7 @@ export class ModalManager {
       ${otherReady.length ? `
         <div class="other-ready-box">
           <div class="other-ready-head">
-            <span>Ready on other maps</span>
+            <span>Ready on Other Maps</span>
             <span class="xs muted">${otherReady.length} ready</span>
           </div>
           <div class="row-list">
@@ -2149,7 +2224,7 @@ export class ModalManager {
       ` : ''}
       <div class="row-list">${story.map(q => this.questCard(state, q)).join('')}</div>
 
-      <div class="section-lbl">Optional</div>
+      <div class="section-lbl">Optional Quests</div>
       <div class="row-list">${optional.map(q => this.questCard(state, q)).join('')}</div>
 
       <div class="section-lbl section-lbl-action">
@@ -2160,7 +2235,7 @@ export class ModalManager {
       <div class="bounty-grid">${ensureBounties(state).map((b, i) => this.bountyCard(b, i)).join('')}</div>
 
       ${others.length ? `
-        <div class="section-lbl">Open on other maps</div>
+        <div class="section-lbl">Open on Other Maps</div>
         <div class="row-list">${others.map(q => this.questCard(state, q, true)).join('')}</div>
       ` : ''}
     `;
@@ -2168,7 +2243,7 @@ export class ModalManager {
 
   explorationCard(state, map) {
     const x = getMapExploration(state, map.id);
-    let side = `<button class="btn-sm" disabled>${barPct(x.found, x.total)}%</button>`;
+    let side = `<span class="explore-pct-badge" aria-label="${barPct(x.found, x.total)}% explored">${barPct(x.found, x.total)}%</span>`;
     if (x.claimed) side = '<span class="xs done-text">Claimed</span>';
     else if (x.complete) side = '<button class="btn-gold btn-sm" id="btnClaimExploration" aria-label="Claim the 100% exploration bonus">Claim 100%</button>';
     return `
@@ -2178,7 +2253,7 @@ export class ModalManager {
             <strong>${map.name}</strong>${elBadge(map.element)}
             <span class="xs muted">Map ${map.index} · Lv.${map.recLevel}</span>
           </div>
-          <div class="explore-counts">Caches ${x.cachesFound}/${x.cachesTotal} · Nodes ${x.nodesFound}/${x.nodesTotal} · Chests ${x.chestsFound}/${x.chestsTotal}</div>
+          <div class="explore-counts">Chests ${x.chestsFound}/${x.chestsTotal} · Materials ${x.nodesFound}/${x.nodesTotal} · Silver ${x.cachesFound}/${x.cachesTotal}</div>
           ${progBar(x.found, x.total, x.complete ? 'is-full' : '')}
           <div class="reward-row"><span class="muted">100% bonus</span>${rewardChips(map.explorationBonus)}</div>
           ${map.teachingTip ? `<p class="explore-tip">${map.teachingTip}</p>` : ''}
@@ -2324,22 +2399,31 @@ export class ModalManager {
   townTomes(state) {
     const stockedElements = new Set(TOME_SHOP_IDS.map(sid => SKILLS[sid]?.element).filter(Boolean));
     const tomeElement = stockedElements.has(this.filters.tomeElement) ? this.filters.tomeElement : 'all';
+    const tomeDiscipline = DISCIPLINES[this.filters.tomeDiscipline] ? this.filters.tomeDiscipline : 'all';
     const elements = [ALL, ...Object.values(ELEMENTS).filter(e => stockedElements.has(e.id)).map(e => ({ id: e.id, label: e.name }))];
-    const tomes = TOME_SHOP_IDS.filter(sid => SKILLS[sid] && TOME_PRICES[sid] && (tomeElement === 'all' || SKILLS[sid].element === tomeElement));
+    const disciplines = [ALL, ...Object.values(DISCIPLINES).map(d => ({ id: d.id, label: d.name }))];
+    const tomes = TOME_SHOP_IDS.filter(sid => {
+      if (!SKILLS[sid] || !TOME_PRICES[sid]) return false;
+      if (tomeElement !== 'all' && SKILLS[sid].element !== tomeElement) return false;
+      if (tomeDiscipline !== 'all' && getTomeDiscipline(sid)?.id !== tomeDiscipline) return false;
+      return true;
+    });
     return `
       <div class="filter-row">
+        ${pills('tomeDiscipline', disciplines, tomeDiscipline, 'Filter by discipline')}
         ${pills('tomeElement', elements, tomeElement, 'Filter by element')}
-        <span class="section-note">Tactical counters &amp; utility for any hero's Flex skill slots</span>
+        <span class="section-note">Each Tome belongs to 1 of 4 Disciplines — equippable in the Flex slot of matching heroes</span>
       </div>
       <div class="shop-grid">
         ${tomes.map(sid => {
           const sk = SKILLS[sid];
+          const disc = getTomeDiscipline(sid);
           return `
             <div class="shop-card">
               <div class="skill-line">${elDot(sk.element)}<strong>${sk.name}</strong>${skillTags(sk)}</div>
               <p>${sk.desc}</p>
               <div class="shop-foot">
-                <span>${ELEMENTS[sk.element]?.name || ''}</span>
+                <span>${disc ? `<span class="discipline-pill" style="--disc-col:${disc.color}" title="${esc(disc.identity)}">${esc(disc.name)}</span>` : (ELEMENTS[sk.element]?.name || '')}</span>
                 ${state.ownedTomes.includes(sid)
                   ? '<span class="done-text">Owned</span>'
                   : buyButton(state, `data-buy-tome="${sid}"`, `Buy ${sk.name}`, getShopCost(state, TOME_PRICES[sid]))}
@@ -2506,15 +2590,15 @@ export class ModalManager {
       ['HP', g.hpPct], ['ATK', g.atkPct], ['DEF', g.defPct],
       ['SPD', g.spdPct], ['Crit', g.critPct], ['Shields', g.shieldPct],
       ['Healing', g.healPct], ['Reactions', g.reactionPct], ['Weakness', g.weakPct],
-      ['XP', g.xpPct], ['Drops', g.dropPct], ['Move speed', g.moveSpeedPct],
-      ['Shop prices', g.shopDiscountPct, '−'],
+      ['XP', g.xpPct], ['Drops', g.dropPct], ['Move Speed', g.moveSpeedPct],
+      ['Shop Prices', g.shopDiscountPct, '−'],
     ];
     const focus = Math.round((g.startFocus || 0) * 100) / 100;
     this.mount(`
-      <div class="modal-card" role="dialog" aria-modal="true" aria-label="Global bonuses">
+      <div class="modal-card" role="dialog" aria-modal="true" aria-label="Global Bonuses">
         <div class="modal-head">
           <div class="modal-title">
-            <h2><span>Global bonuses</span></h2>
+            <h2><span>Global Bonuses</span></h2>
             <div class="modal-sub">From Tier Ascensions, Town Upgrades, and your Squad Leader (+1 Tier)</div>
           </div>
           ${CLOSE_BUTTON}
@@ -2527,18 +2611,26 @@ export class ModalManager {
             <div class="${focus ? '' : 'zero'}"><span>Starting Focus</span><strong>${focus ? '+' : ''}${focus}</strong></div>
           </div>
           ${this.resonanceBanner(state)}
-          <div class="section-lbl">Sources</div>
+          <div class="section-lbl">Active Sources</div>
           ${g.sources.length ? `
             <div class="row-list">
-              ${g.sources.map(s => `
-                <div class="list-card ${s.isLeader ? 'is-leader-source' : ''}">
-                  <div class="list-main">
-                    <strong>${s.name}${s.isLeader ? ' <span class="leader-tag">★ Leader +1</span>' : ''}</strong>
-                    <p>${s.desc.replace(' per Rank-Up', ' per Tier')}${s.ranks > 1 ? ` · ${s.ranks} Tiers active` : (s.isLeader ? ' · 1 Tier active' : '')}</p>
+              ${g.sources.map(s => {
+                const heroDef = s.charId ? CHAR_BY_ID[s.charId] : null;
+                const heroTier = heroDef ? (state.roster?.[s.charId]?.tier || 1) : 1;
+                const badge = heroDef
+                  ? renderAvatar(heroDef, heroTier, 36)
+                  : `<span class="source-icon-badge" aria-hidden="true">${ICONS.town}</span>`;
+                return `
+                  <div class="list-card ${s.isLeader ? 'is-leader-source' : ''}">
+                    ${badge}
+                    <div class="list-main">
+                      <strong>${s.name}${s.isLeader ? ' <span class="leader-tag">★ Leader +1</span>' : ''}</strong>
+                      <p>${s.desc.replace(' per Rank-Up', ' per ascension')}${s.ranks > 1 ? ` · ${s.ranks} ascensions active` : (s.isLeader ? ' · 1 ascension active' : '')}</p>
+                    </div>
+                    ${elBadge(s.element)}
                   </div>
-                  ${elBadge(s.element)}
-                </div>
-              `).join('')}
+                `;
+              }).join('')}
             </div>
           ` : '<p class="empty-note">Pick a Squad Leader, ascend a hero to Tier 2, or build a town upgrade to earn your first bonus.</p>'}
         </div>
@@ -2593,15 +2685,16 @@ export class ModalManager {
       ['Gold', 'Comes from quests, bounties, Guardians, and bosses. For a steady loop, spar the boss and Guardian on your newest map with bounties active.'],
       ['Practice', 'Your squad heals to full HP after every overworld fight, and beaten squads stay cleared as spar camps. Tap a cleared camp (or press <kbd>E</kbd>) to Spar for ~50% XP, 40% Silver, ~45% material chance, Bounties, and full rematch Gold — or launch <strong>Auto-Spar (3×)</strong> to auto-repeat hands-free at 3× speed for ~50% XP, 25% Silver, ~20% material chance, and 50% rematch Gold (stops on Defeat or Tier cap).'],
       ['Leader', 'Pick any active hero (Front or Back row) as your Squad Leader in Team Setup. Your Leader walks in front on the map and grants +1 bonus Tier of their Global Bonus right away, even at Tier 1.'],
-      ['Skills', 'Every hero has 2 fixed Core skills (their basic attack and signature skill) plus 2 Flex slots you can customize in Hero Build with learned skills and Skill Tomes.'],
+      ['Skills', 'Every hero has a focused 3-skill kit: a bespoke Basic attack, an exclusive Signature skill (with conditional ✦ SURGE bonuses), and 1 customizable Flex slot chosen from their 2 personal Aspects and 3 Discipline Tomes (Guardian, Conduit, Catalyst, or Executioner).'],
       ['Town Upgrades', 'Permanent account-wide buildings in Town can be upgraded from Lv.1 to Lv.5, with diminishing returns and sharply rising costs at higher levels.'],
       ['Tiers', `Level caps are ${caps}. At the cap a hero stops earning XP and can Ascend: back to Lv.1 of the next Tier, a higher cap, and a permanent Global Bonus. They start a little weaker and pass their old peak within 8 to 14 levels.`],
       ['Chest Guardians', 'Each map has a Guardian protecting its best chest. Every one has a mechanic, and the preview screen tells you what counters it.'],
       ['Loadouts', 'Save up to five teams with their skills, gear, and stances in Team Setup. Useful sets are one for farming, one for bosses, and one for leveling the bench.'],
       ['Gear', '5 Class Sets (Bulwark, Aetherweave, Wildfire, Tempo, and Prismcore at Map 9) × 3 slots. Craft Rank 1 pieces in Town or find higher-rank drops in chests, then upgrade any piece from Rank 1 to Rank 5 in My Gear or Hero Build.'],
       ['Resonance Forge', 'Opens after Map 10. Adds Team Resonance, 2- and 3-piece Class Gear Set bonuses, and Auto-Battle stances.'],
+      ['Aether Spire', 'Unlocks on Map 20 after defeating the Map 20 Boss. Climb smoothly scaling endgame floors (F1–F100+) with first-clear rewards and hands-free Auto-Climb to test maxed squads and 19-hero Global Bonuses.'],
       ['Battle', 'Pick a skill, then tap a target. Melee skills must hit the front row while anyone there is standing.'],
-      ['Focus', 'Skills marked +1 FOC build Focus for the whole team. Stronger skills spend it.'],
+      ['Focus', 'Basic skills build Focus (+1 or +2 FOC) for the whole team; stronger skills spend it. Base cap is 5 FOC — Lyra (+2), Zeph (+1), and Nori (+1) expand the bar up to 8 FOC to power 6–7 FOC Ultimates.'],
       ['Elements', 'Water beats Fire, Fire beats Wind, Wind beats Earth, Earth beats Water. Weakness hits deal 1.5× and resisted hits 0.75×. Aether is neutral. Prism deals and takes 1.5×. A skill matching its hero\'s element is 15% stronger.'],
       ['Reactions', 'Elemental hits can prime a target. Hit a primed target with a different element to set off a reaction.'],
       ['Bosses', 'Interrupt a charging boss with its weakness or a reaction. Prism bosses need a reaction.'],
@@ -2746,9 +2839,9 @@ export class ModalManager {
         <button class="btn-ghost btn-sm" id="btnLoadSave">Load Save Code</button>
       </div>
       <div class="save-section">
-        <strong>Start over</strong>
+        <strong>Start Over</strong>
         <p>Erases all progress in this browser. Copy a save code first if you may want it back.</p>
-        <button class="btn-danger btn-sm" id="btnResetSave">Reset save</button>
+        <button class="btn-danger btn-sm" id="btnResetSave">Reset Save</button>
       </div>
     `;
   }
@@ -2926,14 +3019,18 @@ export class ModalManager {
     const counterActions = [];
     for (const sk of [...mentioned, ...backups]) {
       if (counterActions.length >= MAX_COUNTER_SKILLS) break;
-      const equippedBy = activeIds.find(id => (state.roster[id]?.equippedSkills || []).includes(sk.id));
+      const equippedBy = activeIds.find(id => resolveHybridEquippedSkills(id, state.roster[id]?.equippedSkills, CHAR_BY_ID[id]?.startingSkills).includes(sk.id));
       if (equippedBy) {
         counterActions.push(`<span class="counter-pill is-equipped">✓ ${esc(sk.name)} equipped</span>`);
       } else {
-        const ownedOrLearned = (state.ownedTomes || []).includes(sk.id)
-          || activeIds.some(id => (state.roster[id]?.learnedSkills || []).includes(sk.id))
-          || activeIds.some(id => getAvailableSkillsForChar(state, id).some(s => s.id === sk.id));
-        if (ownedOrLearned) {
+        const canEquip = activeIds.some(id => {
+          if (!isLegalFlexSkill(id, sk.id)) return false;
+          const isAspect = (HERO_CURATED_CONFIG[id]?.aspects || []).includes(sk.id);
+          return isAspect
+            || (state.ownedTomes || []).includes(sk.id)
+            || (state.roster[id]?.learnedSkills || []).includes(sk.id);
+        });
+        if (canEquip) {
           counterActions.push(`<button class="btn-ghost btn-sm counter-equip-btn" data-quick-equip-skill="${sk.id}">Equip ${esc(sk.name)}</button>`);
         }
       }
@@ -2982,28 +3079,28 @@ export class ModalManager {
     const sk = SKILLS[skillId];
     if (!sk) return;
     const activeIds = getActivePartyIds(state);
-    if (activeIds.some(id => (state.roster[id]?.equippedSkills || []).includes(skillId))) return;
+    if (activeIds.some(id => resolveHybridEquippedSkills(id, state.roster[id]?.equippedSkills, CHAR_BY_ID[id]?.startingSkills).includes(skillId))) return;
 
     const eligible = activeIds.filter(id => {
       const inst = state.roster[id];
-      if (!inst) return false;
+      if (!inst || !isLegalFlexSkill(id, skillId)) return false;
+      if ((HERO_CURATED_CONFIG[id]?.aspects || []).includes(skillId)) return true;
       if ((state.ownedTomes || []).includes(skillId)) return true;
-      if ((inst.learnedSkills || []).includes(skillId)) return true;
-      return getAvailableSkillsForChar(state, id).some(s => s.id === skillId);
+      return (inst.learnedSkills || []).includes(skillId);
     });
     if (!eligible.length) {
-      this.toast(`No active hero can equip ${sk.name}`, '#f59e0b');
+      this.toast(`No active hero's Discipline can equip ${sk.name}`, '#f59e0b');
       return;
     }
 
     const isSupportSkill = sk.targetType === 'self' || sk.targetType.startsWith('ally');
     const scoreHero = (id) => {
-      const ch = CHAR_BY_ID[id];
+      const ch = getHybridHeroDef(id) || CHAR_BY_ID[id];
       const inst = state.roster[id];
       let score = 0;
       if (ch?.element === sk.element) score += 30;
-      if ((inst.learnedSkills || []).includes(skillId)) score += 25;
-      if ((inst.equippedSkills || []).filter(Boolean).length < 4) score += 15;
+      if ((HERO_CURATED_CONFIG[id]?.aspects || []).includes(skillId)) score += 25;
+      if ((inst.learnedSkills || []).includes(skillId)) score += 15;
       if (isSupportSkill && ['support', 'healer'].includes(ch?.role)) score += 10;
       if (!isSupportSkill && ch?.role === 'carry') score += 10;
       return score;
@@ -3013,40 +3110,14 @@ export class ModalManager {
     const bestId = eligible[0];
     const ch = CHAR_BY_ID[bestId];
     const inst = state.roster[bestId];
-    const cur = normalizeEquippedSkills(bestId, inst.equippedSkills || []);
-    let next = null;
-
-    if (cur.length < 4) {
-      const cand = normalizeEquippedSkills(bestId, [...cur, skillId]);
-      if (hasZeroFocusSkill(cand) || !hasZeroFocusSkill(cur)) next = cand;
-    } else {
-      // Only replace a Flex slot (index >= FIXED_SKILL_SLOTS), preferring the back slot (3 -> 2)
-      for (const preferNonBasic of [true, false]) {
-        for (let i = cur.length - 1; i >= FIXED_SKILL_SLOTS; i--) {
-          const existing = SKILLS[cur[i]];
-          const isBasic = !!(existing && existing.cost === 0 && !existing.cooldown);
-          if (preferNonBasic && isBasic) continue;
-          const cand = [...cur];
-          cand[i] = skillId;
-          const normalized = normalizeEquippedSkills(bestId, cand);
-          if (hasZeroFocusSkill(normalized)) {
-            next = normalized;
-            break;
-          }
-        }
-        if (next) break;
-      }
-    }
-
-    if (!next) {
-      this.toast(`Could not slot ${sk.name} into a Flex slot`, '#f59e0b');
-      return;
-    }
+    const cur = resolveHybridEquippedSkills(bestId, inst.equippedSkills || [], ch?.startingSkills);
+    const cand = [cur[0], cur[1], skillId];
+    const next = resolveHybridEquippedSkills(bestId, cand, ch?.startingSkills);
 
     inst.equippedSkills = next;
     saveState(state);
     sfx.pickup();
-    this.toast(`Equipped ${sk.name} on ${ch.name}`, '#4ade80');
+    this.toast(`Equipped ${sk.name} in ${ch.name}'s Flex slot`, '#4ade80');
     this._changed();
   }
 
@@ -3090,7 +3161,7 @@ export class ModalManager {
         }, sq.tier || 1, 36)}
         <div>
           <div class="row-between"><strong>${u.name}</strong>${elBadge(u.element)}</div>
-          <div class="enemy-stats">HP ${num(u.hp)}, ATK ${num(u.atk)}, SPD ${num(u.spd)}</div>
+          <div class="enemy-stats">HP ${num(u.hp)} · ATK ${num(u.atk)} · SPD ${num(u.spd)}</div>
         </div>
       </div>
     `;
@@ -3106,7 +3177,7 @@ export class ModalManager {
         <div class="modal-head">
           <div class="modal-title">
             <h2><span>${sq.name}</span>${tag ? `<span class="boss-tag">${tag}</span>` : ''}${practice ? '<span class="practice-pill">PRACTICE / SPAR</span>' : ''}</h2>
-            <div class="modal-sub">Tier ${sq.tier}, Lv.${sq.level}${practice ? ' · Cleared camp' : ''}</div>
+            <div class="modal-sub">Tier ${sq.tier} · Lv.${sq.level}${practice ? ' · Cleared camp' : ''}</div>
           </div>
           ${CLOSE_BUTTON}
         </div>
@@ -3115,20 +3186,31 @@ export class ModalManager {
           ${this.modifierLine(state, sq)}
           <div class="enc-hint">${this.encounterHint(sq.units)}</div>
           <div class="enc-rows">
-            ${row('Front', sq.units.filter(u => u.row === 'front'))}
-            ${row('Back', sq.units.filter(u => u.row !== 'front'))}
+            ${row('Front Row', sq.units.filter(u => u.row === 'front'))}
+            ${row('Back Row', sq.units.filter(u => u.row !== 'front'))}
           </div>
-          <div class="section-lbl">Your squad</div>
+          <div class="section-lbl">Your Squad</div>
           <div class="enc-squad">
-            ${activeIds.map(id => `
-              <div class="enc-ally">
-                ${renderAvatar(CHAR_BY_ID[id], state.roster[id].tier, 36)}
-                <div>
-                  <div class="enc-ally-name">${CHAR_BY_ID[id].name} <span class="tier-mini">T${state.roster[id].tier} Lv.${state.roster[id].level}</span></div>
-                  ${hpBar(state.roster[id])}
-                </div>
-              </div>
-            `).join('')}
+            ${(() => {
+              const weakEls = new Set(bestElementsAgainst(sq.units));
+              return activeIds.map(id => {
+                const ch = CHAR_BY_ID[id];
+                const inst = state.roster[id];
+                const hitsWeak = weakEls.has(ch.element);
+                return `
+                  <div class="enc-ally ${hitsWeak ? 'is-weak-match' : ''}">
+                    ${renderAvatar(ch, inst.tier, 36)}
+                    <div>
+                      <div class="enc-ally-name">
+                        <span class="enc-ally-title">${elDot(ch.element)}<span>${ch.name}</span></span>
+                        <span class="enc-ally-meta">${hitsWeak ? '<span class="enc-weak-tag" title="Exploits enemy elemental weakness">1.5×</span>' : ''}<span class="tier-mini">T${inst.tier} Lv.${inst.level}</span></span>
+                      </div>
+                      ${hpBar(inst)}
+                    </div>
+                  </div>
+                `;
+              }).join('');
+            })()}
           </div>
           ${hasUnfilledGear ? `
             <div class="enc-callout">
@@ -3283,25 +3365,34 @@ export class ModalManager {
     const s = this.battleSummary;
     const town = getMap(state.currentMapId).town.name;
     const autoSess = s.autoSparSession || null;
+    const isTower = (s.towerFloor || 0) > 0;
     const title = !s.won
-      ? 'Defeat'
+      ? (isTower ? `Spire Floor ${s.towerFloor} — Defeat` : 'Defeat')
+      : isTower
+        ? `Spire Floor ${s.towerFloor} Cleared!`
+        : autoSess
+          ? 'Auto-Spar Complete'
+          : s.practice
+            ? 'Practice Spar Complete'
+            : 'Victory';
+    const headerPill = isTower
+      ? `<span class="autospar-pill">AETHER SPIRE · F${s.towerFloor}</span>`
       : autoSess
-        ? 'Auto-Spar Complete'
+        ? `<span class="autospar-pill">AUTO-SPAR · ${autoSess.runs}×</span>`
         : s.practice
-          ? 'Practice Spar Complete'
-          : 'Victory';
-    const headerPill = autoSess
-      ? `<span class="autospar-pill">AUTO-SPAR · ${autoSess.runs}×</span>`
-      : s.practice
-        ? PRACTICE_TAG
-        : '';
+          ? PRACTICE_TAG
+          : '';
     const subtitle = !s.won
-      ? `Squad restored to full HP — retry here, adjust your loadout, or return to ${town}`
+      ? (isTower
+        ? `Best Floor: F${state.tower?.highestFloor || 0} · Adjust your synergy loadout or retry Floor ${s.towerFloor}`
+        : `Squad restored to full HP — retry here, adjust your loadout, or return to ${town}`)
       : autoSess
         ? `${s.squadName} · ${plural(autoSess.runs, 'run')} completed${autoSess.stopReason ? ` · ${autoSess.stopReason}` : ''}`
-        : s.squadName;
+        : isTower
+          ? `${s.squadName} · Best Floor: F${state.tower?.highestFloor || s.towerFloor}`
+          : s.squadName;
     const canRematch = !!this.onRematch;
-    const canAutoSpar = !!s.won && typeof this.onSummaryAutoSpar === 'function';
+    const canAutoSpar = !isTower && !!s.won && typeof this.onSummaryAutoSpar === 'function';
     const readyId = s.xpReports.find(r => canRankUp(state, r.charId).ok)?.charId;
     const statChip = (icon, label, val) =>
       `<span class="${val > 0 ? '' : 'zero'}" title="${label}">${icon}<span class="word">${label}</span> ${num(val)}</span>`;
@@ -3347,7 +3438,7 @@ export class ModalManager {
                     <div class="xp-line">
                       ${elDot(r.element)}<strong>${r.name}</strong>
                       <span class="xs muted">Lv.${r.newLevel}</span>
-                      ${r.levelsGained > 0 ? `<span class="level-up">${r.levelsGained > 1 ? `+${r.levelsGained} Lv` : 'Level up'}</span>` : ''}
+                      ${r.levelsGained > 0 ? `<span class="level-up">${r.levelsGained > 1 ? `+${r.levelsGained} Lv` : 'Level Up'}</span>` : ''}
                       <span class="xp-gain">+${num(r.xpGained)} XP</span>
                     </div>
                     ${xpBar}
@@ -3368,13 +3459,13 @@ export class ModalManager {
         ${s.won ? `
           <div class="modal-foot summary-foot ${canAutoSpar ? 'has-autospar' : ''}">
             ${readyId ? '<button class="btn-ghost" id="btnSummarySquad">Ascend</button>' : ''}
-            ${canRematch ? '<button class="btn-ghost" id="btnRematch">Spar Again</button>' : ''}
-            ${canAutoSpar ? `<button class="btn-autospar" id="btnSummaryAutoSpar">${autoSess ? 'Auto-Spar Again (3×)' : 'Auto-Spar (3×)'}</button>` : ''}
-            <button class="btn-primary" id="btnContinueWorld">Continue</button>
+            ${isTower
+              ? `${canRematch ? `<button class="btn-primary" id="btnRematch">Next Floor (F${s.towerFloor + 1})</button>` : ''}<button class="btn-ghost" id="btnContinueWorld">Back to Spire</button>`
+              : `${canRematch ? '<button class="btn-ghost" id="btnRematch">Spar Again</button>' : ''}${canAutoSpar ? `<button class="btn-autospar" id="btnSummaryAutoSpar">${autoSess ? 'Auto-Spar Again (3×)' : 'Auto-Spar (3×)'}</button>` : ''}<button class="btn-primary" id="btnContinueWorld">Continue</button>`}
           </div>
         ` : `
           <div class="modal-foot summary-foot is-defeat">
-            <button class="btn-ghost" id="btnContinueWorld">Return to World</button>
+            <button class="btn-ghost" id="btnContinueWorld">${isTower ? 'Back to Spire' : 'Return to World'}</button>
             <button class="btn-ghost" id="btnChangeLoadout">Change Loadout</button>
             ${canRematch ? '<button class="btn-primary" id="btnRematch">Try Again</button>' : ''}
           </div>
@@ -3396,6 +3487,146 @@ export class ModalManager {
     this.on('#btnSummarySquad', () => {
       this._leaveSummary(this.onSummaryContinue);
       this.openSquad(readyId);
+    });
+  }
+
+  // === AETHER SPIRE (INFINITE CONVERGENCE TOWER) ===
+
+  renderTowerModal() {
+    const state = this.getState();
+    const highest = Math.max(0, Number(state.tower?.highestFloor) || 0);
+    const maxSelectable = Math.max(1, highest + 1);
+    const floor = Math.max(1, Math.min(maxSelectable, Math.floor(Number(this.towerFloor) || 1)));
+    this.towerFloor = floor;
+    const sq = getTowerFloorSquad(floor);
+    const mod = battleModifierInfo(sq.battleModifier);
+    const front = sq.units.filter(u => u.row === 'front');
+    const back = sq.units.filter(u => u.row !== 'front');
+    const affixes = sq.towerAffixes || [];
+    const activeIds = getActivePartyIds(state);
+
+    const enemyChip = (u) => {
+      const el = ELEMENTS[u.element] || ELEMENTS.aether;
+      const tag = u.isBoss ? '<span class="boss-tag">Boss</span>' : u.isGuardian ? '<span class="boss-tag">Guard</span>' : '';
+      return `
+        <div class="enc-enemy">
+          ${elDot(u.element)}
+          <span>${esc(u.name)}</span>
+          ${tag}
+          <span class="xs muted">${el.name}</span>
+        </div>
+      `;
+    };
+
+    const setFloor = (nextF) => {
+      this.towerFloor = Math.max(1, Math.min(maxSelectable, Math.floor(Number(nextF) || 1)));
+      this.render();
+    };
+
+    this.mount(`
+      <div class="modal-card mid" role="dialog" aria-modal="true" aria-label="The Aether Spire">
+        <div class="modal-head">
+          <div class="modal-title">
+            <h2>The Aether Spire <span class="autospar-pill">BEST F${highest}</span></h2>
+            <div class="modal-sub">Infinite Convergence Tower · ${esc(sq.name)}</div>
+          </div>
+          <button class="icon-btn" id="modalClose" aria-label="Close">${ICONS.close}</button>
+        </div>
+        <div class="modal-body" data-scroll="tower">
+          <div class="tower-controls">
+            <button class="btn-ghost btn-sm" id="btnTowerM10">-10</button>
+            <button class="btn-ghost btn-sm" id="btnTowerM1">-1</button>
+            <label class="tower-floor-input-wrap">
+              <span class="xs muted">Floor</span>
+              <input id="towerFloorInput" type="number" min="1" max="${maxSelectable}" value="${floor}" />
+            </label>
+            <button class="btn-ghost btn-sm" id="btnTowerP1">+1</button>
+            <button class="btn-ghost btn-sm" id="btnTowerP10">+10</button>
+            <button class="btn-ghost btn-sm" id="btnTowerNext">Next (F${Math.min(TOWER_MAX_DESIGNED_FLOOR, highest + 1)})</button>
+            ${highest >= 99 ? '<button class="btn-ghost btn-sm" id="btnTower100">F100</button>' : ''}
+          </div>
+
+          ${affixes.length ? `
+            <div class="tower-affix-row">
+              ${affixes.map(a => `<span class="tower-affix-chip" title="${esc(a.desc)}"><strong>${esc(a.name)}</strong> · ${esc(a.desc)}</span>`).join('')}
+            </div>
+          ` : ''}
+
+          <div class="mechanic-card">
+            <div class="mechanic-head">
+              <span class="mechanic-badge">${esc(sq.mechanicName || 'Spire Trial')}</span>
+              ${mod ? `<span class="mod-chip" style="--mod:${mod.color}">${esc(mod.name)}</span>` : ''}
+            </div>
+            <p>${esc(sq.mechanicTip || '')}</p>
+          </div>
+
+          <div class="section-lbl">Floor ${floor} Opposition <span class="xs muted">· ${sq.units.length} foes</span></div>
+          <div class="enc-rows">
+            <div class="enc-row">
+              <div class="xs muted">Front Row</div>
+              ${front.map(enemyChip).join('')}
+            </div>
+            <div class="enc-row">
+              <div class="xs muted">Back Row</div>
+              ${back.map(enemyChip).join('')}
+            </div>
+          </div>
+
+          <div class="section-lbl">Your Active Squad <span class="xs muted">· ${activeIds.length}/5 heroes</span></div>
+          <div class="enc-squad">
+            ${activeIds.map(id => {
+              const c = CHAR_BY_ID[id];
+              const ci = state.roster[id];
+              if (!c || !ci) return '';
+              const inFront = state.party.front.includes(id);
+              return `
+                <div class="enc-ally">
+                  ${renderAvatar(c, ci.tier, 32)}
+                  <div>
+                    <div class="enc-ally-name"><strong>${c.name}</strong><span class="tier-mini">T${ci.tier}</span></div>
+                    <div class="xs muted">${inFront ? 'Front' : 'Back'} · Lv.${ci.level}</div>
+                  </div>
+                </div>
+              `;
+            }).join('')}
+          </div>
+        </div>
+        <div class="modal-foot enc-spar-foot">
+          <button class="btn-ghost" id="btnTowerSquad">Loadouts &amp; Team</button>
+          <button class="btn-autospar" id="btnTowerAutoClimb">Auto-Climb</button>
+          <button class="btn-primary" id="btnTowerFight">Challenge F${floor}</button>
+        </div>
+      </div>
+    `);
+
+    this.on('#btnTowerM10', () => { sfx.tap(); setFloor(floor - 10); });
+    this.on('#btnTowerM1', () => { sfx.tap(); setFloor(floor - 1); });
+    this.on('#btnTowerP1', () => { sfx.tap(); setFloor(floor + 1); });
+    this.on('#btnTowerP10', () => { sfx.tap(); setFloor(floor + 10); });
+    this.on('#btnTowerNext', () => { sfx.tap(); setFloor(Math.min(TOWER_MAX_DESIGNED_FLOOR, highest + 1)); });
+    if (highest >= 99) this.on('#btnTower100', () => { sfx.tap(); setFloor(100); });
+    const input = this.root.querySelector('#towerFloorInput');
+    if (input) {
+      input.onchange = () => setFloor(input.value);
+    }
+    this.on('#btnTowerSquad', () => {
+      sfx.tap();
+      const { onStartTowerFloor, onDismissCallback } = this;
+      this.openSquad(null, () => this.openTower(onStartTowerFloor, this.towerFloor, onDismissCallback));
+    });
+    this.on('#btnTowerAutoClimb', () => {
+      sfx.tap();
+      const fn = this.onStartTowerFloor;
+      this.onDismissCallback = null;
+      this.close();
+      if (fn) fn(this.towerFloor, { autoClimb: true });
+    });
+    this.on('#btnTowerFight', () => {
+      sfx.tap();
+      const fn = this.onStartTowerFloor;
+      this.onDismissCallback = null;
+      this.close();
+      if (fn) fn(this.towerFloor, { autoClimb: false });
     });
   }
 

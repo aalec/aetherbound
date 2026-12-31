@@ -2,7 +2,11 @@ import { CHAR_BY_ID } from './data/characters.js';
 import { ELEMENTS } from './data/elements.js';
 import { MATERIALS } from './data/items.js';
 import { QUESTS } from './data/quests.js';
-import { SKILLS } from './data/skills.js';
+import {
+  ALL_SKILLS as SKILLS,
+  getActiveRowAuras,
+} from './data/synergyHybrid.js';
+import { TOWER_PORTAL, getTowerFloorSquad } from './data/tower.js';
 import { getMap } from './data/world.js';
 import { AUTO_SPAR_RATES, BattleEngine } from './engine/battle.js';
 import { BattleRenderer } from './engine/battleRenderer.js';
@@ -19,6 +23,7 @@ import { sfx } from './engine/sfx.js';
 import { renderCharacterAvatarDataUrl } from './engine/sprites.js';
 import {
   addEquipmentToInventory,
+  computeCharacterStats,
   computeGlobalBonuses,
   dismissLegacyPrompt,
   getActivePartyIds,
@@ -80,6 +85,7 @@ let autoTurnDelay = 0;
 let lastAutoTurnKey = '';
 let lastSmartSelectTurnKey = '';
 let autoSparSession = null; // Active repeating Auto-Spar (3×) session accumulator
+let towerClimbActive = false; // Auto-climb session inside The Aether Spire
 const lastUsedSkillByChar = {}; // charId -> last manually cast skillId
 
 const worldRenderer = new WorldRenderer();
@@ -550,6 +556,7 @@ function leaveBattleState() {
     summaryTimeoutId = null;
   }
   autoSparSession = null;
+  towerClimbActive = false;
   mode = 'world';
   battle = null;
   battleRenderer.hoveredUid = null;
@@ -564,18 +571,59 @@ function leaveBattleState() {
   renderWorldControls();
 }
 
+function isSpireUnlocked(st = state) {
+  return Boolean(st?.unlockedSystems?.endgamePin || st?.firstClearedEnemies?.m20_boss_1 || (st?.tower?.highestFloor || 0) > 0);
+}
+
+function openTowerModal(floor = null) {
+  clearMovementState();
+  if (!isSpireUnlocked(state)) {
+    showToast('Defeat the Map 20 Boss to unseal The Aether Spire.', '#f59e0b');
+    return;
+  }
+  modals.openTower((selectedFloor, { autoClimb = false } = {}) => {
+    startTowerFloor(selectedFloor, { autoClimb });
+  }, floor);
+}
+
+function startTowerFloor(floor, { autoClimb = false } = {}) {
+  const highest = Math.max(0, Number(state.tower?.highestFloor) || 0);
+  const maxAllowed = Math.max(1, highest + 1);
+  const f = Math.max(1, Math.min(maxAllowed, Math.floor(Number(floor) || 1)));
+  const sq = getTowerFloorSquad(f);
+  const alreadyCleared = Boolean(state.firstClearedEnemies?.[sq.id]);
+  towerClimbActive = Boolean(autoClimb);
+  if (autoClimb) autoBattle = true;
+  startBattle(sq, { practice: alreadyCleared, autoSpar: false, keepTowerClimb: autoClimb });
+}
+
+function stopTowerClimb() {
+  if (!towerClimbActive) return;
+  towerClimbActive = false;
+  renderTopBar();
+  showToast('Auto-Climb paused — finishing current Spire floor.', '#38bdf8');
+}
+
 function openBattleSummaryModal(summary) {
+  const isTower = (summary.towerFloor || 0) > 0;
   const backToWorld = () => {
-    if (!summary.won) {
+    if (!summary.won && !isTower) {
       movePlayerToSpawn();
       saveState(state);
     }
     leaveBattleState();
+    if (isTower) {
+      openTowerModal(summary.won ? summary.towerFloor + 1 : summary.towerFloor);
+    }
   };
   // Change Loadout stays beside the squad: closing the Party window lands on its preview, ready to Fight
   const changeLoadout = () => {
     const { squadDef, practice: wasPractice } = summary;
     leaveBattleState();
+    if (isTower) {
+      modals.openSquad(null, () => openTowerModal(summary.towerFloor));
+      return;
+    }
     clearMovementState();
     nudgePlayerAwayFromSquad(squadDef);
     saveState(state);
@@ -583,9 +631,13 @@ function openBattleSummaryModal(summary) {
   };
   const rematch = () => {
     leaveBattleState();
+    if (isTower) {
+      startTowerFloor(summary.won ? summary.towerFloor + 1 : summary.towerFloor, { autoClimb: false });
+      return;
+    }
     startBattle(summary.squadDef, { practice: summary.won || Boolean(summary.practice) });
   };
-  const onAutoSpar = summary.won ? () => {
+  const onAutoSpar = (!isTower && summary.won) ? () => {
     leaveBattleState();
     startAutoSpar(summary.squadDef);
   } : null;
@@ -671,13 +723,16 @@ function executeManualSkill(skillId, targetUnit) {
   return ok;
 }
 
-function startBattle(squadDef, { practice = false, autoSpar = false } = {}) {
+function startBattle(squadDef, { practice = false, autoSpar = false, keepTowerClimb = false } = {}) {
   if (summaryTimeoutId) {
     clearTimeout(summaryTimeoutId);
     summaryTimeoutId = null;
   }
   if (!autoSpar) {
     autoSparSession = null;
+  }
+  if (!keepTowerClimb) {
+    towerClimbActive = false;
   }
   mode = 'battle';
   clearMovementState();
@@ -710,6 +765,25 @@ function startBattle(squadDef, { practice = false, autoSpar = false } = {}) {
     }
 
     if (summaryTimeoutId) clearTimeout(summaryTimeoutId);
+
+    // Aether Spire Auto-Climb continuation
+    if (summary.towerFloor > 0 && towerClimbActive) {
+      if (summary.won && summary.towerFloor < 100) {
+        showToast(`Spire Floor ${summary.towerFloor} cleared! Ascending to F${summary.towerFloor + 1}…`, '#facc15');
+        summaryTimeoutId = setTimeout(() => {
+          summaryTimeoutId = null;
+          if (mode !== 'battle' || battle !== currentBattle || !towerClimbActive) return;
+          startTowerFloor(summary.towerFloor + 1, { autoClimb: true });
+        }, 380);
+        return;
+      }
+      towerClimbActive = false;
+      if (!summary.won) {
+        showToast(`Auto-Climb halted at Spire Floor ${summary.towerFloor}.`, '#f87171');
+      } else {
+        showToast(`Spire Floor ${summary.towerFloor} conquered!`, '#facc15');
+      }
+    }
 
     // Repeating Auto-Spar loop
     if (summary.autoSpar && autoSparSession?.active) {
@@ -842,6 +916,13 @@ function battlePillsHtml() {
 
 function renderTopBar() {
   const map = getMap(state.currentMapId);
+  const formatHudNum = (v) => Math.round(v || 0).toLocaleString('en-US');
+  const shortMapName = (m) => {
+    const raw = String(m?.name || '').trim();
+    if (raw.length <= 12) return raw;
+    const trimmed = raw.replace(/\s+(Hollow|Cove|Steppe|Trail|Caverns|Shoals|Ridge|Crags|Fault|Gate|Catacombs|Trench|Caldera|Roost|Quarry|Atoll|Bastion|Spire|Vault|Convergence)$/i, '').trim();
+    return trimmed || raw.split(/\s+/)[0] || raw;
+  };
   const biome = worldRenderer.getBiomeAt(state.player.x, state.player.y, map);
   lastBiomeId = biome.id;
   const readyQ = countReadyQuests();
@@ -854,24 +935,28 @@ function renderTopBar() {
   hudTop.innerHTML = `
     <div class="top-left ${mode === 'battle' ? 'in-battle' : ''}">
       <span class="brand">Aetherbound</span>
-      <span class="zone-pill">${mode === 'battle' ? (battle?.squadDef.name || 'Battle') : `M${map.index} · ${map.name}`}</span>
+      <span class="zone-pill">${mode === 'battle'
+        ? (battle?.squadDef.name || 'Battle')
+        : `M${map.index} · <span class="zone-full">${map.name}</span><span class="zone-short">${shortMapName(map)}</span>`}</span>
       <span class="wallet-pill" title="Silver: Battles, Caches &amp; Gear · Gold: Quests, Bounties, Guardians &amp; Bosses">
-        <span class="cur-val cur-silver"><span class="cur-dot"></span>${state.silver || 0}S</span>
-        <span class="cur-val cur-gold"><span class="cur-dot"></span>${state.gold || 0}G</span>
+        <span class="cur-val cur-silver"><span class="cur-dot"></span>${formatHudNum(state.silver || 0)}S</span>
+        <span class="cur-val cur-gold"><span class="cur-dot"></span>${formatHudNum(state.gold || 0)}G</span>
       </span>
       <span class="lv-pill">Lv.${avgLv}</span>
       ${battlePillsHtml()}
     </div>
     <div class="top-right">
       ${mode === 'world' ? `
+        ${state.currentMapId === 'map_20' && isSpireUnlocked(state) ? '<button class="nav-btn is-spire" id="btnSpire" title="The Aether Spire (Infinite Tower)">Spire</button>' : ''}
         <button class="nav-btn" id="btnSquad" title="Squad &amp; Builds (P)">Squad</button>
         <button class="nav-btn ${readyQ > 0 ? 'is-active' : ''}" id="btnTown" title="Town, Quests &amp; Bounties (T)">Town${readyQ > 0 ? ` (${readyQ})` : ''}</button>
         <button class="nav-btn ${atlasAlerts > 0 ? 'is-active' : ''}" id="btnAtlas" title="World Map (M)">Map${atlasAlerts > 0 ? ` (${atlasAlerts})` : ''}</button>
-        <button class="nav-btn" id="btnGlobals" title="Global Bonuses &amp; Resonance (G)">Globals (${g.sources.length})</button>
+        <button class="nav-btn" id="btnGlobals" title="Global Bonuses &amp; Resonance (G)">Globals${g.sources.length ? ` <span class="nav-count">· ${g.sources.length}</span>` : ''}</button>
       ` : isAutoSpar ? `
         <button class="nav-btn btn-stop-autospar" id="btnStopAutoSpar" title="Stop Auto-Spar (A)">Stop Auto-Spar</button>
         <button class="nav-btn" id="btnRetreat" ${battleActive ? '' : 'disabled'}>Retreat</button>
       ` : `
+        ${towerClimbActive ? '<button class="nav-btn btn-stop-autospar" id="btnStopClimb" title="Pause Auto-Climb">Stop Climb</button>' : ''}
         <button class="nav-btn ${autoBattle ? 'is-active' : ''}" id="btnAuto" title="Auto-Battle (A)" ${battleActive ? '' : 'disabled'}>Auto</button>
         <button class="nav-btn ${battleSpeed > 1 ? 'is-active' : ''}" id="btnSpeed" title="Battle Speed (S)">${battleSpeed}×</button>
         <button class="nav-btn" id="btnRetreat" ${battleActive ? '' : 'disabled'}>Retreat</button>
@@ -887,6 +972,7 @@ function renderTopBar() {
     const el = document.getElementById(id);
     if (el) el.onclick = () => { sfx.tap(); fn(); };
   };
+  bind('btnSpire', () => openTowerModal());
   bind('btnSquad', () => modals.openSquad());
   bind('btnTown', () => openTownWithFastTravel());
   bind('btnAtlas', () => modals.openAtlas());
@@ -894,6 +980,7 @@ function renderTopBar() {
   bind('btnAuto', () => toggleAutoBattle());
   bind('btnSpeed', () => toggleBattleSpeed());
   bind('btnStopAutoSpar', () => stopAutoSpar());
+  bind('btnStopClimb', () => stopTowerClimb());
   bind('btnModifier', () => {
     const mod = battleModifierInfo(battle?.battleModifier);
     if (mod) showToast(`${mod.name}: ${mod.desc}`, mod.color);
@@ -905,10 +992,17 @@ function renderTopBar() {
   });
   bind('btnRetreat', () => {
     if (mode !== 'battle' || !battle || battle.phase === 'victory' || battle.phase === 'defeat') return;
+    const wasTower = (battle.squadDef?.towerFloor || 0) > 0;
+    const prevFloor = battle.squadDef?.towerFloor || 1;
     clearMovementState();
-    movePlayerToSpawn();
+    if (!wasTower) movePlayerToSpawn();
     leaveBattleState();
-    showToast(`Retreated to ${getMap(state.currentMapId).town.name}.`, '#f59e0b');
+    if (wasTower) {
+      openTowerModal(prevFloor);
+      showToast(`Retreated from Spire Floor ${prevFloor}.`, '#f59e0b');
+    } else {
+      showToast(`Retreated to ${getMap(state.currentMapId).town.name}.`, '#f59e0b');
+    }
   });
 }
 
@@ -952,7 +1046,7 @@ function renderWorldControls() {
       <div class="world-action-slot">
         ${nearbyAction
           ? `<button class="btn-primary" id="btnContextAction">${nearbyAction.label}</button>`
-          : `<span class="xs muted">Tap map or WASD · P Squad · T Town · M Map · G Globals</span>`}
+          : `<span class="xs muted world-hint-desktop">Tap map or WASD · P Squad · T Town · M Map · G Globals</span><span class="xs muted world-hint-mobile">Tap map to move · Tap icons above</span>`}
       </div>
     </div>
   `;
@@ -974,6 +1068,8 @@ function triggerNearbyAction() {
   sfx.tap();
   if (nearbyAction.type === 'town') {
     modals.openTown('quests');
+  } else if (nearbyAction.type === 'tower') {
+    openTowerModal();
   } else if (nearbyAction.type === 'enemy') {
     openEncounterForSquad(nearbyAction.ref, false);
   } else if (nearbyAction.type === 'spar') {
@@ -1018,10 +1114,13 @@ function renderBattleHud() {
   const selSk = battle.selectedSkillId ? SKILLS[battle.selectedSkillId] : null;
   const canUseSelected = isPlayerTurn && !effectiveAuto && canActorUseSkill(actor, battle.selectedSkillId);
 
+  const hoverUid = battleRenderer.hoveredUid || battleRenderer.previewUid || '';
   const skillsSig = actor?.skills?.join(',') || '';
   const cooldownSig = JSON.stringify(actor?.skillCooldowns || {});
   const autoSparRuns = autoSparSession?.runs || 0;
-  const key = `${battle.phase}|${effectiveAuto ? 1 : 0}|${isAutoSpar ? 1 : 0}|${autoSparRuns}|${actor?.uid || ''}|${skillsSig}|${cooldownSig}|${battle.selectedSkillId || ''}|${battle.focus}|${battle.turnCount}|${battle.log[0] || ''}`;
+  const maxFocus = battle.maxFocus || 5;
+  const exposedT = battle.exposedBackRowT || 0;
+  const key = `${battle.phase}|${effectiveAuto ? 1 : 0}|${isAutoSpar ? 1 : 0}|${autoSparRuns}|${actor?.uid || ''}|${hoverUid}|${skillsSig}|${cooldownSig}|${battle.selectedSkillId || ''}|${battle.focus}/${maxFocus}|${exposedT}|${battle.turnCount}|${battle.log[0] || ''}`;
   if (key === lastBattleHudKey) return;
   lastBattleHudKey = key;
 
@@ -1074,7 +1173,8 @@ function renderBattleHud() {
   }
 
   const showSkills = isPlayerTurn && !effectiveAuto && !hasZeroAffordable;
-  const skillCols = showSkills ? Math.max(1, actor.skills.length) : 4;
+  const skillCols = showSkills ? Math.max(1, actor.skills.length) : 3;
+  const preferredTarget = hoverUid ? battle.allUnits.find(u => u.uid === hoverUid && u.hp > 0) : null;
 
   let gridHtml = '';
   if (showSkills) {
@@ -1086,19 +1186,65 @@ function renderBattleHud() {
       const selected = battle.selectedSkillId === sid && canUse;
       const el = ELEMENTS[sk.element] || ELEMENTS.aether;
       const isAffinity = sk.element === actor.element;
-      const costClass = cd > 0 ? 'cost-tag cd-tag' : (sk.cost === 0 ? 'cost-tag free' : 'cost-tag');
-      const costLabel = cd > 0 ? `CD ${cd}t` : (sk.cost === 0 ? '+1 FOC' : `${sk.cost} FOC`);
-      const costStyle = cd > 0 ? '' : ` style="border-color:${el.color}66;color:${el.color}"`;
+      const isUlt = (sk.cost || 0) >= 5;
+      const costClass = cd > 0 ? 'cost-tag cd-tag' : (sk.cost === 0 ? 'cost-tag free' : (isUlt ? 'cost-tag ult-tag' : 'cost-tag'));
+      const costLabel = cd > 0 ? `CD ${cd}t` : (sk.cost === 0 ? `+${sk.focusGain || 1} FOC` : `${sk.cost} FOC`);
+      const costStyle = (cd > 0 || isUlt) ? '' : ` style="border-color:${el.color}66;color:${el.color}"`;
+      const est = typeof battle.estimateSkillPreview === 'function'
+        ? battle.estimateSkillPreview(actor, sid, preferredTarget)
+        : null;
+
+      let cardStateClass = '';
+      let statLeft = '';
+      let tagRight = '';
+      if (est) {
+        if (est.kind === 'attack') {
+          const scope = est.aoeLabel ? ` ${est.aoeLabel}` : '';
+          statLeft = `<span class="bskill-est">≈${est.dmg}${scope}</span>`;
+        } else if (est.kind === 'heal') {
+          statLeft = `<span class="bskill-est is-heal">+${est.heal} HP${est.aoeLabel ? ' ALL' : ''}</span>`;
+        } else if (est.kind === 'shield') {
+          statLeft = `<span class="bskill-est is-shield">+${est.shield} SHD${est.aoeLabel ? ' ALL' : ''}</span>`;
+        } else {
+          statLeft = `<span class="bskill-est is-support">${est.aoeLabel || 'SUPPORT'}</span>`;
+        }
+
+        if (canUse && est.isSurged) {
+          cardStateClass = 'is-surge';
+          tagRight = `<span class="bskill-callout is-surge">✦ SURGE!</span>`;
+        } else if (canUse && est.reaction) {
+          cardStateClass = 'is-reaction';
+          tagRight = `<span class="bskill-callout is-reaction" style="color:${est.reaction.color};border-color:${est.reaction.color}88">✦ ${est.reaction.name}</span>`;
+        } else if (canUse && est.isBreak) {
+          cardStateClass = 'is-break';
+          tagRight = `<span class="bskill-callout is-break">BREAK!</span>`;
+        } else if (canUse && est.isCountered) {
+          cardStateClass = 'is-countered';
+          tagRight = `<span class="bskill-callout is-countered">COUNTER!</span>`;
+        } else if (est.didExecute) {
+          tagRight = `<span class="bskill-callout is-exec">EXEC!</span>`;
+        } else if (est.mult > 1.0) {
+          cardStateClass = canUse ? 'is-weak' : '';
+          tagRight = `<span class="bskill-callout is-weak">WEAK 1.5×</span>`;
+        } else if (est.mult < 1.0) {
+          tagRight = `<span class="bskill-callout is-res">RES 0.75×</span>`;
+        }
+      }
+
       return `
-        <button class="bskill-btn ${selected ? 'selected' : ''}" data-bskill="${sid}" ${canUse ? '' : 'disabled'}>
+        <button class="bskill-btn ${selected ? 'selected' : ''} ${cardStateClass}" data-bskill="${sid}" style="--sk-col:${el.color}" ${canUse ? '' : 'disabled'}>
           <div class="bskill-head">
-            <span class="bskill-name">${idx + 1}. ${sk.name}</span>
+            <span class="bskill-name"><span class="hotkey-pill">${idx + 1}</span>${sk.name}</span>
             <div class="bskill-tags">
               ${isAffinity ? '<span class="affinity-tag" title="Element Affinity +15%">+15%</span>' : ''}
               <span class="${costClass}"${costStyle}>${costLabel}</span>
             </div>
           </div>
           <div class="bskill-desc">${sk.desc}</div>
+          <div class="bskill-meta">
+            ${statLeft}
+            ${tagRight}
+          </div>
         </button>
       `;
     }).join('');
@@ -1119,6 +1265,13 @@ function renderBattleHud() {
     gridHtml = `<div class="bhud-waiting">Resolving turn…</div>`;
   }
 
+  const activeAuras = getActiveRowAuras(battle.allies || []);
+  const focusPipsHtml = Array.from({ length: maxFocus }, (_, i) => {
+    const on = i < battle.focus;
+    const over = i >= 5;
+    return `<span class="f-pip ${on ? 'on' : ''} ${over ? 'overcap' : ''}" title="${over ? 'Overcap Focus Slot' : 'Focus'}"></span>`;
+  }).join('');
+
   battleHud.innerHTML = `
     <div class="bhud-top">
       <div class="bhud-actor">
@@ -1132,10 +1285,16 @@ function renderBattleHud() {
         ` : ''}
       </div>
       <div class="bhud-right">
+        ${(activeAuras.length || exposedT > 0) ? `
+          <div class="bhud-auras">
+            ${activeAuras.map(a => `<span class="aura-pill" style="--aura-col:${a.color}" title="${a.desc}">${a.short}</span>`).join('')}
+            ${exposedT > 0 ? `<span class="aura-pill is-exposed" title="Enemy Back Row Exposed (${exposedT}t) — Melee &amp; Pierce can reach Back Row!">Exposed ${exposedT}t</span>` : ''}
+          </div>
+        ` : ''}
         <div class="focus-bar">
           <span class="xs muted">Focus</span>
-          ${[0, 1, 2, 3, 4].map(i => `<span class="f-pip ${i < battle.focus ? 'on' : ''}"></span>`).join('')}
-          <strong class="xs">${battle.focus}/5</strong>
+          ${focusPipsHtml}
+          <strong class="xs ${battle.focus > 5 ? 'overcap-text' : ''}">${battle.focus}/${maxFocus}</strong>
         </div>
       </div>
     </div>
@@ -1414,6 +1573,13 @@ function updateWorld(dt) {
         modals.openTown('quests');
         return { isMoving: false, vx: 0, vy: 0, walkPhase, dt };
       }
+    } else if (pendingWorldInteract.type === 'tower' && map.id === TOWER_PORTAL.mapId) {
+      if (dist(state.player.x, state.player.y, TOWER_PORTAL.x, TOWER_PORTAL.y) < TOWER_PORTAL.radius + 40) {
+        clearMovementState();
+        sfx.tap();
+        openTowerModal();
+        return { isMoving: false, vx: 0, vy: 0, walkPhase, dt };
+      }
     } else if (canReachSquad(pendingWorldInteract.ref, ARRIVE_R)) {
       const { type, ref } = pendingWorldInteract;
       if (type === 'enemy') {
@@ -1439,10 +1605,12 @@ function updateWorld(dt) {
     return { isMoving: false, vx: 0, vy: 0, walkPhase, dt };
   }
 
-  // Check proximity to Town or active Enemy Squads
+  // Check proximity to Town, Aether Spire (Map 20), or active Enemy Squads
   let found = null;
   if (dist(state.player.x, state.player.y, town.x, town.y) < town.radius + 28) {
     found = { type: 'town', ref: town, label: `Enter ${town.name} [Space]` };
+  } else if (map.id === TOWER_PORTAL.mapId && dist(state.player.x, state.player.y, TOWER_PORTAL.x, TOWER_PORTAL.y) < TOWER_PORTAL.radius + 26) {
+    found = { type: 'tower', ref: { id: 'aether_spire' }, label: `Enter ${TOWER_PORTAL.name} [Space]` };
   } else {
     for (const sq of map.enemySquads || []) {
       if (state.defeatedEnemies?.[sq.id]) continue;
@@ -1506,6 +1674,18 @@ function handleCanvasTap(e) {
       pendingWorldInteract = { type: 'town' };
       const { spawn } = getMapNav(map);
       setSmartMoveDestination(spawn.x, spawn.y);
+      return;
+    }
+
+    // Tap on Map 20 Aether Spire Portal
+    if (map.id === TOWER_PORTAL.mapId && dist(wp.x, wp.y, TOWER_PORTAL.x, TOWER_PORTAL.y) < TOWER_PORTAL.radius + 16) {
+      if (dist(state.player.x, state.player.y, TOWER_PORTAL.x, TOWER_PORTAL.y) < TOWER_PORTAL.radius + 95) {
+        sfx.tap();
+        openTowerModal();
+        return;
+      }
+      pendingWorldInteract = { type: 'tower' };
+      setSmartMoveDestination(TOWER_PORTAL.x, TOWER_PORTAL.y + 42);
       return;
     }
 
@@ -1601,7 +1781,11 @@ canvas.addEventListener('pointermove', (e) => {
   }
 
   if (mode === 'battle' && battle && e.pointerType !== 'touch') {
-    battleRenderer.hoveredUid = battleRenderer.hitTest(cx, cy);
+    const nextHover = battleRenderer.hitTest(cx, cy);
+    if (nextHover !== battleRenderer.hoveredUid) {
+      battleRenderer.hoveredUid = nextHover;
+      renderBattleHud();
+    }
   }
 });
 
@@ -1626,8 +1810,9 @@ function handlePointerRelease(e) {
 canvas.addEventListener('pointerup', handlePointerRelease);
 canvas.addEventListener('pointercancel', handlePointerRelease);
 canvas.addEventListener('pointerleave', () => {
-  if (mode === 'battle') {
+  if (mode === 'battle' && battleRenderer.hoveredUid !== null) {
     battleRenderer.hoveredUid = null;
+    renderBattleHud();
   }
 });
 

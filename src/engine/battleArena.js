@@ -16,92 +16,92 @@ export const ARENA = {
     sky: ['#3a78c2', '#7fb9e6', '#c9e2dc', '#ffe7b0'], sun: [0.7, 0.42, 0.1, '#fff3c4'], cloud: ['#ffffff', '#b9c8e6'],
     ridges: [['hill', '#9cc0d6', 0.2, 3], ['hill', '#6fa39f', 0.13, 5], ['hill', '#4f8f62', 0.07, 7]],
     haze: '#ffeec0', mote: ['#fff6b0', '#ffc8dc', '#ffffff'], mode: 'petal', grid: '#f4ffc0',
-    soil: '#c9b074', far: ['bush', 'bush'], near: ['bush', 0],
+    soil: '#c9b074', far: ['fern', 'wildflower', 'bush'], near: ['bush', 0], trees: ['oak', 'birch', 'blossom', 'willow'],
   },
   quarry: {
     sky: ['#46588c', '#a48a94', '#e8b483', '#ffe2a4'], sun: [0.3, 0.56, 0.085, '#fff0c0'], cloud: ['#ffe9cf', '#b58d8c'],
     ridges: [['mesa', '#c59c86', 0.27, 4], ['mesa', '#a37a63', 0.17, 6], ['mesa', '#7b5a4a', 0.08, 9]],
     haze: '#ffdca0', mote: ['#ffe9b8', '#e8c890'], mode: 'dust', grid: '#ffe7b4',
-    soil: '#cfb489', far: ['pine', 'basalt'], near: ['basalt', 0],
+    soil: '#cfb489', far: ['bramble', 'basalt', 'pine'], near: ['basalt', 0], trees: ['pine', 'oak', 'acacia'],
   },
   gale: {
     sky: ['#256a96', '#5cb3bf', '#aee3cb', '#f0fbd2'], sun: [0.52, 0.5, 0.08, '#ffffff'], cloud: ['#ffffff', '#9ed2cf'],
     ridges: [['peak', '#a0d6cf', 0.3, 4], ['peak', '#6fb2a9', 0.19, 6], ['hill', '#468a7b', 0.07, 7]],
     haze: '#eafbd8', mote: ['#d8ffe4', '#a9d86a', '#7fc99a'], mode: 'wind', grid: '#dcffe6',
-    soil: '#a9c39a', far: ['pine', 'pine'], near: ['bush', 2],
+    soil: '#a9c39a', far: ['prairie_tuft', 'fern', 'pine'], near: ['bush', 2], trees: ['wind_pine', 'birch', 'pine'],
   },
   river: {
     sky: ['#2658a6', '#5aa4dc', '#a6dcea', '#ecf8e2'], sun: [0.24, 0.42, 0.09, '#ffffff'], cloud: ['#ffffff', '#a3c6e8'],
     ridges: [['peak', '#9fcbe0', 0.27, 3], ['hill', '#69a4bd', 0.15, 5], ['hill', '#3f8280', 0.05, 8]],
     haze: '#dff6f4', mote: ['#d5f7ff', '#ffffff', '#a8ecff'], mode: 'dust', grid: '#d8fbff',
-    soil: '#a8b48c', far: ['pine', 'bush'], near: ['bush', 2], channel: 'water',
+    soil: '#a8b48c', far: ['reeds', 'fern', 'bush'], near: ['bush', 2], channel: 'water', trees: ['willow', 'birch', 'pine'],
   },
   ember: {
     sky: ['#1f1030', '#5a1f3a', '#b8402f', '#ffa450'], stars: 0.5, cloud: ['#7a3a48', '#2c1530'],
     ridges: [['peak', '#8c3a40', 0.24, 5], ['peak', '#5c2734', 0.15, 7], ['mesa', '#371826', 0.07, 10]],
     haze: '#ff9a4c', mote: ['#ff7a2a', '#ffc04a'], mode: 'ember', grid: '#ff9a50',
-    soil: '#7a5148', far: ['basalt', 'dead'], near: ['basalt', 1], channel: 'lava', cloudA: 0.42,
+    soil: '#7a5148', far: ['ember_bracken', 'basalt', 'dead'], near: ['basalt', 1], channel: 'lava', cloudA: 0.42, trees: ['ash'],
   },
   ruins: {
     sky: ['#150e38', '#3a2580', '#8d4fb8', '#f5a8d2'], stars: 1, cloud: ['#b98fe0', '#54379a'],
     ridges: [['peak', '#8a64bd', 0.24, 4], ['mesa', '#5f4397', 0.14, 6], ['hill', '#3e2c70', 0.05, 8]],
     haze: '#ffb8e6', mote: ['#ff9df0', '#8fe6ff', '#ffe9a0'], mode: 'prism', grid: '#f0c8ff',
-    soil: '#8a7cb4', far: ['crystal', 'column'], near: ['crystal', 1], cloudA: 0.42,
+    soil: '#8a7cb4', far: ['crystal', 'column', 'prism_fern'], near: ['crystal', 1], cloudA: 0.42, trees: ['crystal_tree', 'sanctum_oak'],
   },
   shoals: {
     sky: ['#1c78bd', '#56bbe0', '#b4ebe8', '#fff0c4'], sun: [0.4, 0.4, 0.085, '#fff8d8'], cloud: ['#ffffff', '#a9d4ea'],
     ridges: [['mesa', '#8fc4cf', 0.2, 3, 0.18], ['mesa', '#6d9f9c', 0.17, 5, 0.42]], band: ['sea', 0.24],
     ground: { d: '#c39a5e', m: '#d9b878', l: '#ecd49a', h: '#fbeabf', edge: '#8f6a48' },
     haze: '#fff2cc', mote: ['#ffffff', '#d8fbff', '#fff3c0'], mode: 'dust', grid: '#fffbe0', litter: 0.5,
-    soil: '#f3dca6', far: ['coral', 'coral'], near: ['coral', 1],
+    soil: '#f3dca6', far: ['coral', 'reeds'], near: ['coral', 1], trees: ['palm', 'willow'],
   },
   trench: {
     sky: ['#3fa6bf', '#1f6795', '#173f78', '#1c3a72'],
     ridges: [['hill', '#2c5f96', 0.3, 4], ['peak', '#214a80', 0.2, 6, 0.1], ['hill', '#1b3868', 0.07, 8]],
     ground: { d: '#1c2b58', m: '#284a7a', l: '#3b7096', h: '#68a8b8', edge: '#121a3a' },
     haze: '#3f8fb8', mote: ['#a8f2ff', '#8fd8ff', '#ff9ddc'], mode: 'bubble', grid: '#8feaff', litter: 0.8,
-    soil: '#5d86ae', far: ['coral', 'coral'], near: ['coral', 0],
+    soil: '#5d86ae', far: ['kelp_frond', 'coral'], near: ['coral', 0], trees: ['kelp_tree'],
   },
   cavern: {
     sky: ['#0f1319', '#1c242c', '#38403f', '#8a6c40'],
     ridges: [['spire', '#4d5450', 0.3, 5, 0.12], ['spire', '#363e3f', 0.24, 7, 0.3], ['hill', '#2a3233', 0.06, 9]],
     ground: { d: '#3d4a4d', m: '#55656a', l: '#73868a', h: '#93a6a6', edge: '#1c2428' },
     haze: '#c99a56', mote: ['#ffc86a', '#7cf0c8', '#ffe2a0'], mode: 'spore', grid: '#ffdf9c', litter: 0.6,
-    soil: '#8b9794', far: ['stalagmite', 'stalagmite'], near: ['stalagmite', 0],
+    soil: '#8b9794', far: ['glow_shroom', 'stalagmite'], near: ['stalagmite', 0],
   },
   steppe: {
     sky: ['#4b2f68', '#b04f5c', '#f0904e', '#ffdc94'], sun: [0.3, 0.72, 0.13, '#fff0b8'], cloud: ['#ffc090', '#a2546a'],
     ridges: [['hill', '#c07a5c', 0.12, 3], ['mesa', '#a05440', 0.15, 4, 0.25], ['hill', '#83422f', 0.05, 8]],
     ground: { d: '#8d4a2c', m: '#b0643a', l: '#cb8449', h: '#e6aa62', edge: '#592a20' },
     haze: '#ffc078', mote: ['#ffb04a', '#ffe0a0', '#ff7a3a'], mode: 'ember', grid: '#ffe0a0', litter: 0.75,
-    soil: '#dc9a5c', far: ['scrub', 'dead'], near: ['scrub', 1], cloudA: 0.62,
+    soil: '#dc9a5c', far: ['prairie_tuft', 'scrub', 'dead'], near: ['scrub', 1], cloudA: 0.62, trees: ['acacia', 'maple'],
   },
   caldera: {
     sky: ['#140a1a', '#3a1224', '#8c2420', '#ff6a24'], stars: 0.25, cloud: ['#5a2630', '#1e0f1e'],
     ridges: [['spire', '#6e2830', 0.36, 4, 0.05], ['spire', '#40182a', 0.34, 6, 0.36]], band: ['lava', 0.27],
     ground: { d: '#33262f', m: '#4a3942', l: '#66505a', h: '#836a70', edge: '#170f1a' },
     haze: '#ff7a3a', mote: ['#ff7a2a', '#ffd06a', '#b8a4a8'], mode: 'ember', grid: '#ff9a60', litter: 0.5,
-    soil: '#7d6468', far: ['basalt', 'basalt'], near: ['basalt', 1], cloudA: 0.5,
+    soil: '#7d6468', far: ['ember_bracken', 'basalt'], near: ['basalt', 1], cloudA: 0.5, trees: ['ash'],
   },
   crags: {
     sky: ['#2f62b0', '#74aee4', '#cfe6f4', '#fff4dc'], sun: [0.62, 0.36, 0.08, '#ffffff'], cloud: ['#ffffff', '#b4cbe6'],
     ridges: [['spire', '#b9cbdc', 0.34, 4, 0.02], ['spire', '#c9c2b2', 0.42, 6, 0.34]], band: ['cloud', 0.3],
     ground: { d: '#8d8f92', m: '#adaca6', l: '#cbc7ba', h: '#e6e1d0', edge: '#5b5f6c' },
     haze: '#f4f6ee', mote: ['#ffffff', '#dfeaf4', '#b9cfe0'], mode: 'wind', grid: '#ffffff', litter: 0.6,
-    soil: '#d9d2be', far: ['scrub', 'scrub'], near: ['stalagmite', 1],
+    soil: '#d9d2be', far: ['frost_scrub', 'stalagmite'], near: ['stalagmite', 1], trees: ['wind_pine', 'bluepine'],
   },
   prism: {
     sky: ['#170f42', '#3a2488', '#6a50c0', '#b9a4f0'], stars: 0.6,
     ridges: [['facet', '#7f74cc', 0.3, 5], ['facet', '#5a4aa8', 0.3, 7, 0.2], ['facet', '#3c2f80', 0.07, 11]],
     ground: { d: '#40368a', m: '#5a55ac', l: '#7f86cc', h: '#a9bce6', edge: '#241a56' },
     haze: '#b8b4ff', mote: ['#8fe6ff', '#ff9df0', '#ffe9a0'], mode: 'prism', grid: '#d8f0ff', litter: 0.4,
-    soil: '#8f94d4', far: ['crystal', 'crystal'], near: ['crystal', 0],
+    soil: '#8f94d4', far: ['prism_fern', 'crystal'], near: ['crystal', 0], trees: ['crystal_tree'],
   },
   sanctum: {
     sky: ['#080a22', '#16184a', '#2f2f78', '#5a64b0'], stars: 1.6, ridges: [],
     ground: { d: '#20223f', m: '#2f3358', l: '#454c78', h: '#6e78a6', edge: '#121428' },
     haze: '#8fa8f0', mote: ['#ffe9a3', '#9fe8ff', '#ffffff'], mode: 'prism', grid: '#ffe9a3', litter: 0.22,
-    soil: '#505a88', far: ['column', 'column'], near: ['column', 0],
+    soil: '#505a88', far: ['column', 'prism_fern'], near: ['column', 0], trees: ['sanctum_oak'],
   },
   // Reserved for the final boss
   convergence: {
@@ -1092,16 +1092,16 @@ function paint(cv, id, W, H, hz, s, ppu) {
   }
   c.restore();
 
-  // Ground cover shared with the overworld, scaled by depth
+  // Ground cover shared with the overworld, scaled by depth (sparse so fighters stay crisp)
   const set = stampSet(id, 2);
   const items = [];
-  const count = Math.round(Math.min(330, W * gh / 1300) * (A.litter ?? 1));
+  const count = Math.round(Math.min(180, W * gh / 2400) * (A.litter ?? 1));
   for (let i = 0; i < count; i++) {
     const v = 0.03 + Math.pow(r(), 1.15) * 0.95;
     const x = r() * W;
     const e = Math.hypot((x - cx) / (W * 0.47), (hz + v * gh - cy) / (gh * 0.46));
-    if (e < 0.9 && r() < 0.55) continue;
-    items.push([x, hz + v * gh, (0.5 + v * 0.75) * Math.max(0.72, s), r(), r()]);
+    if (e < 0.92 && r() < 0.65) continue;
+    items.push([x, hz + v * gh, (0.5 + v * 0.72) * Math.max(0.72, s), r(), r()]);
   }
   items.sort((a, b) => a[1] - b[1]);
   for (const [x, y, k, p, q] of items) {
@@ -1110,29 +1110,46 @@ function paint(cv, id, W, H, hz, s, ppu) {
     c.drawImage(st.imgs[(q * st.imgs.length) | 0], x - 24 * k, y - 27 * k, 48 * k, 40 * k);
   }
 
-  // Scenery ringing the clearing
+  // Scenery ringing the clearing (clean open horizon, framing accents only)
   const deco = (kind, x, y, k, v = 0) => {
     const d = DECOR[kind];
     const sp = sprite(`${kind}${v}`, d.box, 2, (z) => d.draw(z, rng(v * 7 + 3), v), { rimA: 0.5 });
     shadow(c, x, y + 1, d.sh[0] * k, d.sh[1] * k, 0.26);
     c.save(); c.translate(x, y); c.scale(k, k); put(c, sp, 0, 0); c.restore();
   };
-  const tree = (x, y, k, kind) => {
-    const sp = treeSprites({ x: 7, y: 0, r: 26, kind }, 2);
+  const tree = (x, y, k, kind, seed = 7) => {
+    const sp = treeSprites({ x: seed, y: Math.round(x), r: 26, kind }, 2, id);
     shadow(c, x, y, 36 * k, 9 * k, 0.26);
     c.save(); c.translate(x, y - 18 * k); c.scale(k, k); put(c, sp.trunk, 0, 0); put(c, sp.canopy, 1, -26 * 1.42); c.restore();
   };
   const far = A.far;
-  const n = Math.max(5, Math.round(W / 105));
+  const trees = A.trees || [];
+  const n = Math.max(5, Math.round(W / 145));
   for (let i = 0; i < n; i++) {
-    const x = (i + 0.2 + r() * 0.6) / n * W;
+    const x = (i + 0.22 + r() * 0.56) / n * W;
     const v = r() < 0.5 ? 0 : 1;
+    const e = Math.abs((2 * x) / W - 1);
     if (A.ground) {
-      // Regional stages cluster their dressing at the wings and leave the vista open
-      const e = Math.abs((2 * x) / W - 1);
-      if (e > 0.42) for (let k = 0; k < 2; k++) deco(far[(i + k) % 2], x + k * 26 * u, hz + gh * (A.band?.[0] === 'sea' ? 0.13 : 0.02) + k * 7 * u + r() * 6, (0.5 + e * 0.5 - k * 0.22 + r() * 0.2) * u, (v + k) % 2);
-    } else if (id === 'meadow' && i % 3 === 0) tree(x, hz + 7 * u, 0.62 * u, i % 2 ? 'oak' : 'blossom');
-    else deco(far[i % 2], x, hz + (A.channel ? gh * 0.09 : 4) + r() * 6, (0.62 + r() * 0.26) * u, far[i % 2] === 'bush' && id !== 'meadow' ? 2 : v);
+      // Regional stages cluster sparse framing accents at the wings so the central vista stays wide open
+      if (e > 0.52) {
+        if (trees.length && e > 0.68 && i % 2 === 0) {
+          tree(x, hz + gh * (A.band?.[0] === 'sea' ? 0.11 : 0.03) + r() * 4, (0.54 + e * 0.14) * u, trees[i % trees.length], i * 17 + 7);
+        } else {
+          const fk = far[i % far.length];
+          deco(fk, x, hz + gh * (A.band?.[0] === 'sea' ? 0.13 : 0.02) + r() * 5, (0.48 + e * 0.32 + r() * 0.12) * u, v);
+        }
+      }
+    } else if (trees.length && (i % 3 === 0 || e > 0.72)) {
+      const tk = trees[i % trees.length];
+      tree(x, hz + (A.channel ? gh * 0.08 : 6 * u) + r() * 4, (0.52 + (e > 0.65 ? 0.12 : 0) + r() * 0.08) * u, tk, i * 23 + 11);
+      if (r() < 0.35) {
+        const fk = far[i % far.length];
+        deco(fk, x + (r() < 0.5 ? -20 : 20) * u, hz + (A.channel ? gh * 0.1 : 8 * u) + r() * 4, (0.48 + r() * 0.16) * u, fk === 'bush' && id !== 'meadow' ? 2 : v);
+      }
+    } else if (r() < 0.68) {
+      const fk = far[i % far.length];
+      deco(fk, x, hz + (A.channel ? gh * 0.09 : 4) + r() * 6, (0.54 + r() * 0.2) * u, fk === 'bush' && id !== 'meadow' ? 2 : v);
+    }
   }
 
   // Foreground frame, kept to the very corners and dimmed

@@ -1,7 +1,7 @@
 /**
- * Strong Hybrid Synergy & 3-Skill Character Variety System (_test/ sandbox only).
+ * Strong Hybrid Synergy & 3-Skill Character Variety System.
  *
- * Combines 3 pillars without touching production src/:
+ * Combines 3 pillars:
  *  1. 3-Skill Tight Identity ([Bespoke Basic, Signature, 1 Curated Flex]) with 4 Disciplines
  *     partitioning all 12 Shop Tomes (3 each) + 2 Hero-Specific Aspect skills per hero.
  *  2. 19 Bespoke Slot-0 Hero Basics (every hero feels distinct from Turn 1).
@@ -10,15 +10,8 @@
  *     Frontline Counter-Aggro Kestrel).
  */
 
-import { SKILLS } from '../../../src/data/skills.js';
-import { CHAR_BY_ID, getTierPower } from '../../../src/data/characters.js';
-import {
-  computeGlobalBonuses,
-  getCharacterSetBonuses,
-  getEquipmentStats,
-  getActivePartyIds,
-  computeTeamResonance,
-} from '../../../src/engine/state.js';
+import { SKILLS } from './skills.js';
+import { CHAR_BY_ID } from './characters.js';
 
 export const BASE_MAX_FOCUS = 5;
 export const MAX_OVERCAP_FOCUS = 8;
@@ -124,7 +117,7 @@ export function isLegalFlexSkill(charId, skillId) {
 }
 
 /**
- * _test/-only Stat & Passive differentiation overrides (zero mutation of src/data/characters.js).
+ * Hero Stat & Passive differentiation overrides for the 3-skill Hybrid system.
  */
 export const HERO_HYBRID_OVERRIDES = {
   nyx: {
@@ -245,87 +238,6 @@ export function getHybridHeroDef(charId) {
     base: ov.base ? { ...base.base, ...ov.base } : base.base,
     growth: ov.growth ? { ...base.growth, ...ov.growth } : base.growth,
     passive: ov.passive ? { ...base.passive, ...ov.passive } : base.passive,
-  };
-}
-
-/**
- * Exact mirror of src/engine/state.js computeCharacterStats using getHybridHeroDef(charId)
- * so both BattleEngine and Squad UI reflect reworked stat shapes cleanly in _test/.
- */
-export function computeHybridCharacterStats(state, charId) {
-  const def = getHybridHeroDef(charId);
-  const inst = state.roster?.[charId];
-  if (!def || !inst) {
-    return { maxHp: 100, atk: 20, def: 10, spd: 20, crit: 0.08, healPct: 0, shieldPct: 0, reactionPct: 0, weakPct: 0, threat: 0 };
-  }
-  const g = computeGlobalBonuses(state);
-  const setRes = getCharacterSetBonuses(state, charId);
-  const st = setRes.totals;
-
-  const lv = (inst.tier > 1 ? 20 : Math.min(20, inst.level)) - 1;
-  const power = getTierPower(inst.tier, inst.level);
-
-  let hp = (def.base.hp + def.growth.hp * lv) * power;
-  let atk = (def.base.atk + def.growth.atk * lv) * power;
-  let defStat = (def.base.def + def.growth.def * lv) * power;
-  let spd = (def.base.spd + def.growth.spd * lv) * power;
-
-  let crit = 0.08 + (g.critPct || 0) + (st.critPct || 0);
-  let healPct = (g.healPct || 0) + (st.healPct || 0);
-  let shieldPct = (g.shieldPct || 0) + (st.shieldPct || 0);
-  let reactionPct = (g.reactionPct || 0) + (st.reactionPct || 0);
-  let weakPct = (g.weakPct || 0) + (st.weakPct || 0);
-  let threat = 0;
-
-  for (const slot of ['weapon', 'armor', 'accessory']) {
-    const eqUid = inst.equip?.[slot];
-    if (!eqUid) continue;
-    const itemObj = state.ownedEquipment.find(e => e.uid === eqUid);
-    if (!itemObj) continue;
-    const eqStats = getEquipmentStats(itemObj);
-    if (eqStats.hp) hp += eqStats.hp;
-    if (eqStats.atk) atk += eqStats.atk;
-    if (eqStats.def) defStat += eqStats.def;
-    if (eqStats.spd) spd += eqStats.spd;
-    if (eqStats.crit) crit += eqStats.crit;
-    if (eqStats.healPct) healPct += eqStats.healPct;
-    if (eqStats.shieldPct) shieldPct += eqStats.shieldPct;
-    if (eqStats.reactionPct) reactionPct += eqStats.reactionPct;
-    if (eqStats.threat) threat += eqStats.threat;
-  }
-
-  if (def.passive?.id === 'tailwind') {
-    crit += (def.passive.value || 0.12) + (inst.tier - 1) * (def.passive.perTier || 0.03);
-  }
-
-  hp = Math.round(hp * (1 + (g.hpPct || 0) + (st.hpPct || 0)));
-  atk = Math.round(atk * (1 + (g.atkPct || 0) + (st.atkPct || 0)));
-  defStat = Math.round(defStat * (1 + (g.defPct || 0) + (st.defPct || 0)));
-  spd = Math.round(spd * (1 + (g.spdPct || 0) + (st.spdPct || 0)));
-
-  if (state.unlockedSystems?.resonanceForge && getActivePartyIds(state).includes(charId)) {
-    const rt = computeTeamResonance(state).totals;
-    hp = Math.round(hp * (1 + (rt.hpPct || 0)));
-    atk = Math.round(atk * (1 + (rt.atkPct || 0)));
-    defStat = Math.round(defStat * (1 + (rt.defPct || 0)));
-    spd = Math.round(spd * (1 + (rt.spdPct || 0)));
-    crit += rt.critPct || 0;
-    healPct += rt.healPct || 0;
-    shieldPct += rt.shieldPct || 0;
-    reactionPct += rt.reactionPct || 0;
-  }
-
-  return {
-    maxHp: hp,
-    atk,
-    def: defStat,
-    spd,
-    crit,
-    healPct,
-    shieldPct,
-    reactionPct,
-    weakPct,
-    threat,
   };
 }
 

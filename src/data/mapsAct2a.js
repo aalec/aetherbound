@@ -544,7 +544,7 @@ export const MAPS_ACT2A = [
       chest({ id: 'm12_c2', x: 2080, y: 670, label: 'Black Pearl Case', guardedBy: null, silver: 475, gold: 15, mats: { tide_pearl: 10, aether_dust: 5 } }),
       chest({ id: 'm12_c3', x: 600, y: 1435, label: 'Wreck Hold', guardedBy: null, silver: 475, gold: 15, equip: 'aether_vestment' }),
       chest({ id: 'm12_c4', x: 1950, y: 190, label: 'Maw\'s Hoard', guardedBy: 'm12_guardian_1', silver: 775, gold: 72, equip: 'abyssal_censer', mats: { prism_core: 3 } }),
-      chest({ id: 'm12_c5', x: 1217, y: 970, label: 'Ledge of Last Light', guardedBy: 'm12_guardian_2', silver: 690, gold: 60, tome: 'prismatic_nova', mats: { tide_pearl: 6 } }),
+      chest({ id: 'm12_c5', x: 1217, y: 970, label: 'Ledge of Last Light', guardedBy: 'm12_guardian_2', silver: 690, gold: 80, mats: { tide_pearl: 6, prism_core: 4 } }),
     ],
     explorationBonus: { silver: 975, gold: 80, mats: { tide_pearl: 10, aether_dust: 5 } },
     unlocksNext: 'map_13',

@@ -21,6 +21,12 @@ import {
 } from '../data/items.js';
 import { BOUNTY_TEMPLATES, QUESTS, getQuestsForMap } from '../data/quests.js';
 import { SKILLS } from '../data/skills.js';
+import {
+  ALL_SKILLS,
+  HERO_HYBRID_META,
+  getHybridHeroDef,
+  resolveHybridEquippedSkills,
+} from '../data/synergyHybrid.js';
 import { MAPS, MAP_BY_ID, getMap, silverScale } from '../data/world.js';
 
 const SAVE_KEY = 'aetherbound_v2';
@@ -46,24 +52,19 @@ const LOADOUT_SLOTS = 5;
 export const FIXED_SKILL_SLOTS = 2;
 
 export function getFixedSkillsForChar(charId) {
+  const meta = HERO_HYBRID_META[charId];
+  if (meta) return [meta.basicSkillId, meta.sigSkillId].filter(id => !!ALL_SKILLS[id]);
   const ch = CHAR_BY_ID[charId];
-  return (ch?.startingSkills || []).filter(id => !!SKILLS[id]).slice(0, FIXED_SKILL_SLOTS);
+  return (ch?.startingSkills || []).filter(id => !!ALL_SKILLS[id]).slice(0, FIXED_SKILL_SLOTS);
 }
 
 /**
- * Enforces that every hero keeps their first 2 signature starting skills locked in slots 0–1,
- * followed by up to 2 unique customizable flex skills in slots 2–3.
+ * Enforces the 3-skill kit contract: [0: Bespoke Basic, 1: Signature, 2: 1 Curated Flex].
+ * Migrates any legacy 4-skill or outdated loadout cleanly to a legal Discipline/Aspect flex skill.
  */
 export function normalizeEquippedSkills(charId, rawEquipped) {
-  const fixed = getFixedSkillsForChar(charId);
-  const fixedSet = new Set(fixed);
-  const flex = [];
-  for (const id of Array.isArray(rawEquipped) ? rawEquipped : []) {
-    if (!id || !SKILLS[id] || fixedSet.has(id) || flex.includes(id)) continue;
-    flex.push(id);
-    if (flex.length >= 4 - fixed.length) break;
-  }
-  return [...fixed, ...flex].slice(0, 4);
+  const ch = CHAR_BY_ID[charId];
+  return resolveHybridEquippedSkills(charId, rawEquipped, ch?.startingSkills || []);
 }
 
 /**
@@ -119,14 +120,14 @@ function learnEligibleSkills(inst, def, { markUnseen = false } = {}) {
     if (maxReachedLevel >= Number(lvStr)) {
       if (!inst.learnedSkills.includes(skId)) {
         inst.learnedSkills.push(skId);
-        if (inst.equippedSkills.length < 4 && !inst.equippedSkills.includes(skId)) {
+        if (inst.equippedSkills.length < 3 && !inst.equippedSkills.includes(skId)) {
           inst.equippedSkills = normalizeEquippedSkills(def.id, [...inst.equippedSkills, skId]);
         }
         if (markUnseen) {
           if (!Array.isArray(inst.unseenSkills)) inst.unseenSkills = [];
           if (!inst.unseenSkills.includes(skId)) inst.unseenSkills.push(skId);
         }
-        newlyLearned.push(SKILLS[skId]?.name || skId);
+        newlyLearned.push(ALL_SKILLS[skId]?.name || skId);
       }
     }
   }
@@ -149,6 +150,9 @@ export function createInitialState() {
     unlockedSystems: {
       resonanceForge: false,
       endgamePin: false,
+    },
+    tower: {
+      highestFloor: 0,
     },
     player: {
       x: map1.spawn.x,
@@ -281,7 +285,7 @@ function migrateState(parsed) {
       const learned = Array.from(new Set([
         ...ch.startingSkills,
         ...(Array.isArray(saved.learnedSkills) ? saved.learnedSkills : []),
-      ])).filter(id => !!SKILLS[id]);
+      ])).filter(id => !!ALL_SKILLS[id]);
       const equipped = normalizeEquippedSkills(
         ch.id,
         Array.isArray(saved.equippedSkills) ? saved.equippedSkills : ch.startingSkills
@@ -419,6 +423,12 @@ function migrateState(parsed) {
   const legacyPromptDismissed = Boolean(parsed.legacyPromptDismissed);
   const pendingLegacyPrompt = Boolean(((isLegacySchema && hasPriorProgress) || parsed.pendingLegacyPrompt) && !legacyPromptDismissed);
 
+  let highestTowerFloor = Math.max(0, Math.floor(Number(parsed.tower?.highestFloor) || 0));
+  for (const key of Object.keys(firstClearedEnemies || {})) {
+    const m = /^tower_f(\d+)$/.exec(key);
+    if (m) highestTowerFloor = Math.max(highestTowerFloor, Number(m[1]));
+  }
+
   const merged = {
     schemaVersion: SAVE_SCHEMA_VERSION,
     legacyPromptDismissed,
@@ -428,6 +438,9 @@ function migrateState(parsed) {
     unlockedSystems: {
       resonanceForge: !!parsed.unlockedSystems?.resonanceForge,
       endgamePin: !!parsed.unlockedSystems?.endgamePin,
+    },
+    tower: {
+      highestFloor: highestTowerFloor,
     },
     player: {
       x: px,
@@ -865,7 +878,7 @@ export function getCharacterSetBonuses(state, charId) {
  * then Team Resonance for heroes in the active party. These are exactly the stats used in battle.
  */
 export function computeCharacterStats(state, charId) {
-  const def = CHAR_BY_ID[charId];
+  const def = getHybridHeroDef(charId);
   const inst = state.roster?.[charId];
   if (!def || !inst) {
     return { maxHp: 100, atk: 20, def: 10, spd: 20, crit: 0.08, healPct: 0, shieldPct: 0, reactionPct: 0, weakPct: 0, threat: 0 };
@@ -992,7 +1005,7 @@ export function getAvailableSkillsForChar(state, charId) {
   const inst = state.roster?.[charId];
   if (!inst) return [];
   const set = new Set([...(inst.learnedSkills || []), ...(state.ownedTomes || [])]);
-  return Array.from(set).map(id => SKILLS[id]).filter(Boolean);
+  return Array.from(set).map(id => ALL_SKILLS[id]).filter(Boolean);
 }
 
 /** Clears a hero's "New" skill badges. Returns true if there was anything to clear. */
