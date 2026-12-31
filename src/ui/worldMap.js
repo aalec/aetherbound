@@ -1491,7 +1491,7 @@ function detailHtml(state, map) {
   const boss = !st.unlocked ? ['Unknown', 'is-off'] : st.bossDown ? ['Defeated', 'is-done'] : ['Active', 'is-live'];
 
   let action = `<button type="button" class="btn-primary wm-action" data-wm-travel="${map.id}">Travel Here</button>`;
-  if (st.here) action = `<span class="wm-action wm-current">${ICON.pin}<span>Current Location</span></span>`;
+  if (st.here) action = `<button type="button" class="btn-primary wm-action" data-wm-travel="${map.id}">${ICON.pin}<span>Enter Map ${map.index}</span></button>`;
   else if (!st.unlocked) action = `<span class="wm-action wm-locked">${ICON.lock}<span>${esc(lockReason(state, map))}</span></span>`;
 
   const exp = st.exp;

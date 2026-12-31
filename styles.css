@@ -33,7 +33,7 @@
   --bar-gap: 7px;
   --top-h: 48px;
   --mini-h: 52px;
-  --action-h: 36px;
+  --action-h: 24px;
   --bhud-top-h: 40px;
   --bhud-log-h: 32px;
   --bhud-skills-h: 78px;
@@ -168,8 +168,8 @@ strong {
 
 .toast {
   position: fixed;
-  /* Just above the bottom bar, clear of the squad name, turn order and enemy plates */
-  bottom: calc(max(env(safe-area-inset-bottom, 0px), 8px) + var(--mini-h) + var(--action-h) + 40px);
+  /* Just above the bottom bar and floating proximity action pill */
+  bottom: calc(max(env(safe-area-inset-bottom, 0px), 8px) + var(--mini-h) + var(--action-h) + 64px);
   left: 0;
   right: 0;
   z-index: 200;
@@ -4508,11 +4508,7 @@ textarea::placeholder {
 }
 
 @media (max-height: 460px), (pointer: coarse) {
-  .world-action-slot > span {
-    display: none;
-  }
-
-  .world-action-slot:not(:has(button)) {
+  .world-action-slot {
     display: none;
   }
 }
@@ -5743,10 +5739,6 @@ textarea::placeholder {
     display: inline;
   }
 
-  .world-action-slot:has(button) {
-    height: 34px;
-  }
-
   .world-action-slot > span.world-hint-mobile {
     display: inline;
     font-size: 11px;
@@ -6178,4 +6170,639 @@ textarea::placeholder {
   font-size: 11.5px;
   line-height: 1.3;
 }
+
+/* ==========================================================================
+   ZERO-SHIFT FLOATING WORLD CONTEXT PROMPT
+   ========================================================================== */
+
+.world-context-overlay {
+  position: absolute;
+  left: 50%;
+  bottom: 14px;
+  transform: translateX(-50%);
+  z-index: 8;
+  pointer-events: none;
+  display: flex;
+  justify-content: center;
+  max-width: calc(100% - 24px);
+}
+
+.world-context-btn {
+  pointer-events: auto;
+  height: 36px;
+  padding: 0 18px;
+  border-radius: 999px;
+  box-shadow: 0 10px 24px rgba(6, 14, 22, 0.48), 0 0 0 1px rgba(186, 230, 253, 0.35);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+  animation: ctxPillIn 130ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@keyframes ctxPillIn {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+/* ==========================================================================
+   TOP-BAR HUB CREST & ATLAS HEADER ACTIONS
+   ========================================================================== */
+
+.brand-hub-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 9px 0 8px;
+  border-radius: 8px;
+  border: 1px solid rgba(148, 192, 178, 0.24);
+  background: rgba(23, 36, 45, 0.85);
+  color: var(--text);
+  flex: none;
+  transition: background-color 0.12s ease, border-color 0.12s ease;
+}
+
+.brand-hub-btn:hover {
+  background: var(--raised);
+  border-color: rgba(56, 189, 248, 0.55);
+}
+
+.brand-hub-icon {
+  color: var(--primary);
+  font-size: 11px;
+  line-height: 1;
+}
+
+.hub-tag {
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(56, 189, 248, 0.15);
+  color: #7dd3fc;
+}
+
+.modal-head-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+}
+
+/* ==========================================================================
+   META SANCTUARY HUB & STANDALONE AETHER SPIRE HALL
+   ========================================================================== */
+
+.meta-hub,
+.spire-hall {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 0;
+  min-height: 0;
+  background:
+    radial-gradient(ellipse 80% 55% at 18% 12%, rgba(56, 189, 248, 0.09), transparent 65%),
+    radial-gradient(ellipse 75% 55% at 84% 16%, rgba(232, 121, 249, 0.09), transparent 65%),
+    var(--panel);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  overflow: hidden;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05), 0 10px 30px rgba(0, 0, 0, 0.32);
+}
+
+.hub-frame,
+.spire-frame {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+}
+
+.hub-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--line);
+  background: rgba(10, 16, 21, 0.48);
+  flex: none;
+  flex-wrap: wrap;
+}
+
+.hub-brand-block {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  min-width: 0;
+}
+
+.hub-crest {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  background: linear-gradient(145deg, rgba(56, 189, 248, 0.16), rgba(31, 48, 60, 0.85));
+  border: 1px solid rgba(56, 189, 248, 0.36);
+  flex: none;
+}
+
+.hub-title {
+  font-size: 18px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  line-height: 1.15;
+  color: var(--text);
+}
+
+.spire-title-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.hub-subtitle {
+  font-size: 12px;
+  color: var(--muted);
+  margin-top: 2px;
+}
+
+.hub-utility {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.hub-scroll,
+.spire-scroll {
+  flex: 1 1 0;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.hub-realm-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+  flex: 1 1 auto;
+  align-content: start;
+}
+
+.hub-portal-card {
+  display: flex;
+  flex-direction: column;
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  overflow: hidden;
+  transition: border-color 0.16s ease, box-shadow 0.16s ease;
+}
+
+.hub-portal-card.is-world:hover {
+  border-color: rgba(74, 222, 128, 0.5);
+  box-shadow: 0 12px 28px rgba(16, 46, 36, 0.35);
+}
+
+.hub-portal-card.is-spire:hover {
+  border-color: rgba(232, 121, 249, 0.55);
+  box-shadow: 0 12px 28px rgba(46, 18, 66, 0.4);
+}
+
+.portal-banner {
+  position: relative;
+  height: 174px;
+  overflow: hidden;
+  cursor: pointer;
+  border-bottom: 1px solid var(--line);
+}
+
+.portal-art-svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.portal-banner-scrim {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(180deg, rgba(10, 16, 21, 0.18) 0%, rgba(10, 16, 21, 0.12) 45%, rgba(10, 16, 21, 0.86) 100%);
+}
+
+.portal-badge-row {
+  position: absolute;
+  top: 11px;
+  left: 12px;
+  right: 12px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.portal-pill {
+  display: inline-flex;
+  align-items: center;
+  height: 22px;
+  padding: 0 9px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  backdrop-filter: blur(6px);
+}
+
+.portal-pill.is-world-pill {
+  background: rgba(16, 46, 38, 0.78);
+  border: 1px solid rgba(110, 231, 183, 0.42);
+  color: #a7f3d0;
+}
+
+.portal-pill.is-alert {
+  background: rgba(120, 53, 15, 0.86);
+  border: 1px solid rgba(251, 191, 36, 0.65);
+  color: #fef08a;
+}
+
+.portal-pill.is-spire-pill {
+  background: rgba(46, 16, 68, 0.82);
+  border: 1px solid rgba(232, 121, 249, 0.5);
+  color: #f5d0fe;
+}
+
+.portal-pill.is-best-pill {
+  background: rgba(113, 63, 18, 0.84);
+  border: 1px solid rgba(250, 204, 21, 0.6);
+  color: #fef08a;
+}
+
+.portal-pill.is-cleared-pill {
+  background: rgba(20, 83, 45, 0.82);
+  border: 1px solid rgba(74, 222, 128, 0.5);
+  color: #bbf7d0;
+}
+
+.portal-pill.is-new-pill {
+  background: rgba(12, 74, 110, 0.82);
+  border: 1px solid rgba(56, 189, 248, 0.5);
+  color: #bae6fd;
+}
+
+.portal-banner-title {
+  position: absolute;
+  left: 14px;
+  right: 14px;
+  bottom: 11px;
+}
+
+.portal-banner-title h2 {
+  font-size: 20px;
+  font-weight: 700;
+  line-height: 1.15;
+  color: #f8fafc;
+  text-shadow: 0 2px 10px rgba(0, 0, 0, 0.55);
+}
+
+.portal-banner-title span {
+  display: block;
+  font-size: 12px;
+  color: #cbd5e1;
+  margin-top: 2px;
+}
+
+.portal-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 14px 15px 15px;
+  flex: 1 1 auto;
+}
+
+.portal-stat-line {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 13px;
+}
+
+.portal-stat-label {
+  color: var(--muted);
+  font-size: 12px;
+  flex: none;
+}
+
+.portal-stat-val {
+  text-align: right;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.portal-prog-track {
+  width: 100%;
+  height: 6px;
+  border-radius: 999px;
+  background: rgba(10, 16, 21, 0.65);
+  border: 1px solid rgba(148, 192, 178, 0.14);
+  overflow: hidden;
+}
+
+.portal-prog-fill {
+  height: 100%;
+  border-radius: 999px;
+}
+
+.portal-prog-fill.is-world {
+  background: linear-gradient(90deg, #34d399, #38bdf8);
+}
+
+.portal-prog-fill.is-spire {
+  background: linear-gradient(90deg, #e879f9, #facc15);
+}
+
+.portal-desc {
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--text-soft);
+  margin-top: 2px;
+  flex: 1 1 auto;
+}
+
+.portal-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 6px;
+}
+
+.portal-cta {
+  flex: 1 1 0;
+  height: 38px;
+  font-weight: 700;
+}
+
+.btn-spire {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 36px;
+  padding: 0 16px;
+  border-radius: var(--radius-sm);
+  border: 1px solid rgba(250, 204, 21, 0.62);
+  background: linear-gradient(135deg, rgba(168, 85, 247, 0.85), rgba(217, 70, 239, 0.78) 55%, rgba(245, 158, 11, 0.85));
+  color: #fffbeb;
+  font-weight: 700;
+  text-shadow: 0 1px 4px rgba(15, 10, 30, 0.45);
+  transition: filter 0.12s ease, border-color 0.12s ease;
+}
+
+.btn-spire:hover {
+  filter: brightness(1.08);
+  border-color: #fde047;
+}
+
+.hub-squad-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px;
+  background: rgba(10, 16, 21, 0.42);
+  border: 1px solid var(--line);
+  border-radius: 11px;
+}
+
+.hub-squad-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+/* Standalone Aether Spire Hall */
+
+.spire-back-btn {
+  flex: none;
+}
+
+.spire-stage-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.05fr) minmax(0, 0.95fr);
+  gap: 14px;
+  align-items: start;
+}
+
+.spire-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+  padding: 14px;
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+
+.spire-floor-hero {
+  position: relative;
+  height: 116px;
+  border-radius: 9px;
+  overflow: hidden;
+  border: 1px solid rgba(232, 121, 249, 0.34);
+}
+
+.spire-hero-art {
+  position: absolute;
+  inset: 0;
+}
+
+.spire-hero-scrim {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(180deg, rgba(14, 12, 30, 0.22) 0%, rgba(12, 16, 28, 0.88) 100%);
+}
+
+.spire-hero-content {
+  position: absolute;
+  inset: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+}
+
+.spire-hero-eyebrow {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.spire-floor-name {
+  font-size: 18px;
+  font-weight: 700;
+  color: #f8fafc;
+  text-shadow: 0 2px 10px rgba(0, 0, 0, 0.6);
+}
+
+.spire-advisory {
+  padding: 9px 11px;
+  border-radius: 8px;
+  border: 1px solid rgba(245, 158, 11, 0.36);
+  background: rgba(245, 158, 11, 0.09);
+  color: #fde68a;
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.spire-controls {
+  margin-bottom: 0;
+}
+
+.spire-milestones {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.spire-mile-chip {
+  height: 26px;
+  padding: 0 9px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: rgba(10, 16, 21, 0.55);
+  color: var(--muted);
+  font-size: 11.5px;
+  font-weight: 700;
+}
+
+.spire-mile-chip.is-cleared {
+  border-color: rgba(74, 222, 128, 0.34);
+  color: #bbf7d0;
+}
+
+.spire-mile-chip.is-active {
+  border-color: rgba(232, 121, 249, 0.72);
+  background: rgba(232, 121, 249, 0.18);
+  color: #fae8ff;
+}
+
+.spire-mile-chip:disabled {
+  opacity: 0.4;
+}
+
+.spire-squad-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.spire-squad-grid .mini-card {
+  height: 52px;
+}
+
+.spire-launch-bar {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  padding-top: 6px;
+  border-top: 1px solid var(--line);
+  flex-wrap: wrap;
+}
+
+.spire-launch-bar .btn-spire {
+  flex: 1 1 140px;
+  height: 38px;
+}
+
+@media (max-width: 820px) {
+  .hub-realm-grid,
+  .spire-stage-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .portal-banner {
+    height: 146px;
+  }
+}
+
+@media (max-width: 560px) {
+  .hub-header {
+    padding: 9px 11px;
+    gap: 8px;
+  }
+
+  .hub-scroll,
+  .spire-scroll {
+    padding: 10px;
+    gap: 10px;
+  }
+
+  .hub-title {
+    font-size: 15.5px;
+  }
+
+  .portal-banner {
+    height: 132px;
+  }
+
+  .portal-banner-title h2 {
+    font-size: 17px;
+  }
+
+  .brand-hub-btn {
+    height: 24px;
+    padding: 0 7px 0 6px;
+    gap: 4px;
+  }
+
+  .hub-tag {
+    font-size: 9.5px;
+    padding: 0 5px;
+  }
+
+  .spire-squad-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .spire-launch-bar {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+  }
+
+  .spire-launch-bar .btn-spire {
+    grid-column: 1 / -1;
+  }
+
+  .world-context-overlay {
+    bottom: 10px;
+  }
+
+  .world-context-btn {
+    height: 34px;
+    padding: 0 14px;
+    font-size: 13px;
+  }
+}
+
 

@@ -6,7 +6,7 @@ import {
   ALL_SKILLS as SKILLS,
   getActiveRowAuras,
 } from './data/synergyHybrid.js';
-import { TOWER_PORTAL, getTowerFloorSquad } from './data/tower.js';
+import { TOWER_MAX_DESIGNED_FLOOR, TOWER_PORTAL, getTowerFloorSquad } from './data/tower.js';
 import { getMap } from './data/world.js';
 import { AUTO_SPAR_RATES, BattleEngine } from './engine/battle.js';
 import { BattleRenderer } from './engine/battleRenderer.js';
@@ -39,8 +39,13 @@ import {
   travelToMap,
 } from './engine/state.js';
 import { WorldRenderer } from './engine/worldRenderer.js';
+import { renderSanctuaryHub, renderSpireHall } from './ui/metaHub.js';
 import { ModalManager, battleModifierInfo } from './ui/modals.js';
 
+const metaHubEl = document.getElementById('metaHub');
+const spireHallEl = document.getElementById('spireHall');
+const canvasWrap = document.getElementById('canvasWrap');
+const worldContextOverlay = document.getElementById('worldContextOverlay');
 const canvas = document.getElementById('gameCanvas');
 const ctx = canvas.getContext('2d');
 const hudTop = document.getElementById('topBar');
@@ -50,9 +55,10 @@ const modalRoot = document.getElementById('modalRoot');
 const toastEl = document.getElementById('toastBox');
 
 let state = loadState();
-let mode = 'world'; // 'world' | 'battle'
+let mode = 'hub'; // 'hub' | 'world' | 'spire' | 'battle'
 let battle = null;
 let summaryTimeoutId = null;
+let selectedSpireFloor = null;
 
 // === BATTLE PREFERENCES & AUTO-BATTLE STATE ===
 const PREFS_KEY = 'aetherbound_prefs_v1';
@@ -335,6 +341,11 @@ function openSparForSquad(sq) {
 }
 
 function handleTravelMap(mapId) {
+  if (mapId === state.currentMapId) {
+    modals.close();
+    if (mode !== 'world') enterWorld();
+    return true;
+  }
   const res = travelToMap(state, mapId);
   if (!res.ok) {
     showToast(res.reason || 'Cannot travel to this map yet.', '#f59e0b');
@@ -350,10 +361,10 @@ function handleTravelMap(mapId) {
   for (const k of Object.keys(encounterCooldowns)) delete encounterCooldowns[k];
   for (const k of Object.keys(wardToastCooldowns)) delete wardToastCooldowns[k];
   worldRenderer.camInitialized = false;
+  mode = 'world';
   modals.close();
   showToast(`Traveled to M${res.map.index} · ${res.map.name}!`, '#38bdf8');
-  renderTopBar();
-  renderWorldControls();
+  renderActiveView();
   return true;
 }
 
@@ -364,6 +375,7 @@ function handleReplaceState(newState) {
     summaryTimeoutId = null;
   }
   autoSparSession = null;
+  towerClimbActive = false;
   state = newState;
   // Whoever loads a save code has already chosen it, so never ask them to start over on the next visit
   if (state.pendingLegacyPrompt) dismissLegacyPrompt(state);
@@ -375,20 +387,18 @@ function handleReplaceState(newState) {
   lastNearbyKey = '';
   lastBiomeId = '';
   lastEncounterPreviewSquad = null;
+  selectedSpireFloor = null;
   for (const k of Object.keys(encounterCooldowns)) delete encounterCooldowns[k];
   for (const k of Object.keys(wardToastCooldowns)) delete wardToastCooldowns[k];
   if (mode === 'battle') {
-    mode = 'world';
+    mode = 'hub';
     battle = null;
     battleRenderer.hoveredUid = null;
     battleRenderer.previewUid = null;
-    battleHud.classList.add('hidden');
-    worldControls.classList.remove('hidden');
   }
   worldRenderer._activeMapId = null;
   worldRenderer.camInitialized = false;
-  renderTopBar();
-  renderWorldControls();
+  renderActiveView();
 }
 
 const modals = new ModalManager(
@@ -401,13 +411,13 @@ const modals = new ModalManager(
       encounterCooldowns[sq.id] = 2.0;
       nudgePlayerAwayFromSquad(sq);
     }
-    renderTopBar();
-    renderWorldControls();
+    renderActiveView();
   },
   showToast,
   {
     onTravelMap: handleTravelMap,
     onReplaceState: handleReplaceState,
+    onOpenHub: () => enterHub(),
   }
 );
 
@@ -550,14 +560,101 @@ function buildAutoSparSummary(session) {
   };
 }
 
-function leaveBattleState() {
+function syncShellVisibility() {
+  metaHubEl.classList.toggle('hidden', mode !== 'hub');
+  spireHallEl.classList.toggle('hidden', mode !== 'spire');
+  const showCanvasShell = mode === 'world' || mode === 'battle';
+  hudTop.classList.toggle('hidden', !showCanvasShell);
+  canvasWrap.classList.toggle('hidden', !showCanvasShell);
+  worldControls.classList.toggle('hidden', mode !== 'world');
+  battleHud.classList.toggle('hidden', mode !== 'battle');
+  if (mode !== 'world') {
+    worldContextOverlay.classList.add('hidden');
+    worldContextOverlay.innerHTML = '';
+  }
+}
+
+function renderHubView() {
+  renderSanctuaryHub(metaHubEl, state, {
+    readyQuestCount: countReadyQuests(),
+    atlasAlertCount: countAtlasAlerts(),
+    muted: sfx.muted,
+    onEnterWorld: () => { sfx.tap(); enterWorld(); },
+    onOpenAtlas: () => { sfx.tap(); modals.openAtlas(); },
+    onEnterSpire: () => { sfx.tap(); enterSpire(); },
+    onOpenSquad: (cid) => { sfx.tap(); modals.openSquad(cid); },
+    onOpenGlobals: () => { sfx.tap(); modals.openGlobals(); },
+    onOpenGuide: () => { sfx.tap(); modals.openGuide(); },
+    onToggleMute: () => { sfx.tap(); sfx.muted = !sfx.muted; renderHubView(); },
+  });
+}
+
+function renderSpireView() {
+  selectedSpireFloor = renderSpireHall(spireHallEl, state, selectedSpireFloor, {
+    muted: sfx.muted,
+    onReturnHub: () => { sfx.tap(); enterHub(); },
+    onSelectFloor: (f) => { sfx.tap(); selectedSpireFloor = f; renderSpireView(); },
+    onStartFloor: (f, opts) => { sfx.tap(); startTowerFloor(f, opts); },
+    onOpenSquad: (cid) => { sfx.tap(); modals.openSquad(cid); },
+    onOpenGlobals: () => { sfx.tap(); modals.openGlobals(); },
+    onOpenGuide: () => { sfx.tap(); modals.openGuide(); },
+    onToggleMute: () => { sfx.tap(); sfx.muted = !sfx.muted; renderSpireView(); },
+  });
+}
+
+function renderActiveView() {
+  syncShellVisibility();
+  if (mode === 'hub') {
+    renderHubView();
+  } else if (mode === 'spire') {
+    renderSpireView();
+  } else if (mode === 'world') {
+    renderTopBar();
+    renderWorldControls();
+  } else if (mode === 'battle') {
+    renderTopBar();
+    lastBattleHudKey = '';
+    renderBattleHud();
+  }
+}
+
+function enterHub() {
+  clearMovementState();
+  clearAllKeys();
+  mode = 'hub';
+  renderActiveView();
+}
+
+function enterWorld() {
+  clearMovementState();
+  clearAllKeys();
+  ensureSafePlayerPosition();
+  mode = 'world';
+  renderActiveView();
+}
+
+function enterSpire(floor = null) {
+  clearMovementState();
+  clearAllKeys();
+  const highest = Math.max(0, Number(state.tower?.highestFloor) || 0);
+  const maxSelectable = Math.max(1, highest + 1);
+  if (floor != null) {
+    selectedSpireFloor = Math.max(1, Math.min(maxSelectable, Math.floor(Number(floor) || 1)));
+  } else if (selectedSpireFloor == null || selectedSpireFloor > maxSelectable) {
+    selectedSpireFloor = Math.min(TOWER_MAX_DESIGNED_FLOOR, maxSelectable);
+  }
+  mode = 'spire';
+  renderActiveView();
+}
+
+function leaveBattleState(targetMode = 'world') {
   if (summaryTimeoutId) {
     clearTimeout(summaryTimeoutId);
     summaryTimeoutId = null;
   }
   autoSparSession = null;
   towerClimbActive = false;
-  mode = 'world';
+  mode = targetMode;
   battle = null;
   battleRenderer.hoveredUid = null;
   battleRenderer.previewUid = null;
@@ -565,31 +662,18 @@ function leaveBattleState() {
   autoTurnDelay = 0;
   lastAutoTurnKey = '';
   lastSmartSelectTurnKey = '';
-  battleHud.classList.add('hidden');
-  worldControls.classList.remove('hidden');
-  renderTopBar();
-  renderWorldControls();
-}
-
-function isSpireUnlocked(st = state) {
-  return Boolean(st?.unlockedSystems?.endgamePin || st?.firstClearedEnemies?.m20_boss_1 || (st?.tower?.highestFloor || 0) > 0);
+  renderActiveView();
 }
 
 function openTowerModal(floor = null) {
-  clearMovementState();
-  if (!isSpireUnlocked(state)) {
-    showToast('Defeat the Map 20 Boss to unseal The Aether Spire.', '#f59e0b');
-    return;
-  }
-  modals.openTower((selectedFloor, { autoClimb = false } = {}) => {
-    startTowerFloor(selectedFloor, { autoClimb });
-  }, floor);
+  enterSpire(floor);
 }
 
 function startTowerFloor(floor, { autoClimb = false } = {}) {
   const highest = Math.max(0, Number(state.tower?.highestFloor) || 0);
   const maxAllowed = Math.max(1, highest + 1);
   const f = Math.max(1, Math.min(maxAllowed, Math.floor(Number(floor) || 1)));
+  selectedSpireFloor = f;
   const sq = getTowerFloorSquad(f);
   const alreadyCleared = Boolean(state.firstClearedEnemies?.[sq.id]);
   towerClimbActive = Boolean(autoClimb);
@@ -611,34 +695,40 @@ function openBattleSummaryModal(summary) {
       movePlayerToSpawn();
       saveState(state);
     }
-    leaveBattleState();
     if (isTower) {
-      openTowerModal(summary.won ? summary.towerFloor + 1 : summary.towerFloor);
+      const nextF = summary.won ? summary.towerFloor + 1 : summary.towerFloor;
+      selectedSpireFloor = nextF;
+      leaveBattleState('spire');
+      return;
     }
+    leaveBattleState('world');
   };
   // Change Loadout stays beside the squad: closing the Party window lands on its preview, ready to Fight
   const changeLoadout = () => {
     const { squadDef, practice: wasPractice } = summary;
-    leaveBattleState();
     if (isTower) {
-      modals.openSquad(null, () => openTowerModal(summary.towerFloor));
+      selectedSpireFloor = summary.towerFloor;
+      leaveBattleState('spire');
+      modals.openSquad(null, () => enterSpire(summary.towerFloor));
       return;
     }
+    leaveBattleState('world');
     clearMovementState();
     nudgePlayerAwayFromSquad(squadDef);
     saveState(state);
     modals.openSquad(null, () => (wasPractice ? openSparForSquad(squadDef) : openEncounterForSquad(squadDef)));
   };
   const rematch = () => {
-    leaveBattleState();
     if (isTower) {
+      leaveBattleState('spire');
       startTowerFloor(summary.won ? summary.towerFloor + 1 : summary.towerFloor, { autoClimb: false });
       return;
     }
+    leaveBattleState('world');
     startBattle(summary.squadDef, { practice: summary.won || Boolean(summary.practice) });
   };
   const onAutoSpar = (!isTower && summary.won) ? () => {
-    leaveBattleState();
+    leaveBattleState('world');
     startAutoSpar(summary.squadDef);
   } : null;
 
@@ -744,8 +834,7 @@ function startBattle(squadDef, { practice = false, autoSpar = false, keepTowerCl
   battleRenderer.hoveredUid = null;
   battleRenderer.previewUid = null;
 
-  worldControls.classList.add('hidden');
-  battleHud.classList.remove('hidden');
+  syncShellVisibility();
 
   const isPractice = Boolean(practice || autoSpar);
   const currentBattle = new BattleEngine(state, squadDef, (summary) => {
@@ -934,7 +1023,9 @@ function renderTopBar() {
 
   hudTop.innerHTML = `
     <div class="top-left ${mode === 'battle' ? 'in-battle' : ''}">
-      <span class="brand">Aetherbound</span>
+      ${mode === 'world'
+        ? `<button class="brand-hub-btn" id="btnHub" title="Return to Sanctuary Hub (H)"><span class="brand-hub-icon" aria-hidden="true">◆</span><span class="brand">Aetherbound</span><span class="hub-tag">Hub</span></button>`
+        : `<span class="brand">Aetherbound</span>`}
       <span class="zone-pill">${mode === 'battle'
         ? (battle?.squadDef.name || 'Battle')
         : `M${map.index} · <span class="zone-full">${map.name}</span><span class="zone-short">${shortMapName(map)}</span>`}</span>
@@ -947,7 +1038,6 @@ function renderTopBar() {
     </div>
     <div class="top-right">
       ${mode === 'world' ? `
-        ${state.currentMapId === 'map_20' && isSpireUnlocked(state) ? '<button class="nav-btn is-spire" id="btnSpire" title="The Aether Spire (Infinite Tower)">Spire</button>' : ''}
         <button class="nav-btn" id="btnSquad" title="Squad &amp; Builds (P)">Squad</button>
         <button class="nav-btn ${readyQ > 0 ? 'is-active' : ''}" id="btnTown" title="Town, Quests &amp; Bounties (T)">Town${readyQ > 0 ? ` (${readyQ})` : ''}</button>
         <button class="nav-btn ${atlasAlerts > 0 ? 'is-active' : ''}" id="btnAtlas" title="World Map (M)">Map${atlasAlerts > 0 ? ` (${atlasAlerts})` : ''}</button>
@@ -972,7 +1062,7 @@ function renderTopBar() {
     const el = document.getElementById(id);
     if (el) el.onclick = () => { sfx.tap(); fn(); };
   };
-  bind('btnSpire', () => openTowerModal());
+  bind('btnHub', () => enterHub());
   bind('btnSquad', () => modals.openSquad());
   bind('btnTown', () => openTownWithFastTravel());
   bind('btnAtlas', () => modals.openAtlas());
@@ -995,15 +1085,30 @@ function renderTopBar() {
     const wasTower = (battle.squadDef?.towerFloor || 0) > 0;
     const prevFloor = battle.squadDef?.towerFloor || 1;
     clearMovementState();
-    if (!wasTower) movePlayerToSpawn();
-    leaveBattleState();
     if (wasTower) {
-      openTowerModal(prevFloor);
+      selectedSpireFloor = prevFloor;
+      leaveBattleState('spire');
       showToast(`Retreated from Spire Floor ${prevFloor}.`, '#f59e0b');
     } else {
+      movePlayerToSpawn();
+      leaveBattleState('world');
       showToast(`Retreated to ${getMap(state.currentMapId).town.name}.`, '#f59e0b');
     }
   });
+}
+
+function renderWorldContextOverlay() {
+  if (mode !== 'world' || !nearbyAction) {
+    worldContextOverlay.classList.add('hidden');
+    worldContextOverlay.innerHTML = '';
+    return;
+  }
+  worldContextOverlay.classList.remove('hidden');
+  worldContextOverlay.innerHTML = `<button class="btn-primary world-context-btn" id="btnContextAction">${nearbyAction.label}</button>`;
+  const ctxBtn = document.getElementById('btnContextAction');
+  if (ctxBtn) {
+    ctxBtn.onclick = () => triggerNearbyAction();
+  }
 }
 
 function renderWorldControls() {
@@ -1044,9 +1149,8 @@ function renderWorldControls() {
         }).join('')}
       </div>
       <div class="world-action-slot">
-        ${nearbyAction
-          ? `<button class="btn-primary" id="btnContextAction">${nearbyAction.label}</button>`
-          : `<span class="xs muted world-hint-desktop">Tap map or WASD · P Squad · T Town · M Map · G Globals</span><span class="xs muted world-hint-mobile">Tap map to move · Tap icons above</span>`}
+        <span class="xs muted world-hint-desktop">Tap map or WASD · H Hub · P Squad · T Town · M Map · G Globals</span>
+        <span class="xs muted world-hint-mobile">Tap map to move · Tap icons above</span>
       </div>
     </div>
   `;
@@ -1057,10 +1161,7 @@ function renderWorldControls() {
       modals.openSquad(btn.dataset.openChar);
     };
   });
-  const ctxBtn = document.getElementById('btnContextAction');
-  if (ctxBtn && nearbyAction) {
-    ctxBtn.onclick = () => triggerNearbyAction();
-  }
+  renderWorldContextOverlay();
 }
 
 function triggerNearbyAction() {
@@ -1637,7 +1738,7 @@ function updateWorld(dt) {
   const nKey = found ? `${found.type}:${found.ref.id}` : 'none';
   if (nKey !== lastNearbyKey) {
     lastNearbyKey = nKey;
-    renderWorldControls();
+    renderWorldContextOverlay();
   }
 
   return { isMoving, vx: curVx, vy: curVy, walkPhase, dt };
@@ -1845,8 +1946,40 @@ window.addEventListener('keydown', (e) => {
     return;
   }
 
-  if (mode === 'world') {
+  if (mode === 'hub' || mode === 'spire') {
     const low = e.key.toLowerCase();
+    if (low === 'h' && mode === 'spire') {
+      e.preventDefault();
+      sfx.tap();
+      enterHub();
+      return;
+    }
+    if (low === 'p') {
+      e.preventDefault();
+      sfx.tap();
+      modals.openSquad();
+      return;
+    }
+    if (low === 'm' && mode === 'hub') {
+      e.preventDefault();
+      sfx.tap();
+      modals.openAtlas();
+      return;
+    }
+    if (low === 'g') {
+      e.preventDefault();
+      sfx.tap();
+      modals.openGlobals();
+      return;
+    }
+  } else if (mode === 'world') {
+    const low = e.key.toLowerCase();
+    if (low === 'h') {
+      e.preventDefault();
+      sfx.tap();
+      enterHub();
+      return;
+    }
     if (low === 'p') {
       e.preventDefault();
       sfx.tap();
@@ -1960,63 +2093,65 @@ function frame(now) {
     if (toastTimer <= 0) toastEl.classList.add('hidden');
   }
 
-  const { cw, ch, dpr } = resizeCanvas();
-  ctx.save();
-  ctx.scale(dpr, dpr);
+  if (mode === 'world' || (mode === 'battle' && battle)) {
+    const { cw, ch, dpr } = resizeCanvas();
+    ctx.save();
+    ctx.scale(dpr, dpr);
 
-  if (mode === 'world') {
-    const moveMeta = updateWorld(dt);
-    const displayTarget = moveQueue.length ? moveQueue[moveQueue.length - 1] : moveTarget;
-    const hasContextBtn = !!(!worldControls.classList.contains('hidden') && document.getElementById('btnContextAction'));
-    const canvasPrompt = (modals.isOpen() || hasContextBtn) ? null : (nearbyAction?.label || null);
-    worldRenderer.render(ctx, state, cw, ch, animTime, displayTarget, canvasPrompt, moveMeta);
-  } else if (mode === 'battle' && battle) {
-    const effectiveSpeed = battle.autoSpar ? AUTO_SPAR_RATES.speedMult : battleSpeed;
-    const effectiveAuto = autoBattle || battle.autoSpar;
-    battle.speedMult = effectiveSpeed;
-    battle.update(dt);
+    if (mode === 'world') {
+      const moveMeta = updateWorld(dt);
+      const displayTarget = moveQueue.length ? moveQueue[moveQueue.length - 1] : moveTarget;
+      const hasContextBtn = !!(!worldContextOverlay.classList.contains('hidden') && document.getElementById('btnContextAction'));
+      const canvasPrompt = (modals.isOpen() || hasContextBtn) ? null : (nearbyAction?.label || null);
+      worldRenderer.render(ctx, state, cw, ch, animTime, displayTarget, canvasPrompt, moveMeta);
+    } else if (mode === 'battle' && battle) {
+      const effectiveSpeed = battle.autoSpar ? AUTO_SPAR_RATES.speedMult : battleSpeed;
+      const effectiveAuto = autoBattle || battle.autoSpar;
+      battle.speedMult = effectiveSpeed;
+      battle.update(dt);
 
-    if (battle.phase === 'player_pick' && battle.activeUnit && battle.activeUnit.side === 'ally') {
-      applySmartDefaultSkill();
-      if (effectiveAuto) {
-        const turnKey = `${battle.turnCount}|${battle.activeUnit.uid}`;
-        if (turnKey !== lastAutoTurnKey) {
-          lastAutoTurnKey = turnKey;
-          autoTurnDelay = 0.22 / effectiveSpeed;
-        } else {
-          autoTurnDelay -= dt;
-          if (autoTurnDelay <= 0) {
-            const action = battle.chooseAutoAction(battle.activeUnit);
-            if (action && !action.fallback && action.skillId) {
-              if (!battle.executeSkill(action.skillId, action.target)) {
+      if (battle.phase === 'player_pick' && battle.activeUnit && battle.activeUnit.side === 'ally') {
+        applySmartDefaultSkill();
+        if (effectiveAuto) {
+          const turnKey = `${battle.turnCount}|${battle.activeUnit.uid}`;
+          if (turnKey !== lastAutoTurnKey) {
+            lastAutoTurnKey = turnKey;
+            autoTurnDelay = 0.22 / effectiveSpeed;
+          } else {
+            autoTurnDelay -= dt;
+            if (autoTurnDelay <= 0) {
+              const action = battle.chooseAutoAction(battle.activeUnit);
+              if (action && !action.fallback && action.skillId) {
+                if (!battle.executeSkill(action.skillId, action.target)) {
+                  battle.executeFallbackFocus();
+                }
+              } else {
                 battle.executeFallbackFocus();
               }
-            } else {
-              battle.executeFallbackFocus();
+              lastBattleHudKey = '';
             }
-            lastBattleHudKey = '';
           }
+        } else {
+          autoTurnDelay = 0;
+          lastAutoTurnKey = '';
         }
       } else {
         autoTurnDelay = 0;
         lastAutoTurnKey = '';
       }
-    } else {
-      autoTurnDelay = 0;
-      lastAutoTurnKey = '';
+
+      renderBattleHud();
+      battleRenderer.render(ctx, battle, cw, ch, animTime);
     }
 
-    renderBattleHud();
-    battleRenderer.render(ctx, battle, cw, ch, animTime);
+    ctx.restore();
   }
 
-  ctx.restore();
   requestAnimationFrame(frame);
 }
 
 // Initial boot
 ensureSafePlayerPosition();
-renderTopBar();
-renderWorldControls();
+renderActiveView();
 if (state.pendingLegacyPrompt) modals.openLegacyPrompt();
 requestAnimationFrame(frame);

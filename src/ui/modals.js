@@ -898,11 +898,20 @@ export class ModalManager {
               ? `All ${MAPS.length} maps open · Select any region to travel`
               : `${open} of ${MAPS.length} maps open · Complete Story quests to unlock the next`}</div>
           </div>
-          ${CLOSE_BUTTON}
+          <div class="modal-head-actions">
+            <button class="btn-ghost btn-sm" id="btnAtlasHub" title="Return to Sanctuary Hub (H)">Sanctuary</button>
+            ${CLOSE_BUTTON}
+          </div>
         </div>
         <div class="modal-body wm-body" data-scroll="worldmap">${renderWorldMapMarkup(state, this.worldUi)}</div>
       </div>
     `);
+
+    this.on('#btnAtlasHub', () => {
+      sfx.tap();
+      this.close();
+      this.callbacks?.onOpenHub?.();
+    });
 
     mountWorldMap(this.root.querySelector('.wm-body'), state, this.worldUi, {
       onTravel: (mapId) => {
@@ -2692,13 +2701,13 @@ export class ModalManager {
       ['Loadouts', 'Save up to five teams with their skills, gear, and stances in Team Setup. Useful sets are one for farming, one for bosses, and one for leveling the bench.'],
       ['Gear', '5 Class Sets (Bulwark, Aetherweave, Wildfire, Tempo, and Prismcore at Map 9) × 3 slots. Craft Rank 1 pieces in Town or find higher-rank drops in chests, then upgrade any piece from Rank 1 to Rank 5 in My Gear or Hero Build.'],
       ['Resonance Forge', 'Opens after Map 10. Adds Team Resonance, 2- and 3-piece Class Gear Set bonuses, and Auto-Battle stances.'],
-      ['Aether Spire', 'Unlocks on Map 20 after defeating the Map 20 Boss. Climb smoothly scaling endgame floors (F1–F100+) with first-clear rewards and hands-free Auto-Climb to test maxed squads and 19-hero Global Bonuses.'],
+      ['Aether Spire', 'Accessible anytime from the Sanctuary Hub (or the Map 20 crown). Climb smoothly scaling endgame floors (F1–F100+, recommended Tier 5 Lv.100+) with first-clear rewards and hands-free Auto-Climb to test squads and Global Bonuses.'],
       ['Battle', 'Pick a skill, then tap a target. Melee skills must hit the front row while anyone there is standing.'],
       ['Focus', 'Basic skills build Focus (+1 or +2 FOC) for the whole team; stronger skills spend it. Base cap is 5 FOC — Lyra (+2), Zeph (+1), and Nori (+1) expand the bar up to 8 FOC to power 6–7 FOC Ultimates.'],
       ['Elements', 'Water beats Fire, Fire beats Wind, Wind beats Earth, Earth beats Water. Weakness hits deal 1.5× and resisted hits 0.75×. Aether is neutral. Prism deals and takes 1.5×. A skill matching its hero\'s element is 15% stronger.'],
       ['Reactions', 'Elemental hits can prime a target. Hit a primed target with a different element to set off a reaction.'],
       ['Bosses', 'Interrupt a charging boss with its weakness or a reaction. Prism bosses need a reaction.'],
-      ['Shortcuts', '<kbd>P</kbd> Squad, <kbd>T</kbd> Town, <kbd>M</kbd> World Map, <kbd>G</kbd> Global bonuses, <kbd>A</kbd> Auto-Battle, <kbd>S</kbd> Speed, <kbd>Esc</kbd> Close'],
+      ['Shortcuts', '<kbd>H</kbd> Sanctuary Hub, <kbd>P</kbd> Squad, <kbd>T</kbd> Town, <kbd>M</kbd> World Map, <kbd>G</kbd> Global bonuses, <kbd>A</kbd> Auto-Battle, <kbd>S</kbd> Speed, <kbd>Esc</kbd> Close'],
     ];
     return `<dl class="guide-list">${entries.map(([term, text]) => `<dt>${term}</dt><dd>${text}</dd>`).join('')}</dl>`;
   }
